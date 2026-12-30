@@ -119,7 +119,11 @@ function PressRow(props: { id: string; keys: Keys; label: string; onPress: () =>
         ref={(r: unknown) => props.keys.add(props.id, r as Row | null, props.open ? { is: props.open, press: () => props.onPress() } : { is: () => false, press: () => props.onPress() })}
         selected={props.selected}
         accessibilityLabel={props.open ? `${props.label}. ${props.open() ? "Close" : "Open"}` : props.label}
-        onPress={props.onPress}
+        onPress={() => {
+          // The keys go on from the row that was pressed, also where a click leaves the focus where it was.
+          props.keys.focus(props.id);
+          props.onPress();
+        }}
         class={join("flex-row items-start gap-2 rounded-sm px-2 hover:bg-accent/60 active:bg-accent selected:bg-accent", ROW, FOCUS, props.class)}
       >
         {props.children}
@@ -141,11 +145,11 @@ const KEY = "w-16 shrink-0 text-row leading-[1.45] text-muted-foreground max-wid
 const numbered = <T,>(list: T[]) => list.map((it, i) => ({ it, n: i + 1 }));
 
 /** What a call did, on a line. */
-function CallLine(props: { item: Item }) {
+function CallLine(props: { view: WorkView; item: Item }) {
   return (
     <Text class="text-meta leading-[1.5] text-muted-foreground max-wide:text-row">
       {stepWords(props.item).verb ? `${stepWords(props.item).verb} ` : ""}
-      <Text class="font-mono">{clip(stepWords(props.item).what, 160)}</Text>
+      <Text class="font-mono">{clip(props.view.short(stepWords(props.item).what), 160)}</Text>
     </Text>
   );
 }
@@ -220,7 +224,7 @@ function StepInside(props: { view: WorkView; keys: Keys; turn: WorkTurn; step: W
     return (
       <>
         <Each of={v.isOpen(key()) ? items : items.slice(0, 12)} key={(item) => item.id}>
-          {(item) => <CallLine item={item()} />}
+          {(item) => <CallLine view={v} item={item()} />}
         </Each>
         <If when={items.length > 12 && !v.isOpen(key())}>
           <PressRow id={key()} keys={props.keys} label={`${items.length - 12} more`} onPress={() => v.toggle(key())} class="-ml-2">
@@ -251,6 +255,9 @@ function StepInside(props: { view: WorkView; keys: Keys; turn: WorkTurn; step: W
           <Text class={KEY}>Changed</Text>
           <View class="flex-1">
             <Text class={join("text-foreground", WORDS)}>{changedWords(groups())}</Text>
+            <If when={props.step.unlisted > 0}>
+              <Text class={join("text-muted-foreground", WORDS)}>{`and ${num(props.step.unlisted)} more, not listed`}</Text>
+            </If>
             <Counts added={groups().added} removed={groups().removed} />
           </View>
           <Chevron />
@@ -339,7 +346,7 @@ function StepInside(props: { view: WorkView; keys: Keys; turn: WorkTurn; step: W
           <Text class={KEY}>Now</Text>
           <Text class="flex-1 text-meta leading-[1.6] text-foreground">
             {props.step.now && stepWords(props.step.now).verb ? `${stepWords(props.step.now).verb} ` : ""}
-            <Text class="font-mono">{props.step.now ? clip(stepWords(props.step.now).what, 120) : ""}</Text>
+            <Text class="font-mono">{props.step.now ? clip(v.short(stepWords(props.step.now).what), 120) : ""}</Text>
           </Text>
           <Text class="shrink-0 text-meta leading-[1.6] text-muted-foreground">{props.step.now ? since(props.step.now, props.now) : ""}</Text>
         </View>
@@ -454,6 +461,9 @@ function FileRow(props: { view: WorkView; keys: Keys; file: Changed; under?: str
       <If when={deleted(props.file)}>
         <Text class="shrink-0 text-meta leading-[1.6] text-destructive">deleted</Text>
       </If>
+      <If when={!!props.file.from && props.file.diffs.length > 0}>
+        <Text class="shrink-0 text-meta leading-[1.6] text-muted-foreground">moved</Text>
+      </If>
       <Counts added={props.file.added} removed={props.file.removed} />
     </PressRow>
   );
@@ -505,6 +515,7 @@ function FilesList(props: { view: WorkView; keys: Keys }) {
       </If>
     </View>
   );
+  const unlisted = () => v.picked()?.unlisted ?? v.unlisted();
   const sorted = () => (
     <View>
       <Text class="px-2 pb-1 text-body font-semibold text-foreground">{g().kinds.read.length > 0 ? `To read, ${num(g().kinds.read.length)}` : "Nothing needs reading here"}</Text>
@@ -551,6 +562,9 @@ function FilesList(props: { view: WorkView; keys: Keys }) {
         <Text class={join("px-2 text-muted-foreground", WORDS)}>No files changed yet.</Text>
       </If>
       <If when={!query() && g().count > 0}>{sorted()}</If>
+      <If when={!query() && unlisted() > 0}>
+        <Text testID="files-unlisted" class={join("mx-2 mt-2 border-t border-border pt-2 text-muted-foreground", WORDS)}>{`And ${many(unlisted(), "more file")} that a command changed, not listed one by one.`}</Text>
+      </If>
     </View>
   );
 }
@@ -700,6 +714,7 @@ export function FileView(props: { view: WorkView; /** Where Back goes. */ backTo
     const f = file();
     if (!f) return "This file's change is no longer here.";
     if (deleted(f)) return `Deleted. Its ${many(countLines(f.diffs.at(-1)!).removed, "line")} are gone.`;
+    if (kind() === "moved") return "Not a line of it changed.";
     if (kind() === "same") return `All it got is ${swapWords(v.all()) || "the change the others got"}.`;
     if (kind() === "generated") return "Written by a tool, not by hand.";
     return "";
@@ -746,6 +761,12 @@ export function FileView(props: { view: WorkView; /** Where Back goes. */ backTo
           <Text testID="file-path" role="header" class="flex-1 font-mono text-row font-semibold leading-[1.45] text-foreground">{v.path() ?? ""}</Text>
           <Counts added={file()?.added ?? 0} removed={file()?.removed ?? 0} />
         </View>
+        <If when={!!file()?.from}>
+          <Text testID="file-from" class="text-row text-muted-foreground">
+            {"Moved from "}
+            <Text class="font-mono text-meta">{file()?.from ?? ""}</Text>
+          </Text>
+        </If>
         <If when={touched().length > 0}>
           <View class="flex-row flex-wrap items-center gap-x-1.5">
             <Text class="text-row text-muted-foreground">{mine().length === 0 ? "Changed after" : mine().length === 1 ? "Changed in step" : "Changed in steps"}</Text>
@@ -896,19 +917,20 @@ export function StepDone(props: { view: WorkView; at: StepAt }) {
 
 /** What an answer changed, in one line however many files it was. */
 export function ChangedLine(props: { view: WorkView; turn: string; files: Changed[] }) {
-  const groups = () => props.view.groupsOf(`answer:${props.turn}`, props.files);
-  const single = () => (props.files.length === 1 ? props.files[0]! : null);
+  const files = () => props.view.named(props.files);
+  const groups = () => props.view.groupsOf(`answer:${props.turn}`, files());
+  const single = () => (files().length === 1 ? files()[0]! : null);
   const press = () => (single() ? props.view.openFile(single()!.path) : props.view.showFiles(props.view.turns().length > 1 ? { turn: props.turn } : null));
   return (
     <BaseButton
       testID={`changed-files-${props.turn}`}
-      accessibilityLabel={single() ? `Changed ${single()!.path}. See the change` : `${many(props.files.length, "file")} changed, ${groups().kinds.read.length} to read. See the files`}
+      accessibilityLabel={single() ? `Changed ${single()!.path}. See the change` : `${many(files().length, "file")} changed, ${groups().kinds.read.length} to read. See the files`}
       onPress={press}
       hitSlop={6}
       class={join("flex-row items-center gap-2 rounded-sm hover:bg-accent/60", terminal ? "" : "min-h-7 max-wide:min-h-11", FOCUS)}
     >
       <Text class="flex-1 text-body leading-[1.5] text-foreground">
-        {single() ? "Changed " : `${many(props.files.length, "file")} changed`}
+        {single() ? "Changed " : `${many(files().length, "file")} changed`}
         <Text class={single() ? "font-mono text-row" : "text-muted-foreground"}>{single() ? single()!.path : `, ${num(groups().kinds.read.length)} to read`}</Text>
       </Text>
       <Counts added={groups().added} removed={groups().removed} />

@@ -26,6 +26,8 @@ with the person's words, and open on a press. The Files tab is the whole task.
   the call began, else to the last finished one. Points match by their text.
 - **Going back** to an earlier point adds to its step. The list does not grow.
 - **Before the plan, or without one**, a step begins at the first tool call after the agent spoke.
+- **A point the agent can't go on with** is told as pending and named "Build (blocked)". It is the step "Build" still, and
+  stopped.
 - **A point that left the plan** keeps its step if it had work, and goes if it had none.
 - Order: what stood before the plan, then the plan's own order.
 
@@ -37,7 +39,7 @@ in the step. Without a plan, what is left after the name's sentence, or all of i
 stay. Never made up: a step with no words says "No reason given" when it is open, and nothing when closed.
 
 **State.** `◐` working (one at a time), `✓` done, `✗` the run ended in an error at this step, `■` stopped
-here, no mark and muted: not begun. A step the agent ticked off is done even if a command in it failed; its
+here, or blocked, no mark and muted: not begun. A step the agent ticked off is done even if a command in it failed; its
 closed row then also says "1 failed" in red, when no later run of that command passed.
 
 ## 3. Inside a step
@@ -67,7 +69,15 @@ row, "12 files changed outside the steps".
 
 ## 5. Kinds of file
 
-The first that fits. Compared as text: no model, no tokens.
+**Moved files first.** Agents tell of a move as a file that went and a new one that came, so those are paired before
+anything is counted or sorted. A pair shares at least half of the longer one's text: lines without the
+spaces around them, empty ones left out, each as long as its characters. The likest pair goes first; of equals the one
+with the same file name, then the one with more folders in common counted from the file up. Each file is in one
+pair at most. One with fewer than 5 such lines is paired only with a file of the same name and exactly the same text. A pair is
+one file, at its new place, with "moved from …" and the change between the two texts, so what a real rewrite took out still
+shows as removed lines, and a file that went with nothing like it left stays deleted.
+
+Then the first kind that fits. Compared as text: no model, no tokens.
 
 1. **To read** if it was deleted.
 2. **Generated** by its name: lock files, `.snap`, `.min.js`, `dist/`, `vendor/`, `generated/`.
@@ -81,6 +91,10 @@ swap; both sides need a letter or a digit. A swap in at least 8 files and at lea
 file is "same change" when, with the shared swaps made in its old lines (the longest first), old and new hold the same
 lines, whatever their order. Spaces, commas and line-ending backslashes don't count, so a formatter's
 line breaks don't matter. Sorted over the files of the step in a step, over all of them in Files.
+
+**Long files.** Lines are compared with each other, however long the file: past 250,000 pairs of lines, first cut both texts at the
+lines that stand exactly once in each (in the longest order that both share), then compare between the cuts. One block from the first change to the
+last would count the unchanged lines between as part of the change.
 
 **Look here first.** Files to read that were deleted, or are CI, a package manifest, a container file, a
 migration or an install script, stand in a group of their own above the folders. One that only got the
@@ -107,6 +121,7 @@ shared change stays folded, and the Same change row says so: "15 are CI or packa
   there too.
 - A drag that began on a row selects text and presses nothing.
 - **Changed** opens the Files tab on that step's files, with a row on top that names the step and shows all again.
+- Files are named from the folder the task works in, never from the top of the disk.
 - A step's name is never cut: it takes a second line. Paths are cut at their start, so the file's name stays.
 - On a phone rows are 44 px. A step is a heading to a screen reader, with its state in words.
 

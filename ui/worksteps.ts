@@ -3,8 +3,8 @@
 // work. The list grows with the steps, never with the files. Teumi's terminal has the same rules in
 // Rust, and both pass docs/ux/steps-examples.json.
 
-import { type Changed, changedFiles, commandOf, type Diff, type Item, isGoing, type PlanPoint } from "./transcript";
-import { type FileIn, type FileKind, folderOf, type Hunk, hunksOf, looksFirst, sortFiles, type Sorted } from "./filekinds";
+import { type Changed, changedFiles, commandOf, countLines, type Diff, type Item, isGoing, type PlanPoint } from "./transcript";
+import { type FileIn, type FileKind, folderOf, type Hunk, hunksOf, looksFirst, movedPairs, sortFiles, type Sorted } from "./filekinds";
 
 export type StepState = "working" | "done" | "failed" | "stopped" | "next";
 
@@ -21,6 +21,8 @@ export type WorkStep = {
   state: StepState;
   looked: Item[];
   changed: Changed[];
+  /** Files its commands changed beyond those that were told one by one. */
+  unlisted: number;
   ran: Ran[];
   /** Tools of other kinds (an MCP server's), by name. */
   used: Item[];
@@ -86,12 +88,16 @@ function ranOf(items: Item[]): Ran[] {
   return [...out.values()];
 }
 
-type Draft = Pick<WorkStep, "id" | "name" | "from" | "why"> & { items: Item[]; thought: Item[]; status?: PlanPoint["status"] };
+type Draft = Pick<WorkStep, "id" | "name" | "from" | "why"> & { items: Item[]; thought: Item[]; status?: PlanPoint["status"]; blocked?: boolean };
+
+/** A point the agent can't go on with comes as "Build (blocked)" (Teumi): it is the same point, stopped. */
+const BLOCKED = / \(blocked\)$/;
+const point = (p: PlanPoint): PlanPoint & { blocked: boolean } => ({ text: p.text.replace(BLOCKED, ""), status: p.status, blocked: BLOCKED.test(p.text) && p.status !== "completed" });
 
 const LOOKS = new Set(["read", "search", "fetch"]);
 const WRITES = new Set(["edit", "delete", "move"]);
 
-function finish(draft: Draft, state: StepState): WorkStep {
+function finish(draft: Draft, state: StepState, name: Short): WorkStep {
   const tools = draft.items.filter((item) => item.kind === "tool" && !isHelper(item));
   const kindOf = (item: Item) => item.toolKind ?? (commandOf(item) ? "execute" : "");
   const step = {
@@ -100,7 +106,8 @@ function finish(draft: Draft, state: StepState): WorkStep {
     why: draft.why,
     state,
     looked: tools.filter((item) => LOOKS.has(kindOf(item))),
-    changed: changedFiles(draft.items),
+    changed: filesOf(draft.items, name),
+    unlisted: unlistedOf(draft.items),
     ran: ranOf(tools.filter((item) => kindOf(item) === "execute")),
     used: tools.filter((item) => !LOOKS.has(kindOf(item)) && !WRITES.has(kindOf(item)) && kindOf(item) !== "execute" && kindOf(item) !== "think"),
     helpers: draft.items.filter(isHelper),
@@ -111,6 +118,77 @@ function finish(draft: Draft, state: StepState): WorkStep {
   const did = didLine(step);
   return { ...step, did, name: draft.name || did };
 }
+
+// ---- which files -------------------------------------------------------------------------------
+
+/** How a file is called on the page: agents tell whole paths, from the top of the disk. */
+export type Short = (path: string) => string;
+
+/** Paths from the folder a task works in: "/workspace/api/src/a.ts" is "src/a.ts" in "/workspace/api". */
+export function shorten(root: string): Short {
+  const at = root.replace(/\/+$/, "");
+  // A folder in someone's home is told as "~/code/api", and its files with the home's own path.
+  const home = at.startsWith("~/") ? new RegExp(`^/(?:home|Users)/[^/]+/${at.slice(2).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`) : null;
+  return (path) => {
+    if (at && path.startsWith(`${at}/`)) return path.slice(at.length + 1);
+    if (home?.test(path)) return path.replace(home, "");
+    return path.startsWith("/workspace/") ? path.slice("/workspace/".length) : path;
+  };
+}
+
+const wentAway = (file: Changed) => {
+  const last = file.diffs.at(-1);
+  return last && last.newText === "" && (last.oldText ?? "") !== "" ? { path: file.path, text: last.oldText! } : null;
+};
+/** Files made by these items and written once or more since: what each held at first. */
+const cameNew = (file: Changed) => (file.diffs[0] && file.diffs[0].oldText === null && !wentAway(file) ? { path: file.path, text: file.diffs[0].newText } : null);
+
+/** A file that went and the same one that came elsewhere, as one that moved, with what else changed in it. */
+export function withMoves(files: Changed[]): Changed[] {
+  const gone = files.flatMap((file) => wentAway(file) ?? []);
+  const came = files.flatMap((file) => cameNew(file) ?? []);
+  if (gone.length === 0 || came.length === 0) return files;
+  const pairs = movedPairs(gone, came);
+  if (pairs.size === 0) return files;
+  const froms = new Map([...pairs].map(([from, to]) => [to, from]));
+  const by = new Map(files.map((file) => [file.path, file]));
+  return files.flatMap((file) => {
+    if (pairs.has(file.path)) return [];
+    const from = froms.get(file.path);
+    if (from === undefined) return [file];
+    const old = by.get(from)!;
+    const moved: Diff = { path: file.path, oldText: old.diffs.at(-1)!.oldText, newText: file.diffs[0]!.newText };
+    const diffs = [...old.diffs.slice(0, -1), ...(moved.oldText === moved.newText ? [] : [moved]), ...file.diffs.slice(1)];
+    const lines = diffs.map(countLines);
+    return [{ path: file.path, from, diffs, added: lines.reduce((n, l) => n + l.added, 0), removed: lines.reduce((n, l) => n + l.removed, 0) }];
+  });
+}
+
+/** The files `items` changed, by the names the page has for them. Worked out once for each state of a list: the
+ * page asks again a few times a second, and pairing reads every line. */
+const lists = new WeakMap<Diff, Map<string, Changed[]>>();
+export const filesOf = (items: Item[], name?: Short): Changed[] => namedFiles(changedFiles(items), name);
+export function namedFiles(files: Changed[], name: Short = (path) => path): Changed[] {
+  const first = files[0]?.diffs[0];
+  if (!first) return files;
+  const mark = `${files.length} ${files.reduce((n, f) => n + f.diffs.length, 0)} ${files.reduce((n, f) => n + f.added, 0)} ${files.reduce((n, f) => n + f.removed, 0)} ${name(files[0]!.path)}`;
+  const known = lists.get(first) ?? new Map<string, Changed[]>();
+  const out = known.get(mark) ?? withMoves(files.map((file) => ({ ...file, path: name(file.path) })));
+  // A list that grows leaves its earlier states behind; a step's, an answer's and the task's own may start alike.
+  known.delete(mark);
+  known.set(mark, out);
+  if (known.size > 4) known.delete(known.keys().next().value!);
+  lists.set(first, known);
+  return out;
+}
+
+/** Teumi tells the first 20 files that a command changed, and names 8 and counts the rest in its output. */
+const REST = /(?:^|\n)files changed by this command:\n[\s\S]*\n\.\.\. (\d+) more files changed(?=\n|$)/;
+export const unlistedOf = (items: Item[]): number =>
+  items.reduce((n, item) => {
+    const rest = isWork(item) && commandOf(item) ? REST.exec(item.result || item.output || "") : null;
+    return n + (rest ? Math.max(0, 8 + Number(rest[1]) - (item.diffs ?? []).length) : 0);
+  }, 0);
 
 /** What a step with no words of its own did: "Changed 118 files". */
 function didLine(step: Pick<WorkStep, "changed" | "ran" | "helpers" | "used">): string {
@@ -123,9 +201,9 @@ function didLine(step: Pick<WorkStep, "changed" | "ran" | "helpers" | "used">): 
 }
 
 /** The steps of one turn, from its items. `running`: the turn goes on. */
-export function turnSteps(items: Item[], running: boolean): WorkStep[] {
-  const plan = items.filter((item) => item.kind === "plan").at(-1)?.plan ?? [];
-  const planned = new Map(plan.map((point) => [point.text, point]));
+export function turnSteps(items: Item[], running: boolean, name: Short = (path) => path): WorkStep[] {
+  const plan = (items.filter((item) => item.kind === "plan").at(-1)?.plan ?? []).map(point);
+  const planned = new Map(plan.map((p) => [p.text, p]));
   const run = items.filter((item) => item.kind === "run").at(-1);
   const drafts: Draft[] = [];
   const byPoint = new Map<string, Draft>();
@@ -146,10 +224,11 @@ export function turnSteps(items: Item[], running: boolean): WorkStep[] {
     }
     if (!isWork(item)) continue;
     if (item.point !== undefined) {
-      let draft = byPoint.get(item.point);
+      const text = point({ text: item.point, status: "pending" }).text;
+      let draft = byPoint.get(text);
       if (!draft) {
-        draft = { id: `step:${item.point}`, name: item.point, from: "plan", why: clip(said, WHY_MAX), items: [], thought: [], status: planned.get(item.point)?.status ?? "completed" };
-        byPoint.set(item.point, draft);
+        draft = { id: `step:${text}`, name: text, from: "plan", why: clip(said, WHY_MAX), items: [], thought: [], status: planned.get(text)?.status ?? "completed" };
+        byPoint.set(text, draft);
         drafts.push(draft);
       }
       // Words came later: the first ones that did are the reason.
@@ -168,10 +247,10 @@ export function turnSteps(items: Item[], running: boolean): WorkStep[] {
   last?.thought.push(...thoughts);
   // The plan's own order, with what stood before it or left it where it began.
   const order = drafts.filter((draft) => draft.from !== "plan" || !planned.has(draft.name));
-  for (const point of plan) {
-    const id = `step:${point.text}`;
-    const draft = byPoint.get(point.text) ?? { id, name: point.text, from: "plan" as const, why: "", items: [], thought: [], status: point.status };
-    if (!order.some((d) => d.id === id)) order.push({ ...draft, status: point.status });
+  for (const p of plan) {
+    const id = `step:${p.text}`;
+    const draft = byPoint.get(p.text) ?? { id, name: p.text, from: "plan" as const, why: "", items: [], thought: [] };
+    if (!order.some((d) => d.id === id)) order.push({ ...draft, status: p.status, blocked: p.blocked });
   }
   const working = running ? (order.find((d) => d.status === "in_progress") ?? order.filter((d) => d.items.length > 0).at(-1)) : undefined;
   const ended = [...order].reverse().find((d) => d.items.length > 0);
@@ -179,12 +258,13 @@ export function turnSteps(items: Item[], running: boolean): WorkStep[] {
     const over = run?.status === "error" ? "failed" : run?.status === "stopped" ? "stopped" : null;
     const state: StepState =
       draft === working ? "working"
+      : draft.blocked ? "stopped"
       : draft.status === "pending" && draft.items.length === 0 ? "next"
       : draft.status === "completed" ? "done"
       : over && (draft.status === "in_progress" || (draft.status === undefined && draft === ended)) ? over
       : draft.status === "in_progress" ? "stopped"
       : "done";
-    return finish(draft, state);
+    return finish(draft, state, name);
   });
 }
 
@@ -192,14 +272,14 @@ export function turnSteps(items: Item[], running: boolean): WorkStep[] {
 export type WorkTurn = { id: string; words: string; steps: WorkStep[] };
 
 /** The turns of a task that did something. */
-export function workTurns(items: Item[], running: boolean): WorkTurn[] {
+export function workTurns(items: Item[], running: boolean, name?: Short): WorkTurn[] {
   const turns: Item[][] = [];
   for (const item of items) {
     if (starts(item) || turns.length === 0) turns.push([]);
     turns.at(-1)!.push(item);
   }
   return turns
-    .map((turn, at) => ({ id: starts(turn[0]!) ? turn[0]!.key : "start", words: starts(turn[0]!) ? plain(turn[0]!.text ?? "") : "", steps: turnSteps(turn, running && at === turns.length - 1) }))
+    .map((turn, at) => ({ id: starts(turn[0]!) ? turn[0]!.key : "start", words: starts(turn[0]!) ? plain(turn[0]!.text ?? "") : "", steps: turnSteps(turn, running && at === turns.length - 1, name) }))
     .filter((turn) => turn.steps.length > 0);
 }
 
@@ -229,8 +309,9 @@ export function cachedHunks(diff: Diff): Hunk[] {
 /** What a changed file is to the sorting rules. */
 const fileIn = (file: Changed): FileIn => ({
   path: file.path,
+  ...(file.from ? { from: file.from } : {}),
   hunks: file.diffs.flatMap(cachedHunks),
-  ...(file.diffs.length > 0 && file.diffs.at(-1)!.newText === "" && (file.diffs.at(-1)!.oldText ?? "") !== "" ? { deleted: true } : {}),
+  ...(wentAway(file) ? { deleted: true } : {}),
 });
 
 const size = (file: Changed) => file.added + file.removed;

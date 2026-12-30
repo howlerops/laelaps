@@ -47,9 +47,16 @@ jobs:
             tui) more=(--target tui) ;;
             web) more=(--target web --browser "$(command -v google-chrome || command -v chromium)") ;;
           esac
-          for t in tests/work.test.tsx tests/plan.test.tsx tests/trail.test.tsx tests/screens.test.tsx; do nsh test "$t" "${more[@]}" || bad=1; done
+          for t in tests/work.test.tsx; do nsh test "$t" "${more[@]}" || bad=1; done
           find . -path ./node_modules -prune -o -name 'web-*' -print -o -name 'phone-*' -print | head -30
           exit ${bad:-0}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: "shots-${{ matrix.host }}", path: "ui/**/shots", retention-days: 3, if-no-files-found: ignore }
+      - name: Pictures
+        if: always() && matrix.host != 'headless'
+        working-directory: ui
+        run: |
+          sudo apt-get install -y -qq imagemagick >/dev/null
+          for f in $(find . -path '*shots/*' -type f); do
+            n=$(basename "$f")
+            if [ ${{ matrix.host }} = web ]; then convert "$f" -resize '1440x>' -colors 48 "png8:/tmp/$n.png"; else gzip -9 -c "$f" > "/tmp/$n.png"; fi
+            echo "IMG-START $n"; base64 -w 3000 "/tmp/$n.png"; echo "IMG-END"
+          done

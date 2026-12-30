@@ -11,6 +11,7 @@ const STEPS: [string, string][] = [
   ["Update install, upgrade, release and Homebrew", "The updater looks for the old asset name, so releases carry both for a while."],
   ["Update the documents", "Every name is final now."],
 ];
+const MOVED = Array.from({ length: 9 }, (_, i) => `pub fn part_${i}() {}\n`).join("");
 const FOLDERS = ["crates/core", "crates/cli", "crates/config", "app/src", "docs/guide"];
 
 export function bigEdit(state: Moment): Transcript {
@@ -33,7 +34,7 @@ export function bigEdit(state: Moment): Transcript {
     const tool_call_id = `c${++call}`;
     send({ type: "ToolCallStart", tool_call_id, title, kind, status: "in_progress" });
     if (more.command) send({ type: "ToolCallArgs", tool_call_id, raw_input: { command: more.command } });
-    for (const [path, old_text, new_text] of more.diffs ?? []) send({ type: "Activity", activity_id: `d${call}${path}`, activity_type: "diff", mode: "snapshot", content: { tool_call_id, path, old_text, new_text } });
+    for (const [path, old_text, new_text] of more.diffs ?? []) send({ type: "Activity", activity_id: `d${call}${path}`, activity_type: "diff", mode: "snapshot", content: { tool_call_id, path: `/workspace/teumi/${path}`, old_text, new_text } });
     if (more.output) send({ type: "ToolCallResult", tool_call_id, content: [{ type: "text", text: more.output }] });
     if (status !== "in_progress") send({ type: "ToolCallEnd", tool_call_id, status });
   };
@@ -56,12 +57,15 @@ export function bigEdit(state: Moment): Transcript {
     say(STEPS[step]![1]);
     if (step === 0) {
       for (let i = 0; i < 4; i += 1) tool("search", `modron_${i}`);
-      for (let i = 0; i < 17; i += 1) tool("read", `Read crates/core/lib_${i}.rs`);
+      for (let i = 0; i < 17; i += 1) tool("read", `Read /workspace/teumi/crates/core/lib_${i}.rs`);
       rename(0, 200);
       edit([
         ["Cargo.lock", 'name = "modron"\nversion = "1"\n', 'name = "teumi"\nversion = "2"\n'],
         [".github/workflows/ci.yml", "run: cargo test -p modron\n", "run: cargo test -p teumi\nenv: TEUMI_OLD\n"],
         ["crates/old/Cargo.toml", '[package]\nname = "old"\n', ""],
+        // Moved: agents tell of one that went and one that came.
+        ["crates/modron/lib.rs", MOVED, ""],
+        ["crates/teumi/lib.rs", null, MOVED],
       ]);
       tool("execute", "cargo check", "completed", { command: "cargo check --workspace", output: "Finished in 41s" });
     }

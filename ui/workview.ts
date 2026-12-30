@@ -3,8 +3,8 @@
 // into steps are worksteps.ts; nothing here draws.
 
 import { cleanup, computed, effect, keymap, signal, untracked } from "nsh";
-import { type Changed, changedFiles, type Item } from "./transcript";
-import { type FileGroups, fileGroups, type WorkStep, workTurns, type WorkTurn } from "./worksteps";
+import type { Changed, Item } from "./transcript";
+import { type FileGroups, fileGroups, filesOf, namedFiles, shorten, unlistedOf, type WorkStep, workTurns, type WorkTurn } from "./worksteps";
 
 /** The counts change at most this often while an agent works. */
 const EVERY_MS = 250;
@@ -12,12 +12,12 @@ const EVERY_MS = 250;
 export const PART = 40;
 
 /** Only some of the files: one step's, or one answer's. */
-export type Only = { key: string; label: string; files: Changed[] };
+export type Only = { key: string; label: string; files: Changed[]; unlisted: number };
 export type StepAt = { turn: WorkTurn; step: WorkStep; /** Its place, from one. */ n: number };
 
 export type WorkView = ReturnType<typeof workView>;
 
-export function workView(source: { items: () => Item[]; running: () => boolean; /** There is a panel beside the conversation. */ beside: () => boolean }) {
+export function workView(source: { items: () => Item[]; running: () => boolean; /** The folder it works in: files are named from there. */ root: () => string; /** There is a panel beside the conversation. */ beside: () => boolean }) {
   // ---- what happened, a few times a second ------------------------------------------------------
   const shown = signal<{ items: Item[]; running: boolean }>({ items: [], running: false });
   let last = 0;
@@ -48,11 +48,13 @@ export function workView(source: { items: () => Item[]; running: () => boolean; 
     return groups;
   };
 
-  const turns = computed(() => workTurns(shown().items, shown().running));
+  const short = computed(() => shorten(source.root()));
+  const turns = computed(() => workTurns(shown().items, shown().running, short()));
   /** The newest answer's steps; the earlier ones are a row each above them. */
   const now = computed<WorkTurn>(() => turns().at(-1) ?? { id: "", words: "", steps: [] });
-  const files = computed(() => changedFiles(shown().items));
+  const files = computed(() => filesOf(shown().items, short()));
   const all = computed(() => groupsOf("all", files()));
+  const unlisted = computed(() => unlistedOf(shown().items));
   const running = () => shown().running;
   const any = () => turns().length > 0;
 
@@ -78,9 +80,9 @@ export function workView(source: { items: () => Item[]; running: () => boolean; 
     const turn = at ? turns().find((t) => t.id === at.turn) : undefined;
     if (!at || !turn) return null;
     const n = turn.steps.findIndex((step) => step.id === at.step);
-    if (n >= 0) return { key: idOf(turn, turn.steps[n]!), label: `Step ${n + 1}: ${turn.steps[n]!.name}`, files: turn.steps[n]!.changed };
+    if (n >= 0) return { key: idOf(turn, turn.steps[n]!), label: `Step ${n + 1}: ${turn.steps[n]!.name}`, files: turn.steps[n]!.changed, unlisted: turn.steps[n]!.unlisted };
     if (at.step) return null;
-    return { key: `turn:${turn.id}`, label: `After "${turn.words}"`, files: changedFiles(turn.steps.flatMap((step) => step.items)) };
+    return { key: `turn:${turn.id}`, label: `After "${turn.words}"`, files: filesOf(turn.steps.flatMap((step) => step.items), short()), unlisted: turn.steps.reduce((sum, step) => sum + step.unlisted, 0) };
   });
   /** The files listed now. */
   const listed = computed(() => (picked() ? groupsOf(picked()!.key, picked()!.files) : all()));
@@ -157,7 +159,10 @@ export function workView(source: { items: () => Item[]; running: () => boolean; 
     items.some((item) => lines().known.has(item.id)) ? items.flatMap((item) => lines().after.get(item.id) ?? []) : items.some((item) => item.kind !== "reasoning") ? [] : null;
 
   return {
-    turns, now, files, all, running, any, groupsOf,
+    short: (path: string) => short()(path),
+    /** An answer's files as the lists have them: named from the task's folder, a moved one once. */
+    named: (list: Changed[]) => namedFiles(list, short()),
+    turns, now, files, unlisted, all, running, any, groupsOf,
     tab, page, path, find, whole, picked, listed, file, touched,
     isOpen, toggle, stepOpen, idOf,
     showFiles, showStep, openFile, openPage, back, close,

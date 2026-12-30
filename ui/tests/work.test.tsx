@@ -16,7 +16,7 @@ const start = async (moment: Moment, size: { width: number; height: number } = w
     storage: { "sm.hub": HUB, "sm.session": SESSION, "laelaps.task.u.th_1": JSON.stringify(bigEdit(moment)) },
     network: {
       [`GET ${HUB}/v1/machines`]: { body: { machines: [{ machine_id: "m_1", name: "laptop", presence: { state: "online" } }] } },
-      [`GET ${HUB}/v1/threads`]: { body: { threads: [{ thread_id: "th_1", title: "Rename Modron to Teumi", machine_id: "m_1", status: moment === "working" ? "running" : "idle", agent: "teumi" }] } },
+      [`GET ${HUB}/v1/threads`]: { body: { threads: [{ thread_id: "th_1", title: "Rename Modron to Teumi", machine_id: "m_1", status: moment === "working" ? "running" : "idle", agent: "teumi", workspace: "/workspace/teumi" }] } },
       [`GET ${HUB}/v1/threads/th_1`]: { status: 503, body: { error: "no", message: "no" } },
       [`POST ${HUB}/v1/threads/th_1/subscribe-ticket`]: { status: 503, body: { error: "no", message: "no" } },
     },
@@ -47,7 +47,7 @@ test("while it works: the step it is at is open, with why, what it used and what
   // Five points, the last two not begun; only the one it is at is open.
   expect(app.count("id:step-next")).toBe(2);
   expect(app.count("id:step-why")).toBe(1);
-  expect(app.accessibility("id:step-row-1")?.label).toBe("Rename crates and directories: done, 203 files. Open");
+  expect(app.accessibility("id:step-row-1")?.label).toBe("Rename crates and directories: done, 204 files. Open");
   // The command it ran before says how that went.
   await app.press("id:part-ran-1");
   await app.waitFor("text:Try 2, failed");
@@ -73,6 +73,7 @@ test("from a step to its files, to one file, and back, in a wide window", async 
   // What can do harm stands first; what every file got is one row.
   await app.waitFor("id:file-.github/workflows/ci.yml");
   await app.waitFor("id:file-crates/old/Cargo.toml");
+  await app.waitFor("text:Moved, 1");
   await shot(app, "web-files");
   expect(app.shows("id:file-crates/core/part-0/file_0.rs")).toBe(false);
   await app.press("id:group-crates/core");

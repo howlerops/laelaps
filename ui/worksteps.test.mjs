@@ -76,6 +76,49 @@ for (const example of examples.files)
     for (const edit of example.edits) if (edit.left) assert.deepStrictEqual(kinds.withoutShared({ old: edit.old, new: edit.new }, sorted.swaps), edit.left);
   });
 
+/** A text of the examples: as it stands, or so many lines alike with some others among them. */
+const textOf = (text) =>
+  text === null || typeof text === "string" ? text : Array.from({ length: text.lines }, (_, i) => `${text.with[i + 1] ?? text.line.replaceAll("{n}", i + 1)}\n`).join("");
+
+for (const example of examples.told)
+  test(example.name, () => {
+    const t = empty();
+    example.told.forEach(({ path, before, after }, i) =>
+      apply(t, { seq: i + 1, task_id: "t", event: { type: "Activity", activity_type: "diff", content: { tool_call_id: "c1", path: `/workspace/api/${path}`, old_text: textOf(before), new_text: textOf(after) } } }),
+    );
+    const files = work.filesOf(t.items, work.shorten("/workspace/api"));
+    const groups = work.fileGroups(files);
+    const { count, from, removed, first, ...kindsOf } = example.want;
+    assert.equal(files.length, count);
+    if (from) assert.deepStrictEqual(Object.fromEntries(files.flatMap((file) => (file.from ? [[file.path, file.from]] : []))), from);
+    if (removed !== undefined) assert.equal(groups.removed, removed);
+    if (first) assert.deepStrictEqual([...groups.sorted.first].sort(), first);
+    for (const [kind, want] of Object.entries(kindsOf)) assert.deepStrictEqual(groups.kinds[kind].map((file) => file.path).sort(), want, kind);
+  });
+
+test("a path is told from the folder the task works in", () => {
+  assert.equal(work.shorten("/workspace/api")("/workspace/api/src/a.ts"), "src/a.ts");
+  assert.equal(work.shorten("/workspace")("/workspace/api/src/a.ts"), "api/src/a.ts");
+  assert.equal(work.shorten("~/code/api")("/Users/ada/code/api/src/a.ts"), "src/a.ts");
+  assert.equal(work.shorten("~/code/api")("/etc/hosts"), "/etc/hosts");
+  assert.equal(work.shorten("")("src/a.ts"), "src/a.ts");
+});
+
+test("a long change that comes in pieces keeps both of its sides", () => {
+  const t = empty();
+  const piece = (seq, mode, old_text, new_text) => apply(t, { seq, task_id: "t", event: { type: "Activity", activity_type: "diff", mode, content: { tool_call_id: "c1", path: "a", old_text, new_text } } });
+  piece(1, "snapshot", "one\n", "uno\n");
+  piece(2, "append", "two\n", "dos\n");
+  assert.deepStrictEqual(t.items[0].diffs, [{ path: "a", oldText: "one\ntwo\n", newText: "uno\ndos\n" }]);
+});
+
+test("files a command changed beyond those that were told are counted, never left out in silence", () => {
+  const command = (result, diffs) => ({ id: "tool:1", key: "1", kind: "tool", seq: 1, args: { command: "git mv a b" }, toolKind: "execute", status: "completed", result, diffs });
+  const told = Array.from({ length: 20 }, (_, i) => ({ path: `f${i}`, oldText: "a", newText: "b" }));
+  assert.equal(work.unlistedOf([command("done\nfiles changed by this command:\na.txt:1 (+6 -6)\n... 242 more files changed\n", told)]), 230);
+  assert.equal(work.unlistedOf([command("... 3 more files changed", told)]), 0);
+});
+
 test("a thought belongs to the call it led to, and a step without words says what it did", () => {
   const item = (id, fields) => ({ id, key: id, seq: 1, ...fields });
   const [step] = work.turnSteps([item("user:m", { kind: "user", text: "go" }), item("reasoning:1", { kind: "reasoning", text: "Hm" }), item("tool:1", { kind: "tool", toolKind: "execute", args: { command: "ls" }, status: "completed" })], false);

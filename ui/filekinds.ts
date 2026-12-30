@@ -2,6 +2,7 @@
 // only got the change all the others got, only moved, or were written by a tool. Plain text comparison;
 // Teumi's terminal has the same rules in Rust, and both pass docs/ux/steps-examples.json.
 
+import { lineChanges } from "./lines";
 import type { Diff } from "./transcript";
 
 export type FileKind = "read" | "same" | "moved" | "generated";
@@ -168,47 +169,72 @@ function onlyShared(file: FileIn, swaps: Swap[]): boolean {
 
 const cut = (text: string) => (text === "" ? [] : (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n"));
 
-/** Above this many lines compared with each other, what is between the first and the last change is one hunk. */
-const MAX_CELLS = 250_000;
-
 /** The hunks of an edit: only lines that changed, no lines around them. */
 export function hunksOf(diff: Pick<Diff, "oldText" | "newText">): Hunk[] {
   const a = cut(diff.oldText ?? "");
   const b = cut(diff.newText);
-  let head = 0;
-  while (head < a.length && head < b.length && a[head] === b[head]) head += 1;
-  let endA = a.length;
-  let endB = b.length;
-  while (endA > head && endB > head && a[endA - 1] === b[endB - 1]) {
-    endA -= 1;
-    endB -= 1;
-  }
-  const x = a.slice(head, endA);
-  const y = b.slice(head, endB);
-  if (x.length + y.length === 0) return [];
-  if (x.length === 0 || y.length === 0 || x.length * y.length > MAX_CELLS) return [{ old: x, new: y }];
-  const lcs = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0));
-  for (let i = x.length - 1; i >= 0; i -= 1)
-    for (let j = y.length - 1; j >= 0; j -= 1) lcs[i]![j] = x[i] === y[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
-  const out: Hunk[] = [];
-  let hunk: Hunk = { old: [], new: [] };
-  let i = 0;
-  let j = 0;
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) {
-      if (hunk.old.length + hunk.new.length > 0) out.push(hunk);
-      hunk = { old: [], new: [] };
-      i += 1;
-      j += 1;
-    } else if (i < x.length && (j >= y.length || lcs[i + 1]![j]! >= lcs[i]![j + 1]!)) hunk.old.push(x[i++]!);
-    else hunk.new.push(y[j++]!);
-  }
-  if (hunk.old.length + hunk.new.length > 0) out.push(hunk);
-  return out;
+  return lineChanges(a, b).map((change) => ({ old: a.slice(change.from, change.to), new: b.slice(change.at, change.end) }));
 }
 
 /** The folder a file is listed under: its first two, its only one, or none. */
 export function folderOf(path: string): string {
   const parts = path.split("/");
   return parts.length > 2 ? `${parts[0]}/${parts[1]}` : parts.length === 2 ? parts[0]! : "";
+}
+
+// ---- moved files ------------------------------------------------------------------------------
+
+/** Two files share at least this part of the longer one's text to be one file that moved. */
+const MOVED_PART = 0.5;
+/** A text of fewer lines says little: it moved only if it is the same, under the same name. */
+const MOVED_LINES = 5;
+
+export type Gone = { path: string; text: string };
+const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+const told = (text: string) => cut(text).map((line) => line.trim()).filter((line) => line !== "");
+
+/** Which new file each deleted one became: agents tell of a move as a file that went and one that came. Each
+ * is in one pair at most, the likest first; of equals, the one that kept its name, then the nearer path. */
+export function movedPairs(gone: Gone[], came: Gone[]): Map<string, string> {
+  const lines = came.map((file) => told(file.text));
+  const long = (list: string[]) => list.reduce((n, line) => n + line.length, 0);
+  const sizes = lines.map(long);
+  /** Where each line stands, so that only files with a line in common are compared. */
+  const places = new Map<string, Map<number, number>>();
+  lines.forEach((list, i) => {
+    for (const line of list) {
+      const at = places.get(line) ?? new Map<number, number>();
+      at.set(i, (at.get(i) ?? 0) + 1);
+      places.set(line, at);
+    }
+  });
+  const pairs: { from: string; to: string; part: number; name: boolean; near: number }[] = [];
+  for (const file of gone) {
+    const mine = told(file.text);
+    const size = long(mine);
+    if (size === 0) continue;
+    const counts = new Map<string, number>();
+    for (const line of mine) counts.set(line, (counts.get(line) ?? 0) + 1);
+    const shared = new Map<number, number>();
+    for (const [line, n] of counts) for (const [i, m] of places.get(line) ?? []) shared.set(i, (shared.get(i) ?? 0) + line.length * Math.min(n, m));
+    for (const [i, n] of shared) {
+      const part = n / Math.max(size, sizes[i]!);
+      const to = came[i]!.path;
+      const name = nameOf(file.path) === nameOf(to);
+      if (part < MOVED_PART || (Math.min(mine.length, lines[i]!.length) < MOVED_LINES && !(name && came[i]!.text === file.text))) continue;
+      const a = file.path.split("/").reverse();
+      const b = to.split("/").reverse();
+      const apart = a.findIndex((folder, k) => folder !== b[k]);
+      pairs.push({ from: file.path, to, part, name, near: apart < 0 ? a.length : apart });
+    }
+  }
+  pairs.sort((x, y) => y.part - x.part || Number(y.name) - Number(x.name) || y.near - x.near || (x.from + x.to < y.from + y.to ? -1 : 1));
+  const out = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const { from, to } of pairs) {
+    if (out.has(from) || taken.has(to)) continue;
+    out.set(from, to);
+    taken.add(to);
+  }
+  return out;
 }

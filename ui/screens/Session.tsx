@@ -586,7 +586,7 @@ export function Session(props: { id: string }) {
 
   // ---- its steps and files (docs/ux/steps.md) ------------------------------------------------------
   const panel = () => roomForPanel() && sidePanel();
-  const work = workView({ items: () => model().items, running: () => model().task !== null && started(), beside: panel });
+  const work = workView({ items: () => model().items, running: () => model().task !== null && started(), root: () => row()?.workspace ?? "", beside: panel });
   /** Where there is no room for the panel its page takes the whole place, and an opened file with it. */
   const paged = () => !panel() && (work.page() || work.path() !== null);
   const foot = () => (
