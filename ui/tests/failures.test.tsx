@@ -35,6 +35,20 @@ test("a turn whose computer started anew says so, and offers the message again",
   expect(said).toMatchObject({ title: "Its computer restarted", signin: false, again: true, told: true });
 });
 
+test("a computer that couldn't be woken is never the agent's fault, whatever the cause says", () => {
+  for (const cause of ["the wake failed (503): no capacity", "the wake failed (500): container could not start", "the wake failed (429): too many requests", "the wake failed (403): forbidden", "the wake failed (401): unauthorized", "the wake could not be asked for"]) {
+    const said = failureOf({ message: `Laelaps could not wake this workspace, so this message did not run: ${cause}. Send it again to try once more.` }, "Teumi");
+    expect(said).toMatchObject({ title: "Laelaps couldn't wake its computer", signin: false, again: true });
+    // The cause is worth reading: it stays under the headline.
+    expect(said.told).toBe(undefined);
+    expect(said.start).toBe(undefined);
+  }
+  expect(failureOf({ message: "this workspace was archived or deleted, so this message did not run." }, "Teumi")).toMatchObject({ title: "Its computer is gone", told: true });
+  const owner = failureOf({ message: "this workspace's owner can no longer start it, so this message did not run." }, "Teumi");
+  expect(owner).toMatchObject({ title: "Its computer can't be started", told: true });
+  expect(owner.again).toBe(undefined);
+});
+
 test("a failed request alone is no missing sign-in, and an ending nobody knows keeps its own words", () => {
   for (const message of ["request failed", "anthropic: request failed", "error: cannot start: anthropic: request failed"]) expect(failureOf({ message }, "Teumi").signin).toBe(false);
   expect(failureOf({ message: "error: cannot start: anthropic: request failed" }, "Teumi")).toMatchObject({ title: "Teumi didn't start", start: true, again: true });
