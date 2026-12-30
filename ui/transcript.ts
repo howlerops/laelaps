@@ -776,10 +776,12 @@ export function failureOf(item: Pick<Item, "message">, agent: string): Failure {
     const told = /^([a-z_]+: )?$/.test(said.slice(0, ended.index));
     const unread = ended[2]?.toLowerCase() === "read" || ended[1]?.toLowerCase().startsWith("could not attach") === true;
     const kept = unread ? "It never began on your message, which is saved." : "It stopped before it could finish. Your message and what it did so far are saved.";
+    // Teumi without a sign-in stops before it reads anything, and the runner may not know why.
+    const check = unread ? " If it ends the same way, check the sign-in." : "";
     if (why.includes("refused")) return { title: `${name}'s sign-in has ended`, meaning: `It was refused, or it is too old. ${kept}`, signin: true, again: true, told };
     if (why.includes("signed in")) return { title: `${name} isn't signed in`, meaning: kept, signin: true, again: true, told };
-    if (why.includes("start")) return { title: `${name} didn't start in time`, meaning: `${kept} Sending it again often helps.`, signin: false, again: true, told };
-    return { title: `${name} stopped by itself`, meaning: `${kept} Send it again to go on.`, signin: false, again: true, told };
+    if (why.includes("start")) return { title: `${name} didn't start in time`, meaning: `${kept} Sending it again often helps.${check}`, signin: false, again: true, start: unread, told };
+    return { title: `${name} stopped by itself`, meaning: `${kept} Send it again to go on.${check}`, signin: false, again: true, start: unread, told };
   }
   if (/\b(token|context|input)[ -](budget|window|limit)\b|budget exceeded|(prompt|input|conversation|context) (is )?too long/i.test(said)) {
     return { title: "This conversation is too long to go on", meaning: "What it did so far is kept. Start a new conversation to go on.", signin: false };
