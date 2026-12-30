@@ -14,7 +14,8 @@
 # Cost: one billed container for about 5 minutes, started twice, a few cents; and two short
 # answers on the person's own model plan. Nothing runs it by itself.
 #
-# Needs HUB_URL (https://...) and SM_TOKEN (an owner or admin session token of that hub) in the
+# Needs LOGIN_FROM, the id of the person's workspace whose sign-in the test's workspace copies
+# (as the page does with "Copy my sign-in"), and HUB_URL (https://...) and SM_TOKEN (an owner or admin session token of that hub) in the
 # environment. The token is sent in a header from stdin, never on the command line, and never
 # printed. REPO (default howlerops/laelaps-signin-test) must be reachable by the hub's GitHub App.
 # Prints one line per step and PASS or FAIL; exits non-zero on FAIL.
@@ -23,6 +24,8 @@ set -euo pipefail
 : "${SM_TOKEN:?set SM_TOKEN to an owner or admin session token}"
 [[ "$HUB_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo "HUB_URL must be https://host" >&2; exit 2; }
 REPO="${REPO:-howlerops/laelaps-signin-test}"
+: "${LOGIN_FROM:?set LOGIN_FROM to the id of the workspace whose sign-in the test copies}"
+[[ "$LOGIN_FROM" =~ ^ws_[0-9a-f]{32}$ ]] || { echo "LOGIN_FROM must be a workspace id (ws_...)" >&2; exit 2; }
 SLEEP_AFTER_S="${SLEEP_AFTER_S:-60}"
 WAIT_S="${WAIT_S:-600}"
 command -v jq >/dev/null || { echo "jq is needed" >&2; exit 2; }
@@ -116,8 +119,8 @@ create() {
 }
 
 started=$(now)
-create "$(jq -nc --arg name "restart-check-$(date +%s)" --arg repo "$REPO" \
-  '{name:$name, sleep_after_ms:1800000, repos:[{repo:$repo}], github:"github_app",
+create "$(jq -nc --arg name "restart-check-$(date +%s)" --arg repo "$REPO" --arg from "$LOGIN_FROM" \
+  '{name:$name, sleep_after_ms:1800000, repos:[{repo:$repo}], github:"github_app", login_from:$from,
     task:{prompt:"Run the shell command `sleep 150` and wait for it, then answer with the single word finished.", agent:"teumi"}}')"
 echo "1. workspace $ws, task thread $thread"
 
