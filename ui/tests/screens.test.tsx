@@ -245,6 +245,9 @@ test("answers read as whole sentences, and an agent's own longer words are kept"
 
 test("a failure says what happened in plain words", () => {
   expect(failureOf({ message: "authentication_error: OAuth token has expired (401)" }, "Claude Code")).toMatchObject({ title: "Claude Code isn't signed in any more", signin: true });
+  // It never began, and nobody said why.
+  for (const message of ["could not start the agent: the connection closed", "the agent did not start within 60 seconds; check its sign-in and network, then try again"])
+    expect(failureOf({ message }, "Teumi")).toMatchObject({ title: "Teumi didn't start", signin: false, start: true });
   expect(failureOf({ message: "429 rate limit" }, "Teumi").title).toBe("The plan's limit is used up for now");
   expect(failureOf({ message: "budget exceeded: assembled context is over 180000 tokens" }, "Teumi").title).toBe("This conversation is too long to go on");
   expect(failureOf({ message: "Your credit balance is too low to access the Anthropic API." }, "Teumi").title).toBe("The plan has no usage left");

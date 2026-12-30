@@ -28,6 +28,14 @@ Code, oh-my-pi and Codex stay choices (`task.agent`, or the picker). Teumi runs 
 - a borrowed ChatGPT sign-in (`login_from` from a workspace with `codex-login`, M4-009b);
 - a Claude API key bound on `api.anthropic.com` (M4-009d).
 
+A copied or borrowed sign-in comes back at every wake too (Dec 29). The hub sends the wake the
+source it was given (`loginFrom`, checked as at a start: same org and owner, not archived), and the
+Workspace DO copies it again only where it is missing, as after a lost container, which comes back
+with `/workspace` alone. One that is there is left as it is. When it cannot be copied, the wake
+still goes on and the DO leaves the runner a note (`~/.sm/login-missing`), so the next task that
+cannot start ends with "the agent isn't signed in in this workspace. Sign in again here, then send
+your message again." in place of waiting.
+
 With none of them the hub refuses the create (`400`) before anything is written, saying what to sign
 in to ("Teumi needs a sign-in to run on ...": Sign in to Claude or Sign in with ChatGPT and
 `login_from`, a Claude API key, or another agent), rather than starting a task that would fail. A

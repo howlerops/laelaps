@@ -20,6 +20,14 @@ use crate::workspace_do::{InstanceType, WorkspaceControl};
 
 /// Most hostnames in one egress allowlist (the Workspace DO's own limit).
 pub const EGRESS_LIMIT: usize = 64;
+/// The hosts the outbound handler lets every workspace download from (`READ_ONLY_HOSTS` in
+/// workers/workspace/src/outbound.ts, which decides; a test holds the two together).
+pub const EGRESS_DOWNLOADS: [&str; 4] = [
+    "registry.npmjs.org",
+    "index.crates.io",
+    "static.crates.io",
+    "nsh.dev",
+];
 const NAME_MAX: usize = 64;
 const COLUMNS: &str = "id, org_id, name, status, instance, egress, run_state, queued_at, \
     image_tag, created_at, repos, launch_thread_id, owner_user_id, login_from, borrows_chatgpt, \
@@ -206,6 +214,8 @@ fn to_json(row: &crate::db::Row) -> Value {
         "status": row.get("status"),
         "instance": row.get("instance"),
         "egress": egress,
+        // What every cloud task may download from besides, though its own list doesn't name it.
+        "egress_downloads": EGRESS_DOWNLOADS,
         "run_state": row.get("run_state"),
         "image_tag": row.get("image_tag"),
         "created_at": row.get("created_at"),
@@ -958,6 +968,18 @@ mod tests {
             parse_egress(Some(&Value::Array(many))).unwrap_err().status,
             400
         );
+    }
+
+    /// What the page shows as allowed is what the outbound handler lets through.
+    #[test]
+    fn the_default_downloads_are_the_outbound_handlers() {
+        let handler = include_str!("../../../../workers/workspace/src/outbound.ts");
+        let (_, rest) = handler
+            .split_once("export const READ_ONLY_HOSTS: readonly string[] = ")
+            .expect("READ_ONLY_HOSTS in outbound.ts");
+        let (list, _) = rest.split_once(';').expect("its end");
+        let hosts: Vec<String> = serde_json::from_str(list).expect("a list of hosts");
+        assert_eq!(hosts, EGRESS_DOWNLOADS);
     }
 
     #[test]

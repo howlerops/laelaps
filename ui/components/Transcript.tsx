@@ -318,8 +318,8 @@ function RunEnd(props: { item: Item; agent: string }) {
         <Text class={join(PROSE, "flex-1 font-semibold")}>{failure().title}</Text>
       </View>
       <Text class={join(PROSE, "pl-5")}>{failure().meaning}</Text>
-      <If when={props.item.message}>
-        <Text class={join(MONO, "pl-5 pt-1 text-muted-foreground")}>{props.item.message}</Text>
+      <If when={props.item.message && !failure().told}>
+        <Text class={join(MONO, "pl-5 pt-1 text-muted-foreground")}>{props.item.message?.replace(/^harness_missing: /, "")}</Text>
       </If>
     </View>
   );

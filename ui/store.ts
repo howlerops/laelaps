@@ -34,8 +34,8 @@ export type Route =
   // sign-ins (M7-012c).
   | { name: "terminal"; id: string; program: TerminalProgram; back?: SigninBack };
 /** The pages whose sign-ins open the terminal and take the person back. */
-export type SigninBack = "new-workspace" | "starting" | "setup" | "computer" | { idea: string };
-export const signinBack = (back: SigninBack): Route => (typeof back === "object" ? { name: "idea", id: back.idea, ask: true } : { name: back });
+export type SigninBack = "new-workspace" | "starting" | "setup" | "computer" | { idea: string } | { thread: string };
+export const signinBack = (back: SigninBack): Route => (typeof back !== "object" ? { name: back } : "thread" in back ? { name: "thread", id: back.thread } : { name: "idea", id: back.idea, ask: true });
 
 const HOME: Route = { name: "home" };
 export const route = signal<Route>(HOME);
