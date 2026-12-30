@@ -36,9 +36,10 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # OS packages from the base's Debian release. `sudo` lets the runner start harness processes
 # as the `harness` user and as no one else (/etc/sudoers.d/runner below). sudo's default
 # env_reset drops the runner's environment, so the harness sees only what the runner passes.
+# libssl-dev: worker-build (below) links OpenSSL, as do many crates a task builds (Dec 30).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git gnupg openssh-client sudo build-essential pkg-config \
+      ca-certificates curl git gnupg openssh-client sudo build-essential pkg-config libssl-dev \
  && rm -rf /var/lib/apt/lists/*
 
 # The sandbox shim from the matching cloudflare/sandbox image.
