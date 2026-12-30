@@ -19,6 +19,8 @@ import {
   type ErrorCode,
   type ExecRequest,
   type ExecResponse,
+  type ForgetRequest,
+  type ForgetResponse,
   type PreviewRequest,
   type PreviewResponse,
   type Result,
@@ -210,6 +212,10 @@ export class WorkspaceDO extends DurableObject<Env> {
   stop(req?: StopRequest): Promise<Result<StopResponse>> {
     return this.core.stop(req);
   }
+  /** Dec 30: the workspace is deleted, with its backups. */
+  forget(req?: ForgetRequest): Promise<Result<ForgetResponse>> {
+    return this.core.forget(req);
+  }
   status(req?: StatusRequest): Promise<Result<StatusResponse>> {
     return this.core.status(req);
   }
@@ -331,6 +337,8 @@ export class WorkspaceDO extends DurableObject<Env> {
         return this.core.start(body);
       case "stop":
         return this.core.stop(body);
+      case "forget":
+        return this.core.forget(body);
       case "status":
         return this.core.status(body);
       case "snapshot":

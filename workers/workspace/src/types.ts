@@ -14,6 +14,7 @@ export type InstanceType = (typeof INSTANCE_TYPES)[number];
 export const RPC_METHODS = [
   "start",
   "stop",
+  "forget",
   "status",
   "snapshot",
   "restore",
@@ -471,6 +472,20 @@ export interface StartResponse {
   forked?: { dirs: number };
 }
 
+/**
+ * Dec 30: the workspace is deleted. `also`: the hub's checkpoint backups of it, deleted with its
+ * own sleep backups.
+ */
+export interface ForgetRequest {
+  also?: BackupHandle[];
+}
+export interface ForgetResponse {
+  /** Backups deleted now. */
+  deleted: number;
+  /** Backups that wait: lent to a copy or fork a moment ago, or a delete that failed. */
+  waiting: number;
+}
+
 export type StopRequest = Record<string, never>;
 export interface StopResponse {
   state: "stopped";
@@ -492,6 +507,10 @@ export interface StatusResponse {
   idleAt: number | null;
   /** The last sleep and wake steps, oldest first. */
   sleepLog: SleepEvent[];
+  /** Dec 30: backups waiting to be deleted (a delete that failed is tried again by the alarm). */
+  backupsToDelete: number;
+  /** Dec 30: the workspace was deleted (`forget`): it starts, wakes and lends nothing again. */
+  deleted: boolean;
 }
 
 export type TouchRequest = Record<string, never>;
@@ -682,6 +701,7 @@ export interface BorrowRefreshResponse {
 export interface RpcMap {
   start: [StartRequest, StartResponse];
   stop: [StopRequest, StopResponse];
+  forget: [ForgetRequest, ForgetResponse];
   status: [StatusRequest, StatusResponse];
   snapshot: [SnapshotRequest, SnapshotResponse];
   restore: [RestoreRequest, RestoreResponse];

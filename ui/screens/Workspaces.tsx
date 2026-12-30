@@ -35,7 +35,7 @@ import {
   type Workspace,
 } from "../hub";
 import { age, workspacePresence } from "../status";
-import { cloud, computer, go, isAdmin, machineKnown, personAt, workspaceNote } from "../store";
+import { cloud, computer, go, isAdmin, isOrgOwner, machineKnown, personAt, workspaceNote } from "../store";
 import { AgentPicker } from "./NewTask";
 import { copyName, mayCopy, openBox, openCopy } from "./draft";
 import { failure } from "./signins";
@@ -432,15 +432,17 @@ export function WorkspacePage(props: { id: string }) {
         </ListGroup>
         </If>
 
-        <If when={isAdmin() && !!workspace()}>
+        <If when={isAdmin() && !!workspace() && (!person() || isOrgOwner())}>
           <View class="items-start px-4">
             <Button testID="workspace-archive" variant="ghost" size="sm" label="Archive this copy" onPress={() => archiving.set(true)} />
           </View>
         </If>
       </PaneBody>
       <Dialog open={archiving()} onClose={() => archiving.set(false)} title={`Archive ${workspace()?.name ?? "this copy"}?`} testID="archive-dialog">
-        <Text class="text-body text-muted-foreground">
-          It stops now and leaves the list. Its task stays readable, and its pull requests stay on GitHub. Sign-ins kept in it go with it.
+        <Text testID="archive-text" class="text-body text-muted-foreground">
+          {person()
+            ? `This is ${person()}'s copy. It stops now and leaves the list. Their files, backups and the sign-ins saved in it are deleted for good. Its task stays readable, and its pull requests stay on GitHub.`
+            : "It stops now and leaves the list. Its files, its backups and the sign-ins saved in it are deleted for good. Its task stays readable, and its pull requests stay on GitHub."}
         </Text>
         <ButtonRow class="justify-end">
           <Button testID="archive-cancel" label="Cancel" onPress={() => archiving.set(false)} />
