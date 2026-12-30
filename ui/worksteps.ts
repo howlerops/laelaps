@@ -136,10 +136,7 @@ export function shorten(root: string): Short {
   };
 }
 
-const wentAway = (file: Changed) => {
-  const last = file.diffs.at(-1);
-  return last && last.newText === "" && (last.oldText ?? "") !== "" ? { path: file.path, text: last.oldText! } : null;
-};
+const wentAway = (file: Changed) => (file.gone ? { path: file.path, text: file.diffs.at(-1)!.oldText ?? "" } : null);
 /** Files made by these items and written once or more since: what each held at first. */
 const cameNew = (file: Changed) => (file.diffs[0] && file.diffs[0].oldText === null && !wentAway(file) ? { path: file.path, text: file.diffs[0].newText } : null);
 

@@ -83,8 +83,9 @@ const textOf = (text) =>
 for (const example of examples.told)
   test(example.name, () => {
     const t = empty();
+    apply(t, { seq: 1, task_id: "t", event: { type: "ToolCallStart", tool_call_id: "c1", title: "Bash", kind: "execute", status: "completed" } });
     example.told.forEach(({ path, before, after }, i) =>
-      apply(t, { seq: i + 1, task_id: "t", event: { type: "Activity", activity_type: "diff", content: { tool_call_id: "c1", path: `/workspace/api/${path}`, old_text: textOf(before), new_text: textOf(after) } } }),
+      apply(t, { seq: i + 2, task_id: "t", event: { type: "Activity", activity_type: "diff", content: { tool_call_id: "c1", path: `/workspace/api/${path}`, old_text: textOf(before), new_text: textOf(after) } } }),
     );
     const files = work.filesOf(t.items, work.shorten("/workspace/api"));
     const groups = work.fileGroups(files);
@@ -95,6 +96,12 @@ for (const example of examples.told)
     if (first) assert.deepStrictEqual([...groups.sorted.first].sort(), first);
     for (const [kind, want] of Object.entries(kindsOf)) assert.deepStrictEqual(groups.kinds[kind].map((file) => file.path).sort(), want, kind);
   });
+
+test("an edit that takes a passage out doesn't take the file away", () => {
+  const edit = { id: "tool:1", key: "1", kind: "tool", seq: 1, toolKind: "edit", status: "completed", diffs: [{ path: "a.ts", oldText: "one\ntwo\nthree\nfour\nfive\n", newText: "" }, { path: "b.ts", oldText: null, newText: "one\ntwo\nthree\nfour\nfive\n" }] };
+  const files = work.filesOf([edit]);
+  assert.deepStrictEqual(files.map((file) => [file.path, file.gone, file.from]), [["a.ts", false, undefined], ["b.ts", false, undefined]]);
+});
 
 test("a path is told from the folder the task works in", () => {
   assert.equal(work.shorten("/workspace/api")("/workspace/api/src/a.ts"), "src/a.ts");

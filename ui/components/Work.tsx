@@ -464,7 +464,7 @@ function StepsList(props: { view: WorkView; keys: Keys; agent: string; now: numb
 
 // ---- the files --------------------------------------------------------------------------------
 
-const deleted = (file: Changed) => file.diffs.at(-1)?.newText === "" && (file.diffs.at(-1)?.oldText ?? "") !== "";
+const deleted = (file: Changed) => file.gone === true;
 
 /** One file: its folder may be cut, its name never is. */
 function FileRow(props: { view: WorkView; keys: Keys; file: Changed; under?: string }) {

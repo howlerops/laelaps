@@ -69,6 +69,9 @@ row, "12 files changed outside the steps".
 
 ## 5. Kinds of file
 
+**Deleted** is a file that a command, or a call that deletes or moves, left with nothing. An edit that takes a passage out also
+leaves nothing in its place, and is not one.
+
 **Moved files first.** Agents tell of a move as a file that went and a new one that came, so those are paired before
 anything is counted or sorted. A pair shares at least half of the longer one's text: lines without the
 spaces around them, empty ones left out, each as long as its characters. The likest pair goes first; of equals the one

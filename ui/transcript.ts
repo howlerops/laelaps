@@ -555,7 +555,7 @@ export function lostWords(lost: NonNullable<Item["lost"]>, agent: string, files:
 // ---- what a person reads (standard §6 Transcript) ------------------------------------------------
 
 /** A file the agent changed in one turn: its diffs, and the lines they add and remove. */
-export type Changed = { path: string; diffs: Diff[]; added: number; removed: number; /** Where it was before it moved. */ from?: string };
+export type Changed = { path: string; diffs: Diff[]; added: number; removed: number; /** Where it was before it moved. */ from?: string; /** It is no longer there. */ gone?: boolean };
 
 /** The transcript as it is drawn: a message, an answer or a failure is its own block; the steps
  * between them fold into one; a turn's plan and changed files come after its last answer. */
@@ -586,10 +586,12 @@ export function changedFiles(items: Item[]): Changed[] {
   const files = new Map<string, Changed>();
   for (const item of items) {
     if (item.status === "failed") continue;
+    // An edit that takes a passage out leaves nothing in its place, and the file stays.
+    const takes = item.toolKind === "delete" || item.toolKind === "move" || item.toolKind === "execute" || !!commandOf(item);
     for (const diff of item.diffs ?? []) {
       const file = files.get(diff.path) ?? { path: diff.path, diffs: [], added: 0, removed: 0 };
       const { added, removed } = countLines(diff);
-      files.set(diff.path, { ...file, diffs: [...file.diffs, diff], added: file.added + added, removed: file.removed + removed });
+      files.set(diff.path, { ...file, diffs: [...file.diffs, diff], added: file.added + added, removed: file.removed + removed, gone: takes && diff.newText === "" && (diff.oldText ?? "") !== "" });
     }
   }
   return [...files.values()];

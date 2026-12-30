@@ -62,11 +62,13 @@ export function bigEdit(state: Moment): Transcript {
       edit([
         ["Cargo.lock", 'name = "modron"\nversion = "1"\n', 'name = "teumi"\nversion = "2"\n'],
         [".github/workflows/ci.yml", "run: cargo test -p modron\n", "run: cargo test -p teumi\nenv: TEUMI_OLD\n"],
+      ]);
+      tool("execute", "git mv", "completed", { command: "git mv crates/modron crates/teumi && git rm crates/old/Cargo.toml", output: "", diffs: [
         ["crates/old/Cargo.toml", '[package]\nname = "old"\n', ""],
         // Moved: agents tell of one that went and one that came.
         ["crates/modron/lib.rs", MOVED, ""],
         ["crates/teumi/lib.rs", null, MOVED],
-      ]);
+      ] });
       tool("execute", "cargo check", "completed", { command: "cargo check --workspace", output: "Finished in 41s" });
     }
     if (step === 1) {
