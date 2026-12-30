@@ -4,6 +4,7 @@
 import { Text, View } from "nsh";
 import { Button, isWide } from "../components";
 import type { Next, Step } from "../next";
+import { BuildModel } from "./Build";
 
 export function NextStep(props: { next: Next; small?: boolean; onPick: (hand: Step["hand"]) => void }) {
   return (
@@ -16,6 +17,9 @@ export function NextStep(props: { next: Next; small?: boolean; onPick: (hand: St
           {(s) => <One step={s().step} lead={s().lead} onPick={() => props.onPick(s().step.hand)} />}
         </Each>
       </View>
+      <If when={props.next.steps.some((step) => step.id === "build-it")}>
+        <BuildModel />
+      </If>
     </View>
   );
 }
