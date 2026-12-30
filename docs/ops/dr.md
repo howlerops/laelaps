@@ -10,9 +10,10 @@ Scope: the production hub (`sm-hub-production` Worker, `[env.production]` of
 
 | Data | Mechanism | RPO | RTO |
 | ---- | --------- | --- | --- |
-| D1 `sm-hub` (users, orgs, devices, machines, task index) | D1 Time Travel (point in time; 30 days on the paid plan, 7 on free) plus a weekly `d1 export` to R2 | Seconds with Time Travel; up to 7 days from an export | 15 minutes (restore is in place) |
+| D1 `sm-hub` (users, orgs, devices, machines, task index) | D1 Time Travel (point in time; 30 days on the paid plan, 7 on free). No job exports the whole database: a copy outside Time Travel exists only if somebody made one by hand (below) | Seconds with Time Travel; without it, the last export by hand | 15 minutes (restore is in place) |
+| Shared context in D1 (`context_entries`, `context_words`) | Also a weekly copy in R2 `sm-hub-backups`, `context/`, by `context-backup.yml`, kept 8 weeks | Up to 7 days from a copy | 15 minutes |
 | R2 `sm-hub-blobs` (attachments) | Not versioned. Optional second copy (below) | Last object write, or last sync | Hours, manual |
-| R2 `sm-workspace-backups` (Workspace DirectoryBackup) | The bucket is the backup; lifecycle rule keeps 30 days | The last `backup()` of each workspace | 30 minutes per workspace |
+| R2 `sm-workspace-backups` (Workspace DirectoryBackup) | The bucket is the backup; kept 30 days once the lifecycle rule below is set (`wrangler r2 bucket lifecycle list sm-workspace-backups` shows it) | The last `backup()` of each workspace | 30 minutes per workspace |
 | Thread / Machine / Flow DO storage | No point-in-time restore for DO SQLite | The whole object history is at risk | See "Durable Object data" |
 | Worker code and config | Git (`v2`) | The last commit | 15 minutes: re-run `deploy-hub` |
 | Secrets | A password-manager entry per secret (names in docs/ops/hub.md) | n/a | 10 minutes: `wrangler secret put` |
@@ -73,9 +74,47 @@ wrangler d1 export sm-hub --remote --env production --output=sm-hub-<utc-date>.s
 wrangler r2 object put sm-workspace-backups/d1-exports/sm-hub-<utc-date>.sql --file=sm-hub-<utc-date>.sql --remote
 ```
 
-Weekly, by hand or from a scheduled workflow; keep the last 8. Restore into a new database:
+By hand: nothing runs this on a schedule. Do it before anything Time Travel does not cover, such as
+deleting the database, and delete the file and the object once it is no longer needed: an export holds
+every table, words people deleted for good included, until somebody deletes it. Restore into a new database:
 `wrangler d1 create sm-hub-restore`, `wrangler d1 execute sm-hub-restore --remote --file=<file>.sql`,
 put the new id in `[env.production.d1_databases]`, deploy.
+
+## Shared context: the weekly copy (CTX-005)
+
+`.github/workflows/context-backup.yml` runs every day and makes one copy a week,
+`sm-hub-backups/context/<ISO year>-W<week>.json`: every entry of shared context in every state, every
+earlier wording, and the id, slug and name of their orgs. Not in it: the notes tasks started with (they
+belong to the task), email addresses and names of people (an entry keeps its author's id), and ideas.
+
+- **Who can read a copy.** Whoever may sign in to the Cloudflare account, and a holder of the deploy
+  token (docs/ops/hub.md). The bucket has no public address, and no route of the hub reads `context/`.
+- **How long.** 56 days, then R2 deletes it, usually within a day: the bucket's lifecycle rule
+  `shared-context`, which the workflow sets, and without which it makes no copy. So an entry deleted
+  for good is gone from the last copy at most 8 weeks and a day after the deletion.
+- **When it fails.** The run is red under Actions, and GitHub mails whoever last changed the
+  workflow's schedule. The next day's run makes the missing copy. Every day's run also reads this week's
+  copy back and restores it into an empty database in the runner's memory, row for row, so a copy
+  that would not restore is a red run too. GitHub turns schedules off in a public repo after 60 days
+  without any activity, and mails first; turn it on again under Actions, context-backup.
+
+Restore. It only adds what is missing: an entry that is still there keeps its words.
+
+```
+wrangler r2 object get sm-hub-backups/context/2026-W53.json --remote --file copy.json
+python3 ../../scripts/context_backup.py check copy.json      # restores it into a database in memory
+python3 ../../scripts/context_backup.py list copy.json       # ids, dates and states, no words
+python3 ../../scripts/context_backup.py sql copy.json --entry ctx_... > restore.sql
+wrangler d1 execute DB --remote --env production --file restore.sql
+```
+
+Without `--entry` every entry the copy holds comes back, those that somebody deleted for good since
+included, so name the ones to bring back, or delete those again afterwards. Into a new, empty database
+(after `migrations apply`) the orgs come back with their id, slug and name; an author whose account is
+not there becomes nobody. Delete `copy.json` and `restore.sql` when done.
+
+Drill: Actions, context-backup, Run workflow, with `drill`. It restores the copy into a new D1 database,
+compares every row and deletes that database. It only reads the live one.
 
 ## R2
 
@@ -94,8 +133,9 @@ DO SQLite storage has no Time Travel.
   Thread event log is lost history, not lost accounts.
 - Export: `POST /v1/backups` as an org owner copies every Thread log of the org into the
   `BACKUPS` bucket (`sm-hub-backups` in production), 25 threads a call; repeat
-  `POST /v1/backups/{id}/continue` until `status` is `complete` (client-api.md §5.11). Run it
-  weekly per org, and before any release that touches the Thread DO or its storage:
+  `POST /v1/backups/{id}/continue` until `status` is `complete` (client-api.md §5.11). Nothing
+  runs it by itself, and production had no such backup on 2026-12-30. Run it weekly per org, and
+  before any release that touches the Thread DO or its storage:
 
   ```
   id=$(curl -fsS -X POST -H "Authorization: Bearer $OWNER_TOKEN" "$HUB_URL/v1/backups" | jq -r .backup.id)

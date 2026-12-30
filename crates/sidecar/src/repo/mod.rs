@@ -320,6 +320,22 @@ pub fn clone_failures_note(failures: &[(&str, &str)]) -> String {
     out
 }
 
+/// Dec 30: the repo whose clone failed into the workspace folder `dir` (the report's `dir`), and
+/// why, in the words [`failed_clones`] uses. `None` when that folder's repo was cloned, or the
+/// report has no such folder.
+pub fn failed_clone_at(meta: &Path, dir: &str) -> Option<(String, String)> {
+    let bytes = std::fs::read(meta.join(REPORT_FILE)).ok()?;
+    let report: Value = serde_json::from_slice(&bytes).ok()?;
+    report["repos"].as_array()?.iter().find_map(|r| {
+        (r["status"] == "failed" && r["dir"].as_str() == Some(dir)).then(|| {
+            (
+                r["repo"].as_str().unwrap_or(dir).to_owned(),
+                pr::failure_reason(r["reason"].as_str().unwrap_or_default()),
+            )
+        })
+    })
+}
+
 /// The repos `repos.json` under `meta` says could not be cloned: `(repo, reason)`, the reason
 /// scrubbed to one short line. Empty when there is no report or nothing failed.
 pub fn failed_clones(meta: &Path) -> Vec<(String, String)> {

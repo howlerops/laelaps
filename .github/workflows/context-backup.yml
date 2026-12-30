@@ -1,0 +1,137 @@
+# CTX-005: a weekly copy of shared context (the entries and their earlier wordings) in R2, outside
+# the database (docs/ops/dr.md "Shared context").
+#
+# It runs every day and makes one copy a week: `context/<ISO year>-W<week>.json` in
+# `sm-hub-backups`. So a run that fails or never starts is made good the next day, and every day
+# this week's copy is read back from R2 and restored into an empty database in the runner's memory,
+# row for row. Anything that goes wrong is a red run, which GitHub mails to whoever last changed the
+# schedule below.
+#
+# Kept for 8 weeks: a lifecycle rule of the bucket deletes each copy, whether or not this workflow
+# still runs. No copy is made while that rule is missing, so an entry somebody deleted for good is
+# never kept without an end.
+#
+# Who can read a copy: whoever may sign in to the Cloudflare account, and a holder of the deploy
+# token. The bucket has no public address and no route of the hub reads `context/`. Nothing here
+# prints an entry, and nothing is uploaded to GitHub.
+#
+# By hand (Actions, context-backup, Run workflow): `drill` also restores the copy into a new D1
+# database of its own, compares it and deletes that database. The live one is only ever read.
+name: context-backup
+
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+    inputs:
+      drill:
+        description: 'Also restore the copy into a throwaway D1 database, compare, and delete it'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: context-backup
+  cancel-in-progress: false
+
+env:
+  WRANGLER_SEND_METRICS: 'false'
+  WRANGLER: 'npx --yes wrangler@4.154.0'
+  BUCKET: sm-hub-backups
+  RULE: shared-context
+  KEEP_DAYS: '56'
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    # The environment the Cloudflare token belongs to, open to main alone (docs/ops/hub.md).
+    environment: production
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      # Not a notice, as in the deploys: a backup that does nothing must not look like one.
+      - name: The Cloudflare credentials are there
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error title=No backup::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are not set"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Copies are deleted after ${{ env.KEEP_DAYS }} days
+        run: |
+          set -euo pipefail
+          has_rule() {
+            curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets/$BUCKET/lifecycle" |
+              jq -e --arg id "$RULE" --argjson age "$((KEEP_DAYS * 86400))" '
+                (.result.rules // []) | any(.id == $id and .enabled and .conditions.prefix == "context/"
+                  and .deleteObjectsTransition.condition == {type: "Age", maxAge: $age})' >/dev/null
+          }
+          if ! has_rule; then
+            $WRANGLER r2 bucket lifecycle add "$BUCKET" "$RULE" context/ --expire-days "$KEEP_DAYS" --force
+            has_rule || { echo "::error title=No backup::$BUCKET has no rule that deletes context/ after $KEEP_DAYS days"; exit 1; }
+          fi
+
+      - name: This week's copy
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/copy"
+          cd "$RUNNER_TEMP/copy"
+          tool="python3 $GITHUB_WORKSPACE/scripts/context_backup.py"
+          key="$BUCKET/context/$(date -u +%G-W%V).json"
+          read_back() { $WRANGLER r2 object get "$key" --remote --file "$1" >get.log 2>&1; }
+          if read_back copy.json; then
+            made='was there already'
+          elif grep -q 'The specified key does not exist' get.log; then
+            (cd "$GITHUB_WORKSPACE/crates/hub" &&
+              $WRANGLER d1 execute DB --remote --env production --json --command "$($tool query)") >raw.json 2>query.log ||
+              { echo "::error title=No backup::reading the database failed"; exit 1; }
+            $tool pack raw.json new.json
+            $tool check new.json
+            $WRANGLER r2 object put "$key" --remote --file new.json --content-type application/json
+            read_back copy.json
+            cmp new.json copy.json
+            made='made now'
+          else
+            cat get.log
+            echo "::error title=No backup::could not tell whether $key exists"
+            exit 1
+          fi
+          checked=$($tool check copy.json)
+          echo "::notice title=Shared context::$key $made; $checked"
+
+      - name: Drill, a D1 database of its own
+        if: inputs.drill
+        run: |
+          set -euo pipefail
+          name="sm-context-drill-$GITHUB_RUN_ID"
+          tool="python3 $GITHUB_WORKSPACE/scripts/context_backup.py"
+          mkdir -p "$RUNNER_TEMP/drill"
+          cd "$RUNNER_TEMP/drill"
+          cp -r "$GITHUB_WORKSPACE/crates/hub/migrations" migrations
+          printf 'name = "sm-context-drill"\ncompatibility_date = "2026-10-01"\n' >wrangler.toml
+          $WRANGLER d1 create "$name" >create.log 2>&1 || { cat create.log; exit 1; }
+          trap '$WRANGLER d1 delete "$name" --skip-confirmation' EXIT
+          id=$($WRANGLER d1 list --json 2>list.log | jq -er --arg name "$name" '.[] | select(.name == $name) | .uuid')
+          printf '[[d1_databases]]\nbinding = "DRILL"\ndatabase_name = "%s"\ndatabase_id = "%s"\nmigrations_dir = "migrations"\n' "$name" "$id" >>wrangler.toml
+          $WRANGLER d1 migrations apply DRILL --remote >migrations.log 2>&1 || { tail -40 migrations.log; exit 1; }
+          $tool sql ../copy/copy.json >restore.sql
+          started=$SECONDS
+          $WRANGLER d1 execute DRILL --remote --yes --file restore.sql >restore.log 2>&1 ||
+            { echo "::error title=Drill::the restore was refused"; exit 1; }
+          took=$((SECONDS - started))
+          $WRANGLER d1 execute DRILL --remote --json --command "$($tool query)" >raw.json 2>query.log
+          $tool pack raw.json back.json
+          # The accounts are not in the copy, so in a new database an entry's people are nobody.
+          same=$($tool same ../copy/copy.json back.json --no-people)
+          echo "::notice title=Drill::restored into $name in ${took}s, $same"

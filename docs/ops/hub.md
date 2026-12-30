@@ -30,6 +30,7 @@ the D1 `database_id` printed by `d1 create` into `wrangler.toml` under `[env.pro
 | D1 | `sm-hub` | `database_id = "6b65194f-4317-471b-a718-f89d8fdcfbeb"` (region ENAM) |
 | R2 | `sm-hub-blobs` | hub attachments, and the files of ideas under `orgs/<org>/ideas/` (`BLOBS` on the hub and on sm-hub-a2a); ideas stop at 5 GB, R2 stores 10 GB for free |
 | R2 | `sm-workspace-backups` | Workspace DO backups (`workers/workspace`, `BACKUPS`) |
+| R2 | `sm-hub-backups` | org backups of the thread logs under `dr/` (`BACKUPS`), and the weekly copies of shared context under `context/`, deleted after 56 days (`context-backup.yml`, [dr.md](dr.md)) |
 | Queue | `sm-hub-notify` | push notifications (`NOTIFY` producer + consumer) |
 
 The `[env.production]` section of `crates/hub/wrangler.toml` that binds these (bindings are not
@@ -51,7 +52,7 @@ deploy without the packaged app fails. A local `wrangler dev` without nsh serves
 
 Set in the repo (Settings, Secrets and variables, Actions); names only here:
 
-- Secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Queues edit on the account),
+- Secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Queues and R2 Storage edit on the account),
   `CLOUDFLARE_ACCOUNT_ID`. Without them the job prints a notice and ends green, deploying nothing.
 - `HUB_URL` (variable or secret): the hub's https origin, for the health check. Unset: the check is skipped.
 
@@ -319,7 +320,7 @@ route is a `404` and the app shows nothing of them. Turning it off hides the ide
 A person deletes the words of one version, or a whole idea, with the `DELETE` routes; the row stays with
 who did it and when, and the table refuses any other change (triggers `idea_versions_only_wiped` and
 `idea_versions_no_delete`). D1 Time Travel can still bring deleted words back for 30 days (7 on
-the free plan), and an export to R2 ([dr.md](dr.md)) for as long as it is kept. A restore from either
+the free plan), and an export somebody made by hand ([dr.md](dr.md)) for as long as it is kept. A restore from either
 undoes the deletion, so delete them again after one.
 
 Sketches (IDEA-026) open on the Worker `laelaps-sketch` (`crates/sketch-worker`), deployed after the
