@@ -87,6 +87,28 @@ for (const [size, width] of [["wide", 1440], ["phone", 390]] as const) {
     expect(sent.task.prompt).toBe(brief.prompt);
     expect(sent.task.files.map((f: { name: string }) => f.name)).toEqual(["brief-1.md", "sketch-1.html"]);
     expect(sent.login_from).toBe("ws_home");
+    expect(sent.task.model).toBe("claude-opus-5-6");
+  });
+
+  test(`${size}: the model that builds it is said before the press, and another one goes with the task and is remembered`, async () => {
+    const app = await start({}, width);
+    await toIdea(app);
+    await app.waitFor("id:next-build-it");
+    expect(app.shows("text:On your Claude plan, built with:")).toBe(true);
+    expect(app.shows("text:Opus 5.6")).toBe(true);
+    expect(app.shows("text:about half the cost")).toBe(true);
+    await press(app, "id:build-model-claude-sonnet-5-6");
+    await press(app, "id:next-build-it");
+    // Both files show at once, while the first is still on its way.
+    await app.waitFor("text:brief-1.md");
+    expect(app.shows("text:sketch-1.html")).toBe(true);
+    await press(app, "id:starting-repo-acme-sorting");
+    await app.waitUntil(() => posts(app, "/v1/workspaces").length === 1);
+    expect(JSON.parse(posts(app, "/v1/workspaces")[0]!.body ?? "{}").task.model).toBe("claude-sonnet-5-6");
+    // The next build starts from the same choice; this puts Teumi's own back for the other tests.
+    if (size !== "wide") return;
+    await toIdea(app);
+    await press(app, "id:build-model-claude-opus-5-6");
   });
 }
 
@@ -107,7 +129,7 @@ test("the app can have a new private repo, made with one press, and the task goe
   await press(app, "id:starting-repo-new-acme");
   await app.waitUntil(() => posts(app, "/v1/workspaces").length === 1);
   expect(JSON.parse(posts(app, "/v1/workspaces")[0]!.body ?? "{}").repos).toEqual([{ repo: "acme/sorting" }]);
-  expect(JSON.parse(posts(app, "/v1/github/repos")[0]!.body ?? "{}")).toEqual({ owner: "acme", title: "sorting" });
+  expect(JSON.parse(posts(app, "/v1/github/repos")[0]!.body ?? "{}")).toEqual({ owner: "acme", title: "Sorting" });
   expect(app.shows("id:starting-repo-new-closed")).toBe(false);
 });
 

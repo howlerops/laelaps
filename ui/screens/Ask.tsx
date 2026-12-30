@@ -555,7 +555,9 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
   };
   const mine = () => void send();
   const press = (hand: Step["hand"]) => ("build" in hand ? void build(props.idea.id) : handed.set({ ...hand, idea: props.idea.id }));
-  const idle = () => !!props.next && live() && !!thread() && !!state() && !busy() && !working() && !asks() && !lost() && !ended() && !cutOff() && !forgot() && online() && !first();
+  const still = () => !!props.next && live() && !!thread() && !!state() && !busy() && !working() && !lost() && !ended() && !cutOff() && !forgot() && online() && !first();
+  const idle = () => still() && !asks();
+  const waits = () => still() && asks() && props.next!.steps.some((step) => step.id === "build-it");
   let box: { focus?: () => void } | null = null;
   offer({ id: "ask-teumi", off: nowhere, run: () => box?.focus?.() });
   cleanup(() => {
@@ -725,6 +727,12 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
           </If>
         </View>
       </Scroll>
+      {/* A question of Teumi's is open: it can wait, and the app can be built as the page is (APP-007). */}
+      <If when={waits()}>
+        <View class="px-4 pt-2">
+          <NextStep small next={{ ...props.next!, steps: props.next!.steps.filter((step) => step.id === "build-it") }} onPick={press} />
+        </View>
+      </If>
       {/* Nothing is being asked and nothing is on its way: what could come next, one press each. */}
       <If when={idle()}>
         <View class="px-4 pt-2">

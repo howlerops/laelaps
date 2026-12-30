@@ -138,11 +138,12 @@ const pressWhenThere = async (app: App, id: string) => {
 /** The same for a button that is off while what was pressed before it is still at work. */
 const pressOnceFree = async (app: App, id: string) => {
   await app.waitFor(id);
-  for (const end = Date.now() + 5000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+  for (const end = Date.now() + 10000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
     try {
       return await app.press(id);
     } catch (error) {
-      if (!String(error).includes("is disabled") || Date.now() > end) throw error;
+      // A note at the foot of a phone lies over what is under it until it goes away by itself.
+      if (!/is disabled|is covered/.test(String(error)) || Date.now() > end) throw error;
     }
   }
 };
