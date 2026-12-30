@@ -320,6 +320,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../migrations/0078_context_words.sql"),
     ),
     (
+        "0079_invite_github_id.sql",
+        include_str!("../../migrations/0079_invite_github_id.sql"),
+    ),
+    (
         "0081_app_servers.sql",
         include_str!("../../migrations/0081_app_servers.sql"),
     ),

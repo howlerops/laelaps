@@ -13,6 +13,7 @@ import {
   askedFor,
   type Block,
   blocks,
+  byLine,
   type Changed,
   commandOf,
   countLines,
@@ -30,6 +31,7 @@ import {
   planLine,
   type PlanPoint,
   planWindow,
+  severalWrote,
   stepsLine,
   stepWords,
 } from "../transcript";
@@ -64,13 +66,16 @@ function KeepButton(props: { item: Item; onKeep: (item: Item) => void }) {
   return <Button testID={`keep-${props.item.key}`} size="sm" variant="ghost" class="-ml-3 self-start" label="Keep" accessibilityLabel="Keep this for later tasks" onPress={() => props.onKeep(props.item)} />;
 }
 
-function UserLine(props: { item: Item }) {
+function UserLine(props: { item: Item; by: string }) {
   return (
     <View
       testID={`msg-${props.item.key}`}
-      accessibilityLabel={lineOf(props.item) ?? undefined}
+      accessibilityLabel={lineOf(props.item, props.by) ?? undefined}
       class="gap-1.5 border-l-4 border-attention bg-raised py-3 pl-3 pr-4 max-wide:-mx-4"
     >
+      <If when={props.by}>
+        <Text testID={`by-${props.item.key}`} class="text-meta font-medium text-muted-foreground">{props.by}</Text>
+      </If>
       <If when={props.item.text}>
         <Text class={join(PROSE, "font-medium")}>{props.item.text}</Text>
       </If>
@@ -298,12 +303,12 @@ function ChangedFiles(props: { files: Changed[]; isOpen: (id: string) => boolean
 }
 
 /** A question that was answered: what was said, and to what. */
-function Answered(props: { item: Item }) {
+function Answered(props: { item: Item; by: string }) {
   return (
     <View testID={`answered-${props.item.key}`} class="flex-row">
       <Mark glyph="❯" tone="text-attention" />
       <Text class="flex-1 text-body leading-[1.5] text-muted-foreground">
-        {`${outcomeOf(props.item)}: `}
+        {props.by ? `${outcomeOf(props.item)} (${props.by}): ` : `${outcomeOf(props.item)}: `}
         <Text class={askedFor(props.item) ? undefined : "font-mono text-row"}>{askedFor(props.item) ?? props.item.title ?? "a question"}</Text>
       </Text>
     </View>
@@ -329,11 +334,13 @@ function RunEnd(props: { item: Item; agent: string }) {
 }
 
 /** The conversation, in order. `agent` is the agent's name ("Claude Code"), for what went wrong. */
-export function Transcript(props: { items: Item[]; running: boolean; agent: string; /** Its files are kept by backups (a cloud copy with a repo). */ backups?: boolean; testID?: string; /** Offers Keep on what a person wrote and on each turn's last answer. */ onKeep?: (item: Item) => void; /** The task's steps and files: a step is then one line that opens there, and so is what an answer changed. */ work?: WorkView }) {
+export function Transcript(props: { items: Item[]; running: boolean; agent: string; /** The person reading: the others are named beside what they wrote. */ me?: string; /** Its files are kept by backups (a cloud copy with a repo). */ backups?: boolean; testID?: string; /** Offers Keep on what a person wrote and on each turn's last answer. */ onKeep?: (item: Item) => void; /** The task's steps and files: a step is then one line that opens there, and so is what an answer changed. */ work?: WorkView }) {
   /** The folds that are open, by block id. */
   const open = signal<Record<string, boolean>>({});
   const isOpen = (id: string) => open()[id] === true;
   const toggle = (id: string) => open.set({ ...open(), [id]: !open()[id] });
+  const several = computed(() => props.me !== undefined && severalWrote(props.items, props.me));
+  const by = (item: Item) => byLine(item, props.me, several());
   const drawn = computed<Block[]>(() => {
     const all = blocks(props.items, props.running);
     if (!props.work) return all;
@@ -418,7 +425,7 @@ export function Transcript(props: { items: Item[]; running: boolean; agent: stri
             case "user":
               return (
                 <View class="gap-1">
-                  <UserLine item={item()} />
+                  <UserLine item={item()} by={by(item())} />
                   {keep(b.id, item)}
                 </View>
               );
@@ -430,7 +437,7 @@ export function Transcript(props: { items: Item[]; running: boolean; agent: stri
                 </View>
               );
             case "interrupt":
-              return <Answered item={item()} />;
+              return <Answered item={item()} by={by(item())} />;
             case "run":
               return <RunEnd item={item()} agent={props.agent} />;
             case "note":

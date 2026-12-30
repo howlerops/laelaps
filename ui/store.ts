@@ -67,6 +67,33 @@ export const machines = signal<Machine[]>([]);
 export const threads = signal<ThreadRow[]>([]);
 /** The org's cloud workspaces, for their names: read when a machine is one of them. */
 export const cloud = signal<Workspace[]>([]);
+/** Everyone here by their id, for whose task one is: read when a task turns out to be somebody else's. */
+const people = signal<Record<string, string>>({});
+/** Whose place a machine is, when it is somebody else's: they alone work there. "" for yours, and while
+ * it isn't known. */
+export function personAt(machineId: string): string {
+  const m = machineOf(machineId);
+  if (m?.mine === false) return m.person || "someone else";
+  const owner = workspaceOf(machineId)?.owner_user_id;
+  const me = session()?.user?.id;
+  return owner && me && owner !== me ? people()[owner] || "someone else" : "";
+}
+/** Your own computers: not the cloud's, and nobody else's. */
+export const ownComputers = () => machines().filter((m) => !isCloudId(m.machine_id) && m.mine !== false);
+async function namePeople(): Promise<void> {
+  const me = session()?.user?.id;
+  if (!cloud().some((w) => w.owner_user_id && w.owner_user_id !== me && !people()[w.owner_user_id])) return;
+  try {
+    const { members } = await request<{ members: { user_id: string; display_name?: string }[] }>("GET", "/v1/members");
+    // One who left keeps no name here, and isn't asked for again.
+    const gone = cloud().map((w) => [w.owner_user_id ?? "", "someone else"] as const);
+    people.set({ ...Object.fromEntries(gone), ...Object.fromEntries(members.map((m) => [m.user_id, m.display_name || "someone else"])) });
+  } catch {
+    // The names come with the next poll.
+  }
+}
+/** The rows with whose task each is. */
+const whose = (rows: ThreadRow[]) => rows.map((t) => ({ ...t, person: personAt(t.machine_id) || undefined }));
 export const listError = signal("");
 /** The first poll answered (or failed): lists can say "No sessions yet." rather than flash it. */
 export const loaded = signal(false);
@@ -82,7 +109,7 @@ export async function refresh(): Promise<void> {
     // Online machines first, then by name, so the sidebar and the phone list read the same.
     const rankOf = (x: Machine) => (x.presence?.state === "online" ? 0 : x.presence?.state === "asleep" ? 1 : 2);
     machines.set([...(m?.machines ?? [])].sort((a, b) => rankOf(a) - rankOf(b) || a.name.localeCompare(b.name)));
-    threads.set(t?.threads ?? []);
+    threads.set(whose(t?.threads ?? []));
     if (machines().some((x) => isCloud(x) && !workspaceOf(x.machine_id))) void refreshCloud();
     listError.set("");
     listedAt.set(Date.now());
@@ -155,13 +182,15 @@ async function readComputer(): Promise<void> {
 /** The first visit: nothing is signed in for cloud work, and no computer of the person's own is here. */
 export const setupNeeded = () => {
   const mine = computer();
-  return isAdmin() && loaded() && !!mine && !mine.signins.claude && !mine.signins.chatgpt && !setupSkipped() && !machines().some((m) => !isCloud(m));
+  return isAdmin() && loaded() && !!mine && !mine.signins.claude && !mine.signins.chatgpt && !setupSkipped() && ownComputers().length === 0;
 };
 
 /** Reads the cloud workspaces again; a failure keeps the names there are. */
 export async function refreshCloud(): Promise<void> {
   try {
     cloud.set(await listWorkspaces());
+    await namePeople();
+    threads.set(whose(threads()));
   } catch {
     // The names stay as they were; the next poll asks again.
   }

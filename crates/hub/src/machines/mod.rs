@@ -18,6 +18,7 @@ pub mod connect;
 pub mod core;
 pub mod credential;
 pub mod driver;
+pub mod owner;
 pub mod store;
 
 #[cfg(test)]

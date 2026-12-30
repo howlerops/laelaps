@@ -561,7 +561,8 @@ pub async fn authorize_thread(
             policy.thread_id
         )));
     }
-    // A cloud workspace's tasks are steered by its owner alone (Jacob 2026-12-27).
+    // A task is steered by the person whose cloud workspace or computer it runs on, alone
+    // (Jacob 2026-12-27).
     if let Some(action) = policy.action {
         crate::workspaces::login::guard_steer(db, &principal, &policy.thread_id, action).await?;
     }
