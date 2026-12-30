@@ -175,7 +175,8 @@ them when absent. Threads started on the runner itself (TUI, `/rc`) appear throu
   interrupt has `"options": []`: answer a form with `submitted` and an auth with `declined` or
   `cancelled`, as §5.4 says, and open its `url` (auth) or fields (form) from the thread
   (`GET /v1/threads/{thread_id}` and the subscription carry the `Interrupt` event). Only
-  `needs_you` rows have entries; every other row has `[]`. The array comes from the index row,
+  `needs_you` rows have entries (none when the agent stopped itself and waits for a message);
+  every other row has `[]`. The array comes from the index row,
   written in the same upsert as `status`, so it is as fresh as `status` and costs no per-row
   lookup. Answer with `POST /v1/threads/{thread_id}/interrupts/{interrupt_id}` (§5.4).
 - `idea`: only on a task that is the caller's own conversation about an idea (§5.21), `{ "id", "title",
@@ -183,7 +184,8 @@ them when absent. Threads started on the runner itself (TUI, `/rc`) appear throu
   (`true`) or a newer one took its place. A list names the task by the idea and opens the page.
 
 - `status`: `idle` (no task started), `running`,
-  `needs_you` (an approval is open), `done` (the last task ended in `RunFinished{success}` and
+  `needs_you` (an approval is open, or the last task ended with `stop_reason: needs_person`:
+  the agent waits for the person's next message), `done` (the last task ended in `RunFinished{success}` and
   no task is running or queued), `failed` (the last task ended in an error) and `cancelled`
   (the last task was cancelled). `done` lasts until the next prompt, which makes the thread
   `running` again. `failed` and `cancelled` are reported as themselves, never folded into
@@ -472,7 +474,8 @@ Codes, tokens, verifiers and the client secret never reach an audit row, a log o
 - **`GET` / `PUT /v1/push/prefs`** `{ "classes": { "approval_needed", "task_done", "task_failed", "machine_back", "pr_opened" },
   "muted_threads": [..], "quiet_hours": { "start": "22:00", "end": "07:00", "tz": "Europe/Berlin" } }`.
 - **Payload** (encrypted to the subscription): `{ "kind", "thread_id", "task_id", "interrupt_id"?,
-  "title", "actions"? }`. `title` is generic ("Approval needed", "Task finished", "Task failed");
+  "title", "actions"? }`. `title` is generic ("Approval needed", "Task finished", "Task failed", or
+  "Waiting for you": an `approval_needed` without an `interrupt_id`, when the agent waits for a message);
   no prompt text, tool input, file names or agent output ever appears in a push. A `machine_back`
   also carries `"machine_id"` (its title stays generic: "Machine back online"). A `pr_opened`
   (M6-001, one per pull request a cloud workspace's runner opened, §5.2d) has the title "Pull
@@ -991,7 +994,7 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 | `DELETE /v1/workspaces/{id}` | admin; audited | stops the sandbox, revokes its credential, archives the workspace |
 | `GET /v1/workspaces/{id}/signins` | the workspace's owner (M7-012c) | `{claude, chatgpt, checked_at}`, below |
 
-A workspace is `{workspace_id, name, status, instance, egress, run_state, image_tag, created_at,
+A workspace is `{workspace_id, name, status, instance, egress, egress_downloads, run_state, image_tag, created_at,
 repos, machine_id, launch_thread_id, owner_user_id, login_from, borrows_chatgpt, copies_setup,
 claude_api_key}`.
 `owner_user_id` is who made it (M7-012c): only they may open its terminal or read its sign-ins. `machine_id` is its sandbox
@@ -1013,13 +1016,17 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   `auth.openai.com` and `chatgpt.com`, for the ChatGPT sign-in of Codex, oh-my-pi and Teumi in
   the terminal and their work (docs/ops/agents-in-workspaces.md). A preset's hosts count toward
   the 64.
+- `egress_downloads` (read only): the hosts every cloud workspace may download from (`GET` and
+  `HEAD`) though its `egress` does not name them: `registry.npmjs.org`, `index.crates.io`,
+  `static.crates.io` and `nsh.dev`. A host that `egress` names keeps what that allows.
 - `image`: a registered image tag (M4-001); without one the org's default version.
 - `run_state`: `queued`, `running` or `stopped`. Admission sums the vCPU and memory of every
   running cloud workspace of the account against `ACCOUNT_VCPU_LIMIT` and
   `ACCOUNT_MEMORY_MIB_LIMIT` (the A2A Worker's vars; defaults 1,500 vCPU and 6 TiB, Cloudflare's
   account limits). A start that does not fit, or that has others queued ahead of it, waits:
   `429` with `position` (1 is next). `POST .../start` asks again. A workspace asleep (M0-011)
-  still counts until it is stopped.
+  still counts until it is stopped: `running` says it was started, not that it runs now. Its
+  machine's `presence` (§5.1, `machine_id`) says that, and since when it is away.
 - The runner machine is the workspace's sandbox machine (`machines.kind` `sandbox`, M1A-016).
 - `credentials`: bindings to store before the first start, an object of binding id to a binding
   body as below. A bad one refuses the whole create (nothing is written).
@@ -1485,7 +1492,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `DELETE /v1/ideas/{id}/files/{file_id}` | `{id, deleted: true}`: hidden for 30 days; after that, or with `?for_good=1` once it is deleted, its bytes are gone (`409 not_deleted` before) |
 | `POST /v1/ideas/{id}/files/{file_id}/restore` | the file, back; `409 no_room` if the idea has 200 others |
 | `POST /v1/ideas/{id}/files/{file_id}/read` | 202, the file: its recording is being turned into a talk, or is tried again (TALK-003); `409 no_reader` where nothing does that |
-| `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers, over, cloud}`: the caller's conversation about it (IDEA-005) |
+| `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers, over, earlier, cloud}`: the caller's conversation about it (IDEA-005); `earlier`, newest first, has the ones before it as `{thread_id, title, created_at_ms}` |
 | `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?, start?}` or `{split: talk_id}`, or `{talk: talk_id}` | 202 `{thread_id, task_id, computer, text?}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
 | `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
@@ -1496,6 +1503,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/detour` `{state}` | for a detour: `open`, `back`, `dropped`, `own` or `main`; answers like `GET …/detours` |
 | `POST /v1/ideas/{id}/detour/back` `{words, of?}` | for a detour: the idea it went off from, with these words at the end of its page; `409` when that is not `of`, the one the person saw |
 | `GET /v1/ideas/{id}/sketches` | `{sketches}`, newest first, each with its versions, without their pages (IDEA-026) |
+| `POST /v1/ideas/{id}/sketches/{sketch_id}/open` `{version?}` | `{url}`: opens the newest version, or that one, once within two minutes, in the browser of whoever asked, with its link on or off (IDEA-043); `409 no_sketch_address` as below |
 | `POST /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link on; `409 no_sketch_address` when the hub has no address for them |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link off |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}` | `{id, deleted: true}`: every version of it is deleted for good |
@@ -1671,6 +1679,11 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     nothing from the next visit on, and on again is another address (128 random bits). An idea that is
     brought back has its sketches, with every link off. No agent has a
     tool for it, and none is told the address.
+  - Whoever is signed in opens a sketch without its link (IDEA-043). `POST …/open` answers an address with
+    a ticket in it, which works once within two minutes and becomes a cookie of that browser for that one
+    sketch (`HttpOnly`, for its path alone), for 12 hours. Every opening asks again whether the person is
+    still in the org and signed in where they pressed, and whether the sketch is still there. Handed on,
+    the address opens nothing. Of both secrets only the hash is kept.
   - The page opens on the sketch Worker's address (`SKETCH_URL`, `crates/sketch-worker`), never one
     under the app's domain, in a sandboxed frame without an origin and under a policy that lets it load
     and call nothing: no request, no cookie or storage, no pop-up, no leaving. Outside the frame it says

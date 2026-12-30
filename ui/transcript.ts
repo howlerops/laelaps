@@ -36,6 +36,9 @@ export type Item = {
   files?: string[];
   /** Why a repo's push failed, when it says (`pr_failed` code: `ci_files`). */
   code?: string;
+  /** The agent lost the conversation and got the message again (`message_resent`): how many earlier
+   * turns came with it and how many did not, and whether its computer had just started anew. */
+  lost?: { turns: number; left: number; restarted: boolean };
   /** A tool call's kind (ACP: read, edit, delete, move, search, execute, think, fetch, other). */
   toolKind?: string;
   /** A tool call's arguments (ToolCallArgs.raw_input): the command of an `execute`, an edit's path. */
@@ -55,6 +58,8 @@ export type Item = {
   /** A run's first and last event times, for "Worked for 85s". */
   startedAt?: string;
   endedAt?: string;
+  /** A run that the agent ended itself to wait for the person's word (`needs_person`). */
+  asks?: boolean;
   /** A plan's points, as the agent last told them (TASK-001). */
   plan?: PlanPoint[];
 };
@@ -76,6 +81,8 @@ export type Transcript = {
   task: string | null;
   /** When the newest event came (M7-018). */
   lastAt?: string;
+  /** Its computer started anew (`runner_restarted`), and no turn has ended since. */
+  restarted?: boolean;
 };
 
 export const empty = (idea = false): Transcript => ({ idea, lastSeq: 0, items: [], states: {}, task: null });
@@ -472,11 +479,14 @@ export function apply(t: Transcript, env: Envelope): boolean {
       break;
     }
     case "RunFinished": {
+      t.restarted = false;
       const outcome = e.outcome as E | undefined;
-      settle(t, run, env, { status: outcome?.type === "interrupt" ? "interrupted" : "finished" });
+      settle(t, run, env, { status: outcome?.type === "interrupt" ? "interrupted" : "finished", asks: outcome?.stop_reason === "needs_person" });
       break;
     }
     case "RunError":
+      // The turn that was lost with the computer ends this way right after it comes back.
+      if (e.code !== "runner_restarted") t.restarted = false;
       // Stopped on purpose is no error, and does not read as one.
       settle(t, run, env, { status: e.reason === "cancelled" ? "stopped" : "error", message: str(e.message) ?? str(e.code) });
       break;
@@ -498,7 +508,14 @@ export function apply(t: Transcript, env: Envelope): boolean {
       // a prompt delivered again sends it again, and the page says it once.
       if (e.name === "repo_clone_failed") upsert(t, "note", `clone:${repo}`, env, { text: `Laelaps couldn't clone ${repo}, so it isn't in this workspace: ${str(value.reason) ?? "unknown error"}`, status: "error" });
       if (e.name === "pr_failed") upsert(t, "note", `pr:${repo}:${env.seq}`, env, { text: prFailedText(repo, value), status: "error", ...(str(value.code) ? { code: str(value.code) } : {}) });
-      // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
+      if (e.name === "runner_restarted") t.restarted = true;
+      // The conversation was gone where the agent works, so the hub sent the message once more, with
+      // what was said before. A message that can't go again ends as an error of its own.
+      if (e.name === "message_resent") {
+        const count = (key: string) => (typeof value[key] === "number" ? (value[key] as number) : 0);
+        const lost = { turns: count("turns"), left: count("left_out"), restarted: t.restarted === true };
+        upsert(t, "note", `lost:${str(value.task_id) ?? env.seq}`, env, { text: lostWords(lost, "The agent", false), lost });
+      }
       // Piece 34: the agent took a message in the middle of its work; it stands where it was read.
       if (e.name === "steer_delivered") {
         const key = str(value.message_id) ?? `seq${env.seq}`;
@@ -512,6 +529,7 @@ export function apply(t: Transcript, env: Envelope): boolean {
           text: "Nobody answered in time, so the agent took it as a no and went on.",
         });
       }
+      // M1A-018c: the agent asked something Laelaps could not read; its step got a no.
       if (e.name === "agent_request_unreadable") {
         upsert(t, "note", `unreadable:${env.seq}`, env, {
           text: `The agent asked a question Laelaps couldn't read, so that step was refused: ${str(value.error) ?? "unknown error"}`,
@@ -530,6 +548,19 @@ export function apply(t: Transcript, env: Envelope): boolean {
       break;
   }
   return true;
+}
+
+/** What it means that the agent lost the conversation, and what the person can do. `files`: its files
+ * are kept by backups (a cloud copy with a repo), so with a computer that started anew they are the
+ * newest backup's. Only what the events show is said. */
+export function lostWords(lost: NonNullable<Item["lost"]>, agent: string, files: boolean): string {
+  const { turns, left } = lost;
+  const some = (n: number) => (n === 1 ? "message" : `${n} messages`);
+  const back =
+    turns === 0 ? `${agent} lost this conversation and starts again from your message.`
+    : left > 0 ? `${agent} lost this conversation and goes on from a note of your last ${some(turns)}. The ${some(left)} before ${left === 1 ? "is" : "are"} not in it, so say again what still matters.`
+    : `${agent} lost this conversation and goes on from a note of all that was said.`;
+  return files && lost.restarted ? `${back} Its files come from the newest backup: look through the changed files, and ask for anything that is missing.` : back;
 }
 
 // ---- what a person reads (standard §6 Transcript) ------------------------------------------------
@@ -714,12 +745,53 @@ export function stepWords(item: Item): { verb: string; what: string } {
   return { verb: "", what: item.title ?? item.key };
 }
 
+/** What a run's end in an error comes to. */
+export type Failure = {
+  title: string;
+  meaning: string;
+  /** Only a new sign-in helps. */
+  signin: boolean;
+  /** Sending the same message again may well help. */
+  again?: boolean;
+  /** It didn't start and nobody said why: the sign-in is worth a look. */
+  start?: boolean;
+  /** The message is Laelaps' own and `title` and `meaning` say all of it: it isn't shown under them. */
+  told?: boolean;
+};
+
+/** How the cloud's runner says that an agent's session ended (crates/runner): whether it had read the
+ * message, and why it ended. Anywhere in the message: the hub puts the runner's code in front
+ * ("harness_missing: the agent's session ended before it read this: …"). */
+const SESSION_ENDED = /(could not attach: |the agent's session ended before it (read|answered) this: )?the agent('s sign-in was refused or has expired| isn't signed in in this workspace| did not start in time| stopped)\./i;
+
 /** A run that ended in an error, in plain words: what happened and what it means. The agent's own
  * words go under it, whole. */
-export function failureOf(item: Pick<Item, "message">, agent: string): { title: string; meaning: string; signin: boolean } {
+export function failureOf(item: Pick<Item, "message">, agent: string): Failure {
   const said = item.message ?? "";
+  const name = agent || "The agent";
+  const ended = SESSION_ENDED.exec(said);
+  if (ended) {
+    const why = ended[3]!.toLowerCase();
+    // With more in front than a code, the rest is worth reading too.
+    const told = /^([a-z_]+: )?$/.test(said.slice(0, ended.index));
+    const unread = ended[2]?.toLowerCase() === "read" || ended[1]?.toLowerCase().startsWith("could not attach") === true;
+    const kept = unread ? "It never began on your message, which is saved." : "It stopped before it could finish. Your message and what it did so far are saved.";
+    // Teumi without a sign-in stops before it reads anything, and the runner may not know why.
+    const check = unread ? " If it ends the same way, check the sign-in." : "";
+    if (why.includes("refused")) return { title: `${name}'s sign-in has ended`, meaning: `It was refused, or it is too old. ${kept}`, signin: true, again: true, told };
+    if (why.includes("signed in")) return { title: `${name} isn't signed in`, meaning: kept, signin: true, again: true, told };
+    if (why.includes("start")) return { title: `${name} didn't start in time`, meaning: `${kept} Sending it again often helps.${check}`, signin: false, again: true, start: unread, told };
+    return { title: `${name} stopped by itself`, meaning: `${kept} Send it again to go on.${check}`, signin: false, again: true, start: unread, told };
+  }
   if (/\b(token|context|input)[ -](budget|window|limit)\b|budget exceeded|(prompt|input|conversation|context) (is )?too long/i.test(said)) {
     return { title: "This conversation is too long to go on", meaning: "What it did so far is kept. Start a new conversation to go on.", signin: false };
+  }
+  if (/^unknown_thread\b/.test(said)) {
+    return { title: "The computer no longer knows this conversation", meaning: "It came back without it. Your message is saved. Start a new conversation to go on.", signin: false };
+  }
+  // The hub keeps the conversation and goes on in it (`SESSION_LOST_MESSAGE` in crates/hub/src/threads/core.rs).
+  if (/\blost its record of this (conversation|task)\b/.test(said)) {
+    return { title: "The computer no longer knows this conversation", meaning: "It came back without it, so your message didn't run. Send it again to go on.", signin: false };
   }
   if (/credit balance|extra usage|billing/i.test(said)) {
     return { title: "The plan has no usage left", meaning: "It stopped here. Add usage on the account it runs on, or ask again when the plan's limit starts over. Your message is saved.", signin: false };
@@ -736,6 +808,11 @@ export function failureOf(item: Pick<Item, "message">, agent: string): { title: 
   }
   if (/usage limit|rate.?limit|too many requests|quota|\b429\b/i.test(said)) {
     return { title: "The plan's limit is used up for now", meaning: "It stopped here. Your message is saved, so you can send it again later.", signin: false };
+  }
+  // "cannot start: anthropic: request failed" is what Teumi 0.1.21 prints without a sign-in, and for other
+  // faults in its settings too: no word on which.
+  if (/\b(could not|cannot) start\b|\bdid not start within\b|\bsession ended before it (read|answered) this\b/i.test(said)) {
+    return { title: `${name} didn't start`, meaning: "Your message is saved. Send it again. If it ends the same way, check the sign-in first.", signin: false, again: true, start: true };
   }
   return { title: "It stopped with an error", meaning: "What it did so far is kept. You can send another message to go on.", signin: false };
 }
@@ -773,7 +850,7 @@ export function outcomeOf(item: Pick<Item, "outcome" | "options">): string {
 /** A run's end in a line: "Worked for 85s", "Paused · waiting for you", "Stopped. …", "Failed: …". */
 export function footerOf(item: Item): string {
   if (item.status === "running") return "Working…";
-  if (item.status === "interrupted") return "Paused · waiting for you";
+  if (item.status === "interrupted" || (item.status === "finished" && item.asks)) return "Paused · waiting for you";
   if (item.status === "stopped") return "Stopped. What it did until then is kept.";
   if (item.status === "error") return `Failed: ${item.message ?? "error"}`;
   const took = workedFor(item);

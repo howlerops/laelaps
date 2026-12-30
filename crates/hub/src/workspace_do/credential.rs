@@ -577,6 +577,64 @@ pub async fn wake_runner_with<'s>(
     .await
 }
 
+/// What a wake is told of the sign-in the workspace was given (`login_from`, Dec 29).
+#[derive(Debug, Default)]
+struct WakeLoginOf {
+    from: Option<String>,
+    borrow: bool,
+    lost: bool,
+}
+
+/// The sign-in a workspace was given at its start, for its wake to copy again if a lost
+/// container took it (Dec 29). The same checks as a start's: the source is a cloud workspace of
+/// the same org, not archived, and the same person's as this one. Otherwise the wake is told it
+/// is lost, so the runner asks the person to sign in again instead of the agent failing.
+async fn wake_login(
+    db: &impl Db,
+    org_id: &str,
+    workspace_id: &str,
+) -> Result<WakeLoginOf, ApiError> {
+    let rows = db
+        .query(
+            "SELECT login_from, borrows_chatgpt, owner_user_id FROM workspaces \
+             WHERE id = ? AND org_id = ?",
+            &[workspace_id.into(), org_id.into()],
+        )
+        .await
+        .map_err(db_failure)?;
+    let Some(row) = rows.first() else {
+        return Ok(WakeLoginOf::default());
+    };
+    let Some(source) = row.get("login_from").and_then(Value::as_str) else {
+        return Ok(WakeLoginOf::default());
+    };
+    let owner = row.get("owner_user_id").and_then(Value::as_str);
+    let sources = db
+        .query(
+            "SELECT owner_user_id, status FROM workspaces WHERE id = ? AND org_id = ? \
+             AND kind = 'cloud'",
+            &[source.into(), org_id.into()],
+        )
+        .await
+        .map_err(db_failure)?;
+    let usable = sources.first().is_some_and(|s| {
+        s.get("status").and_then(Value::as_str) != Some("archived")
+            && owner.is_some()
+            && s.get("owner_user_id").and_then(Value::as_str) == owner
+    });
+    if !usable {
+        return Ok(WakeLoginOf {
+            lost: true,
+            ..WakeLoginOf::default()
+        });
+    }
+    Ok(WakeLoginOf {
+        from: Some(workspace_object(org_id, source)),
+        borrow: crate::workspaces::login::flag(row.get("borrows_chatgpt")),
+        lost: false,
+    })
+}
+
 /// The wake itself, once the workspace is known to be asleep: the workspace's credentials, a new
 /// machine credential that keeps the resume token, then the DO's wake. A failed wake revokes the
 /// new credential.
@@ -597,6 +655,7 @@ async fn wake_asleep(
     let credential_check = repos.credential_check_off.then_some(false);
     let newest_checkpoint =
         crate::checkpoints::backup::newest(db, &caller.org_id, workspace_id).await;
+    let login = wake_login(db, &caller.org_id, workspace_id).await?;
     let request = WakeRequest {
         mode: Some(StartMode::Runner),
         env: Some(with_repos(
@@ -609,6 +668,9 @@ async fn wake_asleep(
         image: None,
         credential_check,
         newest_checkpoint,
+        login_from: login.from,
+        borrow_chatgpt: login.borrow,
+        login_lost: login.lost,
     };
     let Issued {
         machine_id,

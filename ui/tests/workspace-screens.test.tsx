@@ -9,7 +9,7 @@ import { expect, open, test } from "nsh/test";
 const HUB = "https://hub.test";
 const SESSION = JSON.stringify({ token: "t", user: { id: "u", display_name: "Ada" }, org: { id: "o", name: "Lab" }, role: "owner" });
 const CLAUDE = ["api.anthropic.com", "claude.ai", "platform.claude.com"];
-const home = { workspace_id: "ws_home", name: "claude-home", run_state: "running", instance: "standard-2", egress: CLAUDE, repos: [], launch_thread_id: null, login_from: null };
+const home = { machine_id: "mch_ws_home", workspace_id: "ws_home", name: "claude-home", run_state: "running", instance: "standard-2", egress: CLAUDE, repos: [], launch_thread_id: null, login_from: null };
 const copy = {
   workspace_id: "ws_copy",
   name: "pricing",
@@ -20,13 +20,14 @@ const copy = {
   launch_thread_id: "th_launch",
   login_from: "ws_home",
 };
+const homeMachine = { machine_id: "mch_ws_home", name: "sandbox ws_home", kind: "sandbox", presence: { state: "online", since: "2026-12-22T00:00:00Z" }, capabilities: { harnesses: ["teumi"] } };
 const made = { ...copy, workspace_id: "ws_new", name: "footer", run_state: "running", launch_thread_id: "th_new" };
 const pr = { kind: "pull_request", url: "https://github.com/acme/site/pull/7", repo: "acme/site", number: 7 };
 
 type Req = { method: string; url: string; body?: string | null };
 type Stub = { status?: number; body?: unknown };
 const network = (extra: Record<string, Stub> = {}): Record<string, Stub> => ({
-  [`GET ${HUB}/v1/machines`]: { body: { machines: [] } },
+  [`GET ${HUB}/v1/machines`]: { body: { machines: [homeMachine] } },
   [`GET ${HUB}/v1/threads`]: { body: { threads: [] } },
   [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [copy, home] } },
   [`GET ${HUB}/v1/workspaces/ws_home`]: { body: home },
@@ -86,11 +87,33 @@ const signinSays = async (app: App, kind: string, line: string) => {
 };
 const posts = (app: { requests(): unknown[] }, path: string) => (app.requests() as Req[]).filter((r) => r.method === "POST" && r.url === `${HUB}${path}`);
 
+test("a copy whose computer has been gone for days says since when, and which sites it may reach", async () => {
+  const gone = { ...copy, workspace_id: "ws_gone", machine_id: "mch_ws_gone", name: "sorter", run_state: "running", egress: [...CLAUDE, "nsh.dev"], egress_downloads: ["registry.npmjs.org", "index.crates.io", "static.crates.io", "nsh.dev"], launch_thread_id: null };
+  const since = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  const app = await open(
+    "../App.tsx",
+    wide({
+      [`GET ${HUB}/v1/machines`]: { body: { machines: [homeMachine, { ...homeMachine, machine_id: "mch_ws_gone", name: "sandbox ws_gone", presence: { state: "offline", since } }] } },
+      [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [gone, copy, home] } },
+      [`GET ${HUB}/v1/workspaces/ws_gone`]: { body: gone },
+    }),
+  );
+  await toComputer(app);
+  await app.waitFor("text:None running");
+  await app.press("id:workspaces-open");
+  await app.waitUntil(() => app.accessibility("id:workspace-state-ws_gone")?.label === "Last seen 3d ago");
+  await app.press("id:workspace-ws_gone");
+  await app.waitFor("id:workspace-hosts-default");
+  // Its own list stays as it is; a default that it names itself is not told twice.
+  await app.waitFor(`text:${[...CLAUDE, "nsh.dev"].join(", ")}`);
+  await app.waitFor("text:registry.npmjs.org, index.crates.io, static.crates.io (downloads only)");
+});
+
 test("the copies, and a sleeping one's page: Wake, its pull request, no sign-in until it runs", async () => {
   const app = await open("../App.tsx", wide());
   await toCopies(app);
   await app.waitFor("id:workspace-ws_home");
-  expect(app.accessibility("id:workspace-state-ws_home")?.label).toBe("Awake");
+  expect(app.accessibility("id:workspace-state-ws_home")?.label).toBe("Running");
   expect(app.accessibility("id:workspace-state-ws_copy")?.label).toBe("Asleep");
   await app.press("id:workspace-ws_copy");
   await app.waitFor("id:workspace-page-ws_copy");
@@ -542,7 +565,7 @@ test("a refused start comes back to the form as it was, with why", async () => {
 
 test("Your computer: its sign-ins, the copies and the person's own computers", async () => {
   const app = await open("../App.tsx", phone());
-  await app.waitUntil(() => app.accessibility("id:computer-open")?.label === "Your computer. Awake. Signed in to Claude");
+  await app.waitUntil(() => app.accessibility("id:computer-open")?.label === "Your computer. Running. Signed in to Claude");
   await toComputer(app);
   await signinSays(app, "claude", "Claude: Connected");
   await app.waitFor("text:1 task copy");

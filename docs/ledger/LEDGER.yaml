@@ -10866,6 +10866,32 @@ items:
       - 'cargo test -p hub --lib uiprofile::'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-043
+    title: 'A sketch opens for whoever is signed in, and its public link is a choice of its own'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-026, IDEA-027]
+    paths:
+      - 'crates/hub/migrations/0077_sketch_passes.sql'
+      - 'crates/hub/src/ideas/sketch_passes.rs'
+      - 'crates/hub/src/ideas/sketch_routes.rs'
+      - 'crates/sketch-worker/src/lib.rs'
+      - 'ui/screens/Sketches.tsx'
+    acceptance:
+      - 'Open works with the link off, turns nothing on, and its address opens nothing for a second person or a second time'
+      - 'It closes when the person signs out, leaves the org or loses the device, and when the sketch or the idea is deleted'
+      - 'The cookie is for one sketch, and only the hash of a secret is kept'
+    verify:
+      - 'cargo test -p hub --lib ideas::'
+      - 'cargo test -p sketch-worker'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'cd ui && nsh test tests/ideas.test.tsx'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
@@ -11709,3 +11735,81 @@ items:
       - 'cd ui && nsh test tests/send-now.test.ts'
       - 'bash ui/e2e/run.sh'
     evidence: 'CI of the pull request; teumi_picks run against Teumi main at 5b611cf on Dec 29'
+
+  - id: TASK-004
+    title: 'A task says when the agent lost the conversation and its files came back from a backup'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-003]
+    paths:
+      - 'ui/transcript.ts'
+      - 'ui/components/Transcript.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/lost.test.ts'
+    acceptance:
+      - 'message_resent is one line per message: how much of the conversation the agent has back, and what the person can do'
+      - 'The files are named only in a cloud copy with a repo whose computer started anew and has ended no turn since'
+    verify:
+      - 'cd ui && nsh test tests/lost.test.ts'
+    evidence: 'CI of the pull request'
+
+  - id: TASK-005
+    title: 'A task whose agent stopped itself for the person waits for them, and is not done'
+    milestone: M7
+    phase: P4
+    lane: hub
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-003]
+    paths:
+      - 'crates/protocol/src/turn_event/event.rs'
+      - 'crates/protocol/src/mapping/acp_turn.rs'
+      - 'crates/sidecar/tests/teumi_picks.rs'
+      - 'crates/hub/src/threads/core.rs'
+      - 'crates/hub/src/notify/job.rs'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/asks.test.ts'
+    acceptance:
+      - 'A turn that Teumi 0.1.21 ends because its model went round in circles ends with stop_reason needs_person'
+      - 'Until the next message its row is needs_you, the push says "Waiting for you", and the page says "Paused, waiting for you"'
+      - 'teumi_picks fails when a newer Teumi says it in other words'
+    verify:
+      - 'cargo test -p protocol --test golden_acp_turn'
+      - 'cargo test -p hub --lib'
+      - 'TEUMI_BIN=<teumi 0.1.21 or newer> cargo test -p sidecar --test teumi_picks'
+      - 'cd ui && nsh test tests/asks.test.ts'
+    evidence: 'CI of the pull request; teumi_picks run against the released Teumi 0.1.21 on Dec 29'
+  - id: TASK-006
+    title: "The page says what is known: a copy's real state, the hosts it may reach, why an agent didn't start, and Stopped at once"
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-005]
+    paths:
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'ui/status.ts'
+      - 'ui/progress.ts'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/screens/Setup.tsx'
+      - 'ui/screens/Workspaces.tsx'
+    acceptance:
+      - "A copy says Running only while its machine is connected; one nobody has heard from says since when"
+      - "A copy's page shows the hosts every cloud task may download from, marked as defaults, and a test holds the list to the outbound handler's"
+      - "An agent that doesn't start says so with its reason and offers a look at the sign-in; a new task's page does too after three minutes"
+      - "Each way the runner ends a session reads in plain words, with Sign in again or Send it again; the message is one press away"
+      - 'After Stop the page says Stopped as soon as the task has ended, and Stopping goes with it'
+    verify:
+      - 'cargo test -p hub --lib workspaces::'
+      - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx tests/progress.test.ts tests/screens.test.tsx tests/trail.test.tsx tests/failures.test.tsx'
+      - 'SM_UI_TESTS=e2e/composer.test.tsx bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request; the Stop test fails on the page before this change'

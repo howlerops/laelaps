@@ -58,6 +58,7 @@ mod picks;
 pub mod readable;
 mod runtime;
 mod session_config;
+pub mod signin;
 mod stale;
 mod steer;
 
@@ -72,7 +73,6 @@ use protocol::acp::{
 use protocol::mapping::acp_turn::AcpTurnMapper;
 use protocol::tunnel::{Actor, ContentPart};
 use protocol::turn_event::Envelope;
-use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
 
@@ -86,7 +86,7 @@ pub use self::io::{
 };
 pub use self::permission::{INSTRUCTION_FILES, auto_answer, instruction_write};
 pub use self::picks::{NO_QUESTIONS, Picks};
-use crate::acp::client::{AcpClient, ClientError, Transport};
+use crate::acp::client::{AcpClient, ClientError, Said, Transport};
 use crate::acp::reattach::Reattacher;
 use crate::store::{Store, StoreError};
 
@@ -276,9 +276,9 @@ pub struct Bridge<S: EventSink, C: CommandSource> {
     client: AcpClient<BridgeHandler>,
     handler: BridgeHandler,
     reattacher: Reattacher,
-    /// `session/update` params as the agent sent them.
-    updates: mpsc::UnboundedReceiver<Value>,
-    updates_tx: mpsc::UnboundedSender<Value>,
+    /// What the agent said besides its requests, in order.
+    updates: mpsc::UnboundedReceiver<Said>,
+    updates_tx: mpsc::UnboundedSender<Said>,
     internal: mpsc::UnboundedReceiver<Internal>,
     internal_tx: mpsc::UnboundedSender<Internal>,
     /// Starts the agent again; `None` for a bridge over a fixed connection.
@@ -311,8 +311,8 @@ struct Wiring {
     handler: BridgeHandler,
     internal_tx: mpsc::UnboundedSender<Internal>,
     internal: mpsc::UnboundedReceiver<Internal>,
-    updates_tx: mpsc::UnboundedSender<Value>,
-    updates: mpsc::UnboundedReceiver<Value>,
+    updates_tx: mpsc::UnboundedSender<Said>,
+    updates: mpsc::UnboundedReceiver<Said>,
 }
 
 impl Wiring {

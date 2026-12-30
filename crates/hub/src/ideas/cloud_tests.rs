@@ -510,6 +510,41 @@ fn a_conversation_from_before_it_was_started_over_says_so_and_the_next_stays_in_
 }
 
 #[test]
+fn the_conversations_before_this_one_stay_with_the_idea_for_whoever_had_them() {
+    let sky = Sky::new();
+    let ann = &sky.w.ann;
+    let mut threads = Vec::new();
+    for key in ["idk_1", "idk_2", "idk_3"] {
+        let mut question = first();
+        question["fresh"] = json!(true);
+        let asked = sky.ask(ann, key, question).expect("ask");
+        let thread = asked["thread_id"].as_str().expect("a thread").to_owned();
+        sky.w.db.exec(&format!(
+            "INSERT INTO tasks (id, org_id, thread_id, title, status) \
+             VALUES ('{thread}', '{}', '{thread}', 'about {key}', 'failed');",
+            ann.org_id
+        ));
+        threads.push(thread);
+        sky.later();
+    }
+    let earlier = |who: &Principal| -> Vec<String> {
+        let state = sky.state(who);
+        let all = state["earlier"].as_array().expect("earlier");
+        all.iter()
+            .map(|one| one["title"].as_str().expect("title").to_owned())
+            .collect()
+    };
+    assert_eq!(sky.state(ann)["thread_id"], threads[2]);
+    assert_eq!(earlier(ann), ["about idk_2", "about idk_1"]);
+    assert_eq!(earlier(&sky.w.ben), Vec::<String>::new());
+    sky.w.db.exec(&format!(
+        "UPDATE tasks SET deleted_at = '2026-12-29T10:00:00.000Z' WHERE thread_id = '{}';",
+        threads[1]
+    ));
+    assert_eq!(earlier(ann), ["about idk_1"]);
+}
+
+#[test]
 fn a_question_from_before_the_start_is_not_over_at_once() {
     let sky = Sky::new();
     let ann = &sky.w.ann;
