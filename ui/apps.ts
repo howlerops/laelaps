@@ -22,6 +22,8 @@ export type LiveApp = {
   by: string | null;
   at_ms: number | null;
   late: boolean;
+  /** `checking`, and the address had nothing on it until now: it takes two minutes to open for everyone. */
+  new_address?: boolean;
   undo: { version: number; at_ms: number } | null;
   /** Why the last try didn't get there. */
   failed: string | null;
