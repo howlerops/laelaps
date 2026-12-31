@@ -40,6 +40,11 @@ fn prefix(org_id: &str, view_id: &str) -> String {
     format!("apps/{org_id}/{view_id}/")
 }
 
+/// Where a module of the app's server is kept, among its files.
+fn module(org_id: &str, view_id: &str, n: usize) -> String {
+    format!("{}server/{n}", prefix(org_id, view_id))
+}
+
 /// What a task shows: who it is for, and what it is.
 #[derive(Debug, Clone)]
 pub struct Showing<'a> {
@@ -92,11 +97,20 @@ pub async fn show(
             .await
             .map_err(blobs_failed)?;
     }
+    let mut server = Vec::new();
+    for (n, file) in app.server.into_iter().enumerate() {
+        total += file.bytes.len();
+        let key = module(org_id, &id, n);
+        let put = blobs.put(&key, file.bytes, "application/octet-stream");
+        put.await.map_err(blobs_failed)?;
+        server.push(Value::from(file.path));
+    }
+    let server = Some(server).filter(|server| !server.is_empty());
     let sql = "INSERT INTO app_views \
          (id, org_id, thread_id, number, place, title, files, bytes, commit_sha, changed, user_id, agent, \
-          created_at_ms) \
+          created_at_ms, server) \
          SELECT ?1, ?2, ?3, (SELECT COALESCE(MAX(number), 0) + 1 FROM app_views \
-           WHERE org_id = ?2 AND thread_id = ?3), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12";
+           WHERE org_id = ?2 AND thread_id = ?3), ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13";
     let params = [
         id.as_str().into(),
         org_id.into(),
@@ -110,6 +124,7 @@ pub async fn show(
         on.person.user_id.as_str().into(),
         Param::opt(on.agent),
         on.now_ms.into(),
+        Param::opt(server.map(|server| Value::from(server).to_string())),
     ];
     db.execute(sql, &params).await.map_err(failed)?;
     let sql = "SELECT number FROM app_views WHERE id = ?";
@@ -183,6 +198,7 @@ fn view_json(row: &Row) -> Result<Value, DbError> {
         "bytes": int(row, "bytes")?,
         "commit": opt_text(row, "commit_sha")?,
         "changed": int(row, "changed")? != 0,
+        "server": int(row, "has_server")? != 0,
         "by": by,
         "created_at_ms": int(row, "created_at_ms")?,
     }))
@@ -199,7 +215,7 @@ pub async fn list(db: &impl Db, caller: &Principal, thread_id: &str) -> Result<V
         return Err(ApiError::not_found("no such thread"));
     }
     let sql = "SELECT v.id, v.number, v.place, v.title, json_array_length(v.files) AS file_count, v.bytes, \
-         v.commit_sha, v.changed, v.user_id, u.display_name AS by_name, v.agent, v.created_at_ms \
+         v.commit_sha, v.changed, v.server IS NOT NULL AS has_server, v.user_id, u.display_name AS by_name, v.agent, v.created_at_ms \
          FROM app_views v JOIN users u ON u.id = v.user_id \
          WHERE v.org_id = ? AND v.thread_id = ? AND v.wiped = 0 ORDER BY v.number DESC";
     let these = [caller.org_id.as_str().into(), thread_id.into()];
@@ -221,10 +237,17 @@ pub async fn to_send(
     org_id: &str,
     view_id: &str,
 ) -> Result<Leaving, ApiError> {
-    let sql = "SELECT place, title, files FROM app_views WHERE id = ? AND org_id = ? AND wiped = 0";
+    let sql = "SELECT place, title, files, server FROM app_views WHERE id = ? AND org_id = ? AND wiped = 0";
     let rows = db.query(sql, &[view_id.into(), org_id.into()]).await;
     let rows = rows.map_err(failed)?;
     let row = rows.first().ok_or_else(no_such_view)?;
+    if opt_text(row, "server").map_err(failed)?.is_some() {
+        return Err(ApiError::new(
+            409,
+            "has_server",
+            "this app has a server of its own, and Laelaps can't put those on the internet yet",
+        ));
+    }
     let listed: Vec<Value> = serde_json::from_str(&text(row, "files").map_err(failed)?)
         .map_err(|error| ApiError::internal(format!("apps: files of a view: {error}")))?;
     let mut files = Vec::with_capacity(listed.len());
@@ -304,7 +327,7 @@ async fn held(
     secret: &str,
     now_ms: i64,
 ) -> Result<Option<Row>, ApiError> {
-    let sql = "SELECT v.id, v.org_id, v.number, v.title, v.files, p.user_id, p.session_id, \
+    let sql = "SELECT v.id, v.org_id, v.number, v.title, v.files, v.server, p.user_id, p.session_id, \
          p.expires_at_ms, (SELECT MAX(number) FROM app_views n \
            WHERE n.org_id = v.org_id AND n.thread_id = v.thread_id) AS newest \
          FROM app_passes p JOIN app_views v ON v.id = p.view_id AND v.wiped = 0 \
@@ -350,7 +373,8 @@ pub async fn enter(db: &impl Db, ticket: &str, now_ms: i64) -> Result<Option<Val
     ))
 }
 
-/// What a visit to `view_id` opens now: `{title, number, newest, frame}`.
+/// What a visit to `view_id` opens now: `{title, number, newest, frame, server}`, `server` being whether
+/// the app has one.
 pub async fn visit(
     db: &impl Db,
     view_id: &str,
@@ -369,6 +393,7 @@ pub async fn visit(
         "number": row["number"],
         "newest": row["newest"],
         "frame": frame,
+        "server": row["server"].is_string(),
     })))
 }
 
@@ -408,4 +433,39 @@ pub async fn file(
     let stored = blobs.get(&key).await.map_err(blobs_failed)?;
     let kind = files[n]["type"].as_str().unwrap_or_default().to_owned();
     Ok(stored.map(|stored| (stored.bytes, kind)))
+}
+
+/// The view whose app's server a frame may ask, and that server's modules: `{view, modules}`. `None` when
+/// the app has none, or the frame opens nothing.
+pub async fn server(db: &impl Db, frame: &str, now_ms: i64) -> Result<Option<Value>, ApiError> {
+    let row = held(db, "frame", frame, now_ms).await?;
+    let Some((row, modules)) = row.and_then(|row| {
+        let modules = serde_json::from_str::<Value>(row["server"].as_str()?).ok()?;
+        Some((row, modules))
+    }) else {
+        return Ok(None);
+    };
+    Ok(Some(json!({ "view": row["id"], "modules": modules })))
+}
+
+/// One module of that server.
+pub async fn code(
+    db: &impl Db,
+    blobs: &impl Blobs,
+    (frame, name): (&str, &str),
+    now_ms: i64,
+) -> Result<Option<Vec<u8>>, ApiError> {
+    let Some(row) = held(db, "frame", frame, now_ms).await? else {
+        return Ok(None);
+    };
+    let modules = row["server"].as_str().unwrap_or("[]");
+    let modules: Vec<String> = serde_json::from_str(modules)
+        .map_err(|error| ApiError::internal(format!("apps: the server of a view: {error}")))?;
+    let Some(n) = modules.iter().position(|module| module == name) else {
+        return Ok(None);
+    };
+    let of = |name: &str| text(&row, name).map_err(failed);
+    let key = module(&of("org_id")?, &of("id")?, n);
+    let stored = blobs.get(&key).await.map_err(blobs_failed)?;
+    Ok(stored.map(|stored| stored.bytes))
 }

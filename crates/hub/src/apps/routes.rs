@@ -45,6 +45,8 @@ pub fn app_routes() -> Router<AppState> {
         .route("/internal/apps/visit/{view_id}/{visit}", post(visit))
         .route("/internal/apps/file/{frame}", get(file))
         .route("/internal/apps/file/{frame}/{*path}", get(file))
+        .route("/internal/apps/server/{frame}", get(server))
+        .route("/internal/apps/server/{frame}/{name}", get(code))
 }
 
 fn now_ms() -> i64 {
@@ -264,6 +266,37 @@ async fn file(State(env): State<AppState>, Path(at): Path<Vec<String>>, _req: Re
     .await;
     match result {
         Ok((bytes, kind)) => ([(header::CONTENT_TYPE, kind)], Body::from(bytes)).into_response(),
+        Err(error) => crate::auth::routes::error_response(&error),
+    }
+}
+
+#[worker::send]
+async fn server(State(env): State<AppState>, Path(frame): Path<String>) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        views::server(&D1::new(&database), &frame, now_ms())
+            .await?
+            .ok_or_else(closed)
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn code(
+    State(env): State<AppState>,
+    Path((frame, name)): Path<(String, String)>,
+) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        let which = (frame.as_str(), name.as_str());
+        views::code(&D1::new(&database), &bucket(&env)?, which, now_ms())
+            .await?
+            .ok_or_else(closed)
+    }
+    .await;
+    match result {
+        Ok(bytes) => Body::from(bytes).into_response(),
         Err(error) => crate::auth::routes::error_response(&error),
     }
 }

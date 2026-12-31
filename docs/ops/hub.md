@@ -354,6 +354,15 @@ the app Worker last. The address is `APP_URL` in `[env.production.vars]` of
 app at once, from `crates/hub` run `wrangler d1 execute DB --remote --env production --command "DELETE FROM
 app_passes"`.
 
+An app's own server (APP-008, migration 0081) runs in the app Worker too, in a Durable Object `AppServer` for
+each version that was opened, with the app's code in a Worker that the binding `LOADER` (Cloudflare's Worker
+Loader, "Dynamic Workers") makes for it: no network, no bindings, no keys. Never give it any. It needs the
+paid Workers plan, which the Containers need as well; 1,000 of these Workers a month are part of it, and each
+one more is $0.002 for each day it was used. What such an app keeps is deleted by an alarm a week after its
+last use. Switching it off: take `server` out of the tool in `crates/hub/src/apps/tools.rs`. To take the whole
+of it out again, a plain revert is refused by Cloudflare, since the class has objects: revert it with a second
+`[[migrations]]` that has `deleted_classes = ["AppServer"]`, which deletes what previews kept.
+
 Going live (APP-004, migration 0075): off until the desk Worker has the two secrets below. They are of a
 **Cloudflare account that has these apps and nothing else**: a token that may make a Worker may change every
 Worker of its account, so never use the one Laelaps is in. No agent and no cloud computer can read them; the

@@ -78,6 +78,9 @@ function OneApp(props: { apps: AppView[]; can: boolean; live: Live | null; onLoo
             <Button testID="task-app-earlier" variant="ghost" size={size()} label={earlier() ? "Hide earlier versions" : "Earlier versions"} onPress={() => earlier.set(!earlier())} />
           </If>
         </View>
+        <If when={newest().server === true}>
+          <Text testID="task-app-server" class="text-row leading-[1.45] text-muted-foreground">What people save in it is there for everyone who opens this version. It is deleted after a week without use.</Text>
+        </If>
         <If when={earlier()}>
           <Each of={apps().slice(1)} key={(a) => a.id}>
             {(app) => (

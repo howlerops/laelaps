@@ -74,10 +74,15 @@ impl World {
             ],
             commit: Some("c0ffee".to_owned()),
             changed: false,
+            server: Vec::new(),
         }
     }
 
     fn show(&self, page: &str) -> i64 {
+        self.keep(self.app(page))
+    }
+
+    fn keep(&self, app: folder::App) -> i64 {
         let on = views::Showing {
             thread_id: "th_1",
             person: &self.grant.person,
@@ -86,7 +91,7 @@ impl World {
             title: "Bars",
             now_ms: T0,
         };
-        block_on(views::show(&self.db, &self.blobs, &on, self.app(page))).expect("show")
+        block_on(views::show(&self.db, &self.blobs, &on, app)).expect("show")
     }
 
     fn list(&self) -> Vec<Value> {
@@ -340,6 +345,56 @@ fn the_newest_ten_are_kept_and_a_deleted_task_takes_them_all() {
     assert!(w.list().is_empty());
 }
 
+#[test]
+fn an_apps_server_is_handed_out_to_its_own_frame_alone() {
+    let w = World::new();
+    w.show("files alone");
+    let frame = |w: &World| {
+        let (view, visit) = w.enter(T0);
+        let opened = w.visit(&view, &visit, T0 + 3).expect("open");
+        let frame = opened["frame"].as_str().expect("frame").to_owned();
+        (view, frame, opened["server"].clone())
+    };
+    let server = |frame: &str, now| block_on(views::server(&w.db, frame, now)).expect("server");
+    let code = |frame: &str, name: &str| {
+        block_on(views::code(&w.db, &w.blobs, (frame, name), T0 + 5)).expect("code")
+    };
+    let (_, plain, has) = frame(&w);
+    assert_eq!((has, server(&plain, T0 + 5)), (json!(false), None));
+    assert_eq!(code(&plain, "index.js"), None);
+    assert_eq!(w.list()[0]["server"], false);
+
+    let mut app = w.app("with a server");
+    let module = |path: &str, bytes: &[u8]| folder::File {
+        path: path.to_owned(),
+        bytes: bytes.to_vec(),
+    };
+    app.server = vec![module("index.js", b"class App"), module("x.wasm", b"\0asm")];
+    w.keep(app);
+    let shown = &w.list()[0];
+    assert_eq!(
+        (&shown["server"], &shown["files"]),
+        (&json!(true), &json!(3))
+    );
+    let (view, theirs, has) = frame(&w);
+    let modules = json!(["index.js", "x.wasm"]);
+    let expected = json!({ "view": view, "modules": modules });
+    assert_eq!(
+        (has, server(&theirs, T0 + 5)),
+        (json!(true), Some(expected))
+    );
+    assert_eq!(code(&theirs, "x.wasm"), Some(b"\0asm".to_vec()));
+    // Its code is no file of the app, and a file is no code.
+    assert_eq!(w.file(&theirs, "server/0"), w.file(&theirs, ""));
+    assert_eq!(code(&theirs, "index.html"), None);
+    // It closes with the frame, and goes with the view.
+    assert_eq!(server(&theirs, T0 + views::VISIT_MS + 3), None);
+    assert_eq!(server(&"0".repeat(32), T0 + 5), None);
+    block_on(views::delete_for_thread(&w.db, &w.blobs, "org_1", "th_1")).expect("delete");
+    assert!(w.blobs.keys().is_empty());
+    assert_eq!(server(&theirs, T0 + 5), None);
+}
+
 /// The scripts themselves, on folders of this computer: the workspace is a Debian, and macOS has another
 /// `find` and `base64`.
 #[cfg(target_os = "linux")]
@@ -377,6 +432,52 @@ mod on_disk {
         fn read(&self, folder: &str) -> Result<folder::App, ApiError> {
             block_on(folder::read(&Sh, folder, self.0.to_str().expect("utf-8")))
         }
+    }
+
+    #[test]
+    fn a_server_is_the_modules_that_a_build_wrote() {
+        let f = Folder::new("server");
+        let read = |folder: &str| {
+            block_on(folder::read_server(
+                &Sh,
+                folder,
+                f.0.to_str().expect("utf-8"),
+            ))
+        };
+        let says = |folder: &str, words: &str| {
+            let error = read(folder).unwrap_err();
+            assert!(error.message.contains(words), "{folder}: {}", error.message);
+        };
+        // As worker-build 0.8.7 leaves it, its glue cut short.
+        let glue = "import X from\"./index_bg.wasm\";class v{constructor(e,t){n=i.app_new(e,t)}}\
+            __wbg_get_31af05bd4842a84f:function(e,t){},__wbg_wasm_bindgen_870bbdf4e0387a20___JsError:0;\
+            export{v as App,Q as default};";
+        f.put("api/build/index.js", glue)
+            .put("api/build/index_bg.wasm", "\0asm")
+            .put("api/build/package.json", "{}")
+            .put("api/build/worker/shim.mjs", "x")
+            .put("api/src/lib.rs", "x");
+        let mut modules = read("api/build").expect("read");
+        modules.sort_by(|a, b| a.path.cmp(&b.path));
+        let names: Vec<&str> = modules.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(names, ["index.js", "index_bg.wasm"]);
+        assert_eq!(modules[1].bytes, b"\0asm");
+
+        says("api", "no index.js at its top");
+        says("..", "is not a folder inside");
+        f.put("api/build/index.js", "export class Application {}");
+        says("api/build", "no class App");
+        f.put(
+            "api/build/index.js",
+            format!(
+                "class App {{}} const key = \"sk-ant-api03-{}\"",
+                "a1B2".repeat(12)
+            ),
+        );
+        says("api/build", "index.js has a key or a token");
+        f.put("api/build/index.js", glue)
+            .put("api/build/index_bg.wasm", vec![0; folder::CODE_MAX]);
+        says("api/build", "Build it with --release");
     }
 
     impl Drop for Folder {

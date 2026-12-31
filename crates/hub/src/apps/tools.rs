@@ -90,9 +90,10 @@ pub fn definitions() -> Value {
             are now, and the person opens them with \"Open the app\" in this task; only people signed \
             in to their Laelaps can. Use it whenever you finish or change an app that runs in a \
             browser, and call it again after a change: what they have is a copy. The app runs \
-            shut off: it can't call other sites, what it stores is gone when it is closed, and nothing \
-            runs on a server, so say so if a part of it needs that. Link its own files by relative \
-            paths (./app.js).",
+            shut off: it can't call other sites, and what it stores in the browser is gone when it is \
+            closed. Link its own files by relative paths (./app.js). An app that keeps something, or in \
+            which people share something, has a server of its own: give that as `server`. An app without \
+            one is simpler, so only then.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -103,6 +104,23 @@ pub fn definitions() -> Value {
                 "title": {
                     "type": "string",
                     "description": "What the app is called, in a few words."
+                },
+                "server": {
+                    "type": "string",
+                    "description": "Only for an app with a server of its own: the folder that Cloudflare's \
+                        worker-build writes to (build), with index.js and its .wasm at its top. The server \
+                        is a Rust crate on workers-rs with one Durable Object class named App, which \
+                        answers what the page asks under /api/ (fetch(\"/api/notes\")); every other \
+                        address is a file of the app. App keeps things in its own SQLite storage, one for \
+                        the whole app, new with each version you show. It gets no env, no keys and no \
+                        network; cookies, redirects, WebSockets and alarms don't work, and a request holds \
+                        1 MB. To build it here, Cargo.toml pins two crates with = to what is on this \
+                        computer, since newer ones don't fit it: worker to the version that \
+                        `worker-build --version` says and wasm-bindgen to the one that \
+                        `wasm-bindgen --version` says (wasm-bindgen = \"=0.2.129\", not \"0.2.129\"). \
+                        Under [package.metadata.wasm-pack.profile.release] it has wasm-opt = false, \
+                        since that tool can't be downloaded. For now such an app can be tried but not put live: tell the \
+                        person."
                 }
             },
             "required": ["folder"],
@@ -124,14 +142,25 @@ pub async fn call(
     if name != "app_show" {
         return Ok(None);
     }
-    let known = args
-        .as_object()
-        .is_some_and(|args| args.keys().all(|key| key == "folder" || key == "title"));
+    let known = args.as_object().is_some_and(|args| {
+        args.keys()
+            .all(|key| ["folder", "title", "server"].contains(&key.as_str()))
+    });
     let folder = args["folder"].as_str().filter(|_| known);
     let folder = folder.ok_or_else(|| {
-        ApiError::invalid_request("app_show takes folder, a path, and title, a few words")
+        ApiError::invalid_request(
+            "app_show takes folder, a path, title, a few words, and server, a path",
+        )
     })?;
-    let app = folder::read(shell, folder, folder::ROOT).await?;
+    let mut app = folder::read(shell, folder, folder::ROOT).await?;
+    match &args["server"] {
+        Value::Null => {}
+        Value::String(server) => {
+            app.server = folder::read_server(shell, server, folder::ROOT).await?;
+        }
+        _ => return Err(ApiError::invalid_request("server is a path")),
+    }
+    let has_server = !app.server.is_empty();
     let away = outside(&app);
     let place = views::place(grant.repos.as_deref(), &app.place, &grant.thread_id);
     let (count, bytes) = (
@@ -162,6 +191,12 @@ pub async fn call(
          this task; you have no address to give. Say in a line or two what they can try in it.",
         bytes.div_ceil(1024)
     );
+    if has_server {
+        words.push_str(
+            " Its server runs with it, and what they save stays in this version. Say that an app with a \
+             server can't be put live yet.",
+        );
+    }
     if !away.is_empty() {
         words.push_str(&format!(
             " It loads files from other sites, which it can't reach there: {}. Put them in the app \
