@@ -98,7 +98,7 @@ test("a press in the empty room of the page's box writes on at the end", async (
   };
   // The caret is on the first line, then the press lands well below the last.
   await toTheTop();
-  await kim.press(BOX, { position: { x: 200, y: 230 } });
+  await kim.press(BOX, { position: { x: 200, y: 130 } });
   await kim.keyboard.press("x");
   await until("what was typed below the text", () => words(kim), (text) => text === `${FIRST}x`);
   // In the edge beside a line the caret stays where it was.
