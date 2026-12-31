@@ -635,6 +635,7 @@ impl A2aTurn {
                     } else {
                         ToolCallEndStatus::Completed
                     },
+                    files: None,
                 }
                 .into(),
             );

@@ -1,0 +1,68 @@
+{
+  "thread_id": "th_1",
+  "steps": [
+    {
+      "op": "start_task",
+      "task_id": "tk_1",
+      "user_message": {
+        "text": "Rename the crate everywhere."
+      }
+    },
+    {
+      "op": "session_update",
+      "notification": {
+        "sessionId": "sess_7f3a",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call_r1",
+          "title": "sed -i s/modron/teumi/ in every file",
+          "kind": "execute",
+          "status": "in_progress",
+          "rawInput": {
+            "command": "sed -i s/modron/teumi/ $(git ls-files)"
+          }
+        }
+      }
+    },
+    {
+      "op": "session_update",
+      "notification": {
+        "sessionId": "sess_7f3a",
+        "update": {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_r1",
+          "status": "completed",
+          "content": [
+            {
+              "type": "diff",
+              "path": "src/lib.rs",
+              "oldText": "use modron;\n",
+              "newText": "use teumi;\n"
+            }
+          ],
+          "_meta": {
+            "com.howlerops.teumi/files": {
+              "files": [
+                {
+                  "path": "src/lib.rs"
+                },
+                {
+                  "path": "src/main.rs"
+                },
+                {
+                  "path": "docs/NAME.md",
+                  "new": true
+                }
+              ],
+              "more": 5
+            }
+          }
+        }
+      }
+    },
+    {
+      "op": "prompt_response",
+      "stop_reason": "end_turn"
+    }
+  ]
+}

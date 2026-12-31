@@ -390,6 +390,8 @@ golden_cases!(
     stop_reason_max_turn_requests,
     stop_reason_refusal,
     stop_reason_paused_itself,
+    stop_reason_limit,
+    tool_call_named_files,
     stop_reason_end_turn_open_tool,
     harness_error,
     new_task_while_active,
@@ -931,6 +933,7 @@ mod validate {
             ToolCallEnd {
                 tool_call_id: id.into(),
                 status: ToolCallEndStatus::Completed,
+                files: None,
             },
         )
     }
@@ -980,6 +983,7 @@ mod validate {
                 ToolCallEnd {
                     tool_call_id: "tc_1".into(),
                     status: ToolCallEndStatus::Completed,
+                    files: None,
                 },
             ),
             success(T, "run_2"),

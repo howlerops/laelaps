@@ -158,11 +158,24 @@ struct Task {
 /// prompt ends with `end_turn`. `sidecar/tests/teumi_picks.rs` holds a real Teumi to these words.
 const TEUMI_PAUSED: &str = "\n\nPaused: the agent went round in circles";
 
+/// How the part begins and ends that Teumi (from 0.1.22) sends when a turn, token or spend limit
+/// stopped the message: "Stopped after 40 turns, the most one message gets. The work may not be
+/// done: write "go on" and it continues." The prompt still ends with `end_turn`, so without it the
+/// task reads as done (Dec 31).
+const TEUMI_STOPPED: &str = "\n\nStopped ";
+const TEUMI_STOPPED_END: &str = "The work may not be done: write \"go on\" and it continues.";
+
+/// Whether a message part is one of those notes: the task then waits for the person.
+fn waits_for_person(text: &str) -> bool {
+    text.starts_with(TEUMI_PAUSED)
+        || (text.starts_with(TEUMI_STOPPED) && text.trim_end().ends_with(TEUMI_STOPPED_END))
+}
+
 /// Whether an update is that part; `None` for an update that says nothing either way.
 fn pauses_itself(update: &acp::SessionUpdate) -> Option<bool> {
     match update {
         acp::SessionUpdate::AgentMessageChunk(chunk) => match &chunk.content {
-            acp::ContentBlock::Text(text) => Some(text.text.starts_with(TEUMI_PAUSED)),
+            acp::ContentBlock::Text(text) => Some(waits_for_person(&text.text)),
             _ => Some(false),
         },
         acp::SessionUpdate::AgentThoughtChunk(_) | acp::SessionUpdate::ToolCall(_) => Some(false),
@@ -204,6 +217,42 @@ struct ToolCallState {
     result: (Vec<ContentPart>, Option<Value>),
     /// `activity_id → signature` of the diffs emitted for this call.
     diffs: BTreeMap<String, Value>,
+    /// Every file it changed, as Teumi names them (`com.howlerops.teumi/files`), for its end.
+    files: Option<te::ChangedFiles>,
+}
+
+/// The key in a tool call's `_meta` under which Teumi (from 0.1.22) names every file the call
+/// changed, `{files: [{path, new?}], more}`, where its diffs tell only the first 20.
+const TEUMI_FILES: &str = "com.howlerops.teumi/files";
+
+/// Teumi's names of a call's changed files, at most [`te::ChangedFiles::MOST`] of them (the rest
+/// counted in `more`). `None` when the `_meta` has none, or not in that shape.
+fn teumi_files(meta: Option<&acp::Meta>) -> Option<te::ChangedFiles> {
+    let named = meta?.get(TEUMI_FILES)?;
+    let list = named.get("files")?.as_array()?;
+    let mut files = Vec::with_capacity(list.len().min(te::ChangedFiles::MOST));
+    let mut more = named.get("more").and_then(Value::as_u64).unwrap_or(0);
+    let mut bytes = 0;
+    for entry in list {
+        let Some(path) = entry
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+        else {
+            continue;
+        };
+        bytes += path.len();
+        if files.len() == te::ChangedFiles::MOST || bytes > te::ChangedFiles::BYTES {
+            more = more.saturating_add(1);
+            continue;
+        }
+        let new = entry.get("new").and_then(Value::as_bool).unwrap_or(false);
+        files.push(te::ChangedFile {
+            path: path.to_owned(),
+            new,
+        });
+    }
+    Some(te::ChangedFiles { files, more })
 }
 
 #[derive(Debug, Default)]
@@ -1186,6 +1235,7 @@ impl<I: IdSource> AcpTurnMapper<I> {
                     te::ToolCallEnd {
                         tool_call_id: tool_call_id.clone(),
                         status: tool_status,
+                        files: call.files.take(),
                     },
                     None,
                 );
@@ -1386,6 +1436,7 @@ struct ToolFields<'a> {
     locations: Option<&'a [acp::ToolCallLocation]>,
     raw_input: Option<&'a Value>,
     raw_output: Option<&'a Value>,
+    files: Option<te::ChangedFiles>,
 }
 
 impl<'a> ToolFields<'a> {
@@ -1399,6 +1450,7 @@ impl<'a> ToolFields<'a> {
             locations: Some(&call.locations),
             raw_input: call.raw_input.as_ref(),
             raw_output: call.raw_output.as_ref(),
+            files: teumi_files(call.meta.as_ref()),
         }
     }
 
@@ -1413,6 +1465,7 @@ impl<'a> ToolFields<'a> {
             locations: fields.locations.as_deref(),
             raw_input: fields.raw_input.as_ref(),
             raw_output: fields.raw_output.as_ref(),
+            files: teumi_files(update.meta.as_ref()),
         }
     }
 }
@@ -1631,12 +1684,16 @@ impl<I: IdSource> Ctx<'_, I> {
             );
         }
 
+        if let Some(files) = &fields.files {
+            call.files = Some(files.clone());
+        }
         if let Some(status) = fields.status.and_then(convert::end_status) {
             call.open = false;
             self.em.run(
                 te::ToolCallEnd {
                     tool_call_id: id,
                     status,
+                    files: call.files.take(),
                 },
                 Some(payload),
             );
@@ -1770,5 +1827,74 @@ impl<I: IdSource> Ctx<'_, I> {
             run_id,
             unresolved: vec![interrupt_id],
         };
+    }
+}
+
+#[cfg(test)]
+mod teumi_notes {
+    use super::*;
+
+    fn meta(value: Value) -> acp::Meta {
+        let mut meta = acp::Meta::new();
+        meta.insert(TEUMI_FILES.to_owned(), value);
+        meta
+    }
+
+    #[test]
+    fn named_files_are_read_and_their_count_kept() {
+        let got = teumi_files(Some(&meta(json!({
+            "files": [{"path": "a.rs"}, {"path": "new.rs", "new": true}, {"path": ""}, {"no": "path"}],
+            "more": 3
+        }))))
+        .expect("files");
+        assert_eq!(
+            got.files,
+            vec![
+                te::ChangedFile {
+                    path: "a.rs".into(),
+                    new: false
+                },
+                te::ChangedFile {
+                    path: "new.rs".into(),
+                    new: true
+                },
+            ]
+        );
+        assert_eq!(got.more, 3);
+        assert_eq!(teumi_files(Some(&meta(json!({"more": 3})))), None);
+        assert_eq!(teumi_files(None), None);
+    }
+
+    #[test]
+    fn past_the_most_names_or_bytes_the_rest_is_counted_never_dropped() {
+        let many: Vec<Value> = (0..2_005)
+            .map(|n| json!({"path": format!("f{n}")}))
+            .collect();
+        let got = teumi_files(Some(&meta(json!({"files": many, "more": 1})))).expect("files");
+        assert_eq!((got.files.len(), got.more), (te::ChangedFiles::MOST, 6));
+
+        let long = "d/".repeat(40_000);
+        let got = teumi_files(Some(&meta(json!({"files": [
+            {"path": format!("{long}1")}, {"path": format!("{long}2")}
+        ]}))))
+        .expect("files");
+        assert_eq!((got.files.len(), got.more), (1, 1));
+    }
+
+    #[test]
+    fn a_limit_note_waits_for_the_person_and_other_words_do_not() {
+        assert!(waits_for_person(
+            "\n\nStopped after 40 turns, the most one message gets. The work may not be done: write \"go on\" and it continues."
+        ));
+        assert!(waits_for_person(
+            "\n\nStopped at the most money one message may cost. The work may not be done: write \"go on\" and it continues.\n"
+        ));
+        assert!(waits_for_person(
+            "\n\nPaused: the agent went round in circles, also after Teumi asked it what it would do differently."
+        ));
+        assert!(!waits_for_person("\n\nStopped the server. All tests pass."));
+        assert!(!waits_for_person(
+            "Stopped after 40 turns. The work may not be done: write \"go on\" and it continues."
+        ));
     }
 }

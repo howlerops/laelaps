@@ -23,6 +23,40 @@
         "completed",
         "failed"
       ]
+    },
+    "files": {
+      "description": "Every file the call changed, where its diffs tell only some (Teumi's com.howlerops.teumi/files, from 0.1.22): at most 2,000 names, then how many more.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files"
+      ],
+      "properties": {
+        "files": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "new": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "more": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     }
   }
 }

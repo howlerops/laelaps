@@ -106,10 +106,10 @@ RUN cd /opt/adapters \
 # Teumi (M4-009a, howlerops/teumi): the `teumi` binary of the release tarball, pinned by version
 # and by the tarball's sha256 (checked against the release's SHA256SUMS). Only `teumi`: the
 # tarball's `teumi-app-tui` needs glibc 2.43, newer than this base's, and the terminal app is not
-# used here. `teumi` needs glibc 2.39 (the base is Debian 13). Its ChatGPT sign-in runs in the
+# used here. `teumi` needs glibc 2.28 (0.1.22; the base is Debian 13). Its ChatGPT sign-in runs in the
 # workspace terminal (`teumi auth login --provider chatgpt`); nothing here signs in.
-ARG TEUMI_VERSION=0.1.21
-ARG TEUMI_SHA256=cbc8f108b92feb335acd43b941935b6238208838f343b460f34e584a4fabb1e8
+ARG TEUMI_VERSION=0.1.22
+ARG TEUMI_SHA256=a22e71bb2958fb19bb6b1abea889ef0ab1bb3d007701b2f0168fbd414d62b190
 RUN work="$(mktemp -d)" \
  && curl -fsSLo "$work/teumi.tar.gz" \
       "https://github.com/howlerops/teumi/releases/download/v${TEUMI_VERSION}/teumi-x86_64-unknown-linux-gnu.tar.gz" \
