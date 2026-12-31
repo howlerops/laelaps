@@ -6,7 +6,7 @@
 import { ApiError, request } from "./hub";
 
 export type GithubAccount = { id: string; login: string; connected: boolean; problem?: string };
-export type GithubInstallation = { id: number; account_login: string; owner: string; owner_type: string; repository_selection?: string; manage_url: string | null };
+export type GithubInstallation = { id: number; account_login: string; owner: string; owner_type: string; repository_selection?: string; manage_url: string | null; /** Laelaps can make a repo there. */ can_create: boolean };
 export type GithubRepo = { repo: string; owner: string; name: string; account_login: string; private: boolean; default_branch: string | null; push: boolean };
 export type RepoList = {
   accounts: GithubAccount[];
@@ -46,6 +46,7 @@ function installation(raw: unknown): GithubInstallation | null {
     owner_type: str(i.owner_type) || "User",
     ...(typeof i.repository_selection === "string" ? { repository_selection: i.repository_selection } : {}),
     manage_url: githubUrl(i.manage_url),
+    can_create: i.can_create === true,
   };
 }
 
@@ -79,6 +80,10 @@ export function readRepoList(raw: unknown): RepoList {
     truncated: body.truncated === true,
   };
 }
+
+/** Makes a private repo in the organization `owner`, named after `title` (APP-006). `push`: this person's
+ * GitHub account can work on it. */
+export const makeRepo = (owner: string, title: string) => request<{ repo: string; push: boolean }>("POST", "/v1/github/repos", { body: { owner, title } });
 
 /** The repos the person's connected GitHub accounts reach (`GET /v1/github/repos`). */
 export async function listGithubRepos(): Promise<RepoList> {

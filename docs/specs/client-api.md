@@ -88,12 +88,21 @@ All paths are under `https://<hub>/v1`.
         "harnesses": ["claude", "opencode"],
         "spawn": ["same_dir", "worktree"],
         "max_sessions": 32,
-        "permission_mode": "default"
+        "permission_mode": "default",
+        "features": ["picks", "steers"]
       }
     }
   ]
 }
 ```
+
+A `local` machine also has `mine`, whether it is the caller's own (only then may they run and answer
+tasks there, §5.9), and `person`, the name of whose it is, or `null`.
+
+`features` names what a client may offer for a task on that machine, as its runner said hello
+(tunnel.md): `picks`, a running session's mode, model and effort can be changed (§5.5a) and the
+change holds; `steers`, a message can reach the agent while it works (§5.3 `now`). Left out until the
+machine has said hello.
 
 **`PATCH /v1/machines/{machine_id}`** `{ "name" }` → 200, the machine in the shape above (admin;
 audited as `machine.rename`). The name is trimmed and 1 to 128 characters (`400 invalid_request`
@@ -132,6 +141,9 @@ stricter than the machine's own local mode (`plan` < `default` < `acceptEdits` <
 advertises that local mode as `capabilities.permission_mode` in `GET /v1/machines` (omitted when
 unknown), and clients offer only modes up to it and say when a choice was lowered. The thread's
 `current_mode_id` state shows the effective mode.
+`model` (optional, APP-007) is the value of the agent's `model` option to start with, as if somebody had
+picked it right after the start (§5.5a): it is kept for every later session of the thread. An agent
+without that option, or without that value, keeps its own model; the `session` state says which it is.
 `workspace.spawn` is `same_dir` or `worktree` (plan §4.10); anything else is `400 invalid_request`,
 and so is a mode the machine did not list in `capabilities.spawn` (once it has said hello). Nothing
 is created or queued in either case.
@@ -149,7 +161,7 @@ ids (so an offline client can render its own message before the hub answers); th
 them when absent. Threads started on the runner itself (TUI, `/rc`) appear through tunnel
 `thread_open` instead; clients learn about them from `GET /v1/threads`.
 
-**`GET /v1/threads?machine_id=&status=&agent=&workspace=&q=&archived=&detached=&cursor=`** → 200 `{ "threads": [ { "thread_id", "title", "machine_id", "agent", "status": "idle|running|needs_you|done|failed|cancelled", "updated_at", "last_seq", "workspace", "archived", "detached", "pending_interrupts" } ], "next_cursor": null }`
+**`GET /v1/threads?machine_id=&status=&agent=&workspace=&q=&archived=&detached=&cursor=`** → 200 `{ "threads": [ { "thread_id", "title", "machine_id", "agent", "status": "idle|running|needs_you|done|failed|cancelled", "updated_at", "last_seq", "workspace", "archived", "detached", "pending_interrupts", "idea" } ], "next_cursor": null }`
 (the D1 task index; `q` is FTS search, M2-\*).
 
 - `workspace`: the thread's workspace path (the `workspace.path` it was created with), or `null`
@@ -169,12 +181,17 @@ them when absent. Threads started on the runner itself (TUI, `/rc`) appear throu
   interrupt has `"options": []`: answer a form with `submitted` and an auth with `declined` or
   `cancelled`, as §5.4 says, and open its `url` (auth) or fields (form) from the thread
   (`GET /v1/threads/{thread_id}` and the subscription carry the `Interrupt` event). Only
-  `needs_you` rows have entries; every other row has `[]`. The array comes from the index row,
+  `needs_you` rows have entries (none when the agent stopped itself and waits for a message);
+  every other row has `[]`. The array comes from the index row,
   written in the same upsert as `status`, so it is as fresh as `status` and costs no per-row
   lookup. Answer with `POST /v1/threads/{thread_id}/interrupts/{interrupt_id}` (§5.4).
+- `idea`: only on a task that is the caller's own conversation about an idea (§5.21), `{ "id", "title",
+  "now" }`: the idea's title as it reads now, and whether the idea's page shows this conversation
+  (`true`) or a newer one took its place. A list names the task by the idea and opens the page.
 
 - `status`: `idle` (no task started), `running`,
-  `needs_you` (an approval is open), `done` (the last task ended in `RunFinished{success}` and
+  `needs_you` (an approval is open, or the last task ended with `stop_reason: needs_person`:
+  the agent waits for the person's next message), `done` (the last task ended in `RunFinished{success}` and
   no task is running or queued), `failed` (the last task ended in an error) and `cancelled`
   (the last task was cancelled). `done` lasts until the next prompt, which makes the thread
   `running` again. `failed` and `cancelled` are reported as themselves, never folded into
@@ -244,11 +261,29 @@ finishes successfully, that runner commits each repo whose tree changed as the a
 pull request per repo against the chosen branch, else the repo's default branch. A repo already
 with an open pull request for its work branch is only pushed; a repo with nothing ahead of its
 base gets none. When a run opens one and the task has more than one, every body names the task
-and links the others. The runner's `repos/prs.json` records each repo's result. The hub stores a
+and links the others. In a repo that GitHub doesn't call private, a build of an idea's brief gives
+its number alone in the commit's and the pull request's title, and not the agent's answer. The runner's `repos/prs.json` records each repo's result. The hub stores a
 link only when its repo is one of the workspace's repos (the workspace whose sandbox machine
 hosts the thread) and its url is exactly `https://github.com/<repo>/pull/<number>`; anything else
 is dropped. Each link is stored once (`task_links`, keyed by org, thread and url) and sends one
-`pr_opened` push (§5.8); a repeated event sends nothing. Nothing is merged, approved or deleted.
+`pr_opened` push (§5.8); a repeated event sends nothing. The runner merges, approves and deletes nothing.
+
+### 5.2e A task's pull requests, and merging one (APP-005)
+
+Both ask GitHub with the **caller's own** connected accounts (§5.18), never with the app's access: what
+GitHub would not let that person see or merge is not seen or merged here. Served by the A2A Worker.
+
+- **`GET /v1/threads/{thread_id}/pulls`** (viewer) → `{pulls}`, one for each link of §5.2d (at most ten):
+  `{repo, number, title, state, head, into, files, added, removed, checks, can_merge, stop}`. `state` is
+  `open`, `merged`, `closed` or `unseen` (none of the caller's accounts reaches it, or GitHub did not answer).
+  `checks`, of check runs and commit statuses together, is `none`, `running`, `passed`, `failed` or `hidden`
+  (GitHub does not show them all to this account).
+  `stop` is `null`, or why it can't be merged now: `{code, words}` with `no_access`, `conflicts`,
+  `checks_failed`, `checks_running`, `blocked` (the repo's own rules), `closed` or `merged`.
+- **`POST /v1/threads/{thread_id}/pulls/merge`** `{repo, number, head}` (member) → the same object, merged.
+  `head` is the commit the person saw: `409 changed` when the task pushed since. A `stop` is `409` with its
+  code. The draft mark is taken off first; the merge is a squash where the repo allows one, else a merge
+  commit, else a rebase. The branch stays. Audited as `pull.merge`, also when GitHub refused.
 
 ### 5.3 Prompts and pending tasks
 
@@ -267,13 +302,29 @@ is dropped. Each link is stored once (`task_links`, keyed by org, thread and url
 - A task is running → 202 `{ "task_id": "tk_01JBX5", "status": "pending", "position": 1 }`. The
   hub appends `StateDelta{thread}` adding the task to `/pending_tasks`. When the running task
   ends, the hub starts the next pending task (UserMessage + `prompt` command) in order.
+- `"now"`, `true` or `false`, says that the agent may read the message while it works on another
+  task; its entry in `/pending_tasks` then has `"now": true` until it goes. With `true`, a message
+  that has to wait is at once offered to the agent that works (tunnel.md
+  §3.5 `steer`): 202 with `"sending": true`, and its entry in `/pending_tasks` has `"sending": true`.
+  It stays pending until the agent has it: then the entry goes and `Custom{steer_delivered}` carries
+  the message. When the agent does not take it, or its task ends first, `sending` goes and the
+  message starts a turn of its own as usual, so it is read once. Not offered: a message with files or
+  one that starts with `/`, one behind another that waits, and any more to an agent that takes none
+  during this task. Without `now` a message always waits: a caller that follows its `task_id` needs
+  that, because a message the agent takes has no run of its own.
 - The machine is offline → same as above; commands wait in the Machine DO queue
   (tunnel.md §5) and the thread state shows the machine's presence.
 
 **`GET /v1/threads/{thread_id}/pending`** → 200 `{ "pending": [ { "task_id", "preview", "author", "queued_at" } ] }`
 
 **`DELETE /v1/threads/{thread_id}/pending/{task_id}`** → 204 (removed; `StateDelta{thread}`
-emitted), or 409 `task_started` if it already started (then use cancel).
+emitted), or 409 `task_started` if it already started (then use cancel), or 409 `being_sent` while it is
+`sending`.
+
+**`POST /v1/threads/{thread_id}/pending/{task_id}/now`** → 202 `{ "task_id", "status": "sending" }`:
+offers a waiting message to the agent now, whatever waits before it; again is the same answer. 400
+for one sent without `now`, with files or as a `/command`, 409 `not_working` when no task can take it (none runs, or
+it is being stopped), 409 `task_started` when it does not wait any more. Same role as a prompt.
 
 ### 5.4 Interrupts
 
@@ -304,6 +355,10 @@ tunnel `cancel` command; the runner emits `InterruptResolved{cancelled}` for ope
 → 202. Member role. The hub queues a tunnel `session_config` command (tunnel.md §3.5); the result
 appears as `StateDelta{session}` on the subscription. Values must come from the thread's current
 `session` state (`modes`, `config_options`), else 400 `invalid_request`.
+
+What was picked holds for the thread: its runner keeps it, and so does the hub, which opens the
+session in it again when the runner comes back without its disk (a cloud workspace whose container
+was lost).
 
 ### 5.6 Attachments
 
@@ -394,6 +449,8 @@ page), with `github_url`, the public origin, for the second.
 2. **`GET /auth/github/callback`** `?code&state` (GitHub's redirect) consumes the state, trades the
    code at GitHub (client id, client secret, the hub's verifier), reads `GET /user` and decides who
    that is:
+   - an open invite for that account (§5.9): they join its org with its role, or keep the role
+     they have there; else
    - the user whose `github_id` is the account's numeric id (their `github_login` is refreshed;
      another user holding that login loses it); else
    - a user with that login and no `github_id`, made less than 7 days ago (linked by id now); else
@@ -412,7 +469,7 @@ page), with `github_url`, the public origin, for the second.
    wrong verifier or `redirect_uri`, or a used, expired or unknown code → **400 `invalid_grant`**,
    and the code is spent. Audited: `auth.github.signin` (`github_login`, `by`), and
    `auth.github.link` when this sign-in linked the account (`by`: `login`, `email` or
-   `email_created`).
+   `email_created`). Joining by an invite is `member.join` (`github_login`, `role`, `invited_by`).
 
 **Link from Settings.** **`POST /v1/auth/github/link`** `{ "redirect_uri", "code_challenge",
 "code_challenge_method", "state" }` (any member's session; same checks and limit as step 1) → 200
@@ -443,7 +500,8 @@ Codes, tokens, verifiers and the client secret never reach an audit row, a log o
 - **`GET` / `PUT /v1/push/prefs`** `{ "classes": { "approval_needed", "task_done", "task_failed", "machine_back", "pr_opened" },
   "muted_threads": [..], "quiet_hours": { "start": "22:00", "end": "07:00", "tz": "Europe/Berlin" } }`.
 - **Payload** (encrypted to the subscription): `{ "kind", "thread_id", "task_id", "interrupt_id"?,
-  "title", "actions"? }`. `title` is generic ("Approval needed", "Task finished", "Task failed");
+  "title", "actions"? }`. `title` is generic ("Approval needed", "Task finished", "Task failed", or
+  "Waiting for you": an `approval_needed` without an `interrupt_id`, when the agent waits for a message);
   no prompt text, tool input, file names or agent output ever appears in a push. A `machine_back`
   also carries `"machine_id"` (its title stays generic: "Machine back online"). A `pr_opened`
   (M6-001, one per pull request a cloud workspace's runner opened, §5.2d) has the title "Pull
@@ -455,23 +513,41 @@ Codes, tokens, verifiers and the client secret never reach an audit row, a log o
 
 ### 5.9 Members and invites
 
-> M2-003b. GitHub sign-in is §5.7a (M2-003i, through the GitHub App). Invites are still
-> recorded, but nothing accepts one: the GitHub sign-in signs in only linked members and the
-> owner. The members routes are unchanged.
+> M2-003b, AUTH-010. An invite is for one GitHub account, and that account accepts it by signing in
+> with GitHub (§5.7a). The hub sends nothing: whoever invites them passes the word on.
 
 **Members and invites** (all scoped to the org of the session; no session is 401):
 
 | Route | Role | Notes |
 | ----- | ---- | ----- |
 | `GET /v1/members` | viewer | `{ members: [{ user_id, display_name, github_login, role, joined_at }] }` |
-| `POST /v1/invites` `{ github_login, role? }` | admin | 201 `{ invite: { id, github_login, role, expires_at_ms } }`; `role` (default `member`) may not exceed the inviter's own (403); 409 if the account is already a member or has an open invite; the login is stored lowercase; valid 14 days |
+| `POST /v1/invites` `{ github_login, github_id?, role? }` | admin | 201 `{ invite: { id, github_login, github_id, role, expires_at_ms } }`; `github_id` is the account's numeric id (`GET /v1/github/users/{login}`, §5.19), a whole number above 0; `role` (default `member`) may not exceed the inviter's own (403); 409 if the account is already a member or has an open invite; the login is stored lowercase; valid 14 days |
 | `GET /v1/invites` | admin | open invites |
 | `DELETE /v1/invites/{id}` | admin | 404 if not an open invite of this org |
+| `PATCH /v1/members/me` `{ display_name }` | viewer | what the others see you as, 1 to 80 characters |
 | `PATCH /v1/members/{user_id}` `{ role }` | admin | never above your own role, never yourself, 404 for another org's user |
 | `DELETE /v1/members/{user_id}` | admin | same limits; the member's sessions in the org end at once |
 
-Every mutation is audited (`member.invite`, `member.invite.revoke`, `member.role`,
-`member.remove`). The hourly cron deletes expired invites.
+Every mutation is audited (`member.invite`, `member.invite.revoke`, `member.join`, `member.name`,
+`member.role`, `member.remove`). The hourly cron deletes expired invites.
+
+**Who an invite lets in.** With a `github_id`, the account with that id, whatever it is called now.
+Without one, the account that holds the login, for 7 days (a login can change hands). It works once,
+and only while whoever made it is still an admin or the owner there. Somebody who was removed comes
+back as the same person; a member keeps the role they have. A new person's name is their GitHub
+profile's, else the login, and theirs to change.
+
+**What stays a person's own**, whatever anybody's role (`403` for the others):
+
+- *A computer* (`kind: "local"`): only who paired it starts tasks there, writes to them, answers
+  their questions, stops them, or publishes an agent on it. A computer nobody is recorded for is the
+  org owner's. Publishing one (§5.13) lets the agents its rules name send it work: that is its
+  person's own choice.
+- *A cloud workspace*: as before, only its owner opens, starts and steers it (§5.18).
+- *An org credential* (§5.12): only who added it uses it in a workspace, replaces it or tests it.
+- *Push notifications* (§5.8) about a task go to the person whose computer or workspace it runs on.
+
+Everybody in the org can read every task, whosever it is.
 
 ### 5.10 Approval presets
 
@@ -541,6 +617,10 @@ starting with a letter or digit. `kind` is `github_token`, `agent_api_key`,
 characters of a value of 12 or more, else empty. `secret_name` is set only on a `model_key`. An
 `agent_api_key` whose value is a Claude plan OAuth token (`sk-ant-oat…`, from `claude
 setup-token`) is `400` (M4-009d): agents other than Claude Code never run on the Claude plan.
+
+A credential is its person's: only who added it may replace or test it, or name it in a workspace's
+bindings (**403** `forbidden`); the org's owner may delete one that isn't theirs. In a listing it has
+`mine`. A `secrets_store:<NAME>` source, a secret of whoever runs the hub, is the org owner's alone.
 
 **`GET /v1/secrets`** → 200 `{ "secrets": [...] }`, by name.
 
@@ -955,14 +1035,14 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 
 | Route | Auth | Answer |
 | --- | --- | --- |
-| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?, test_model?, credential_check?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?, test_model?, credential_check?, fork_from?, build?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings, `workspace.forked` for a fork's files) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
 | `POST /v1/workspaces/{id}/start` | admin (a workspace with `login_from`: its owner) | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
 | `DELETE /v1/workspaces/{id}` | admin; audited | stops the sandbox, revokes its credential, archives the workspace |
 | `GET /v1/workspaces/{id}/signins` | the workspace's owner (M7-012c) | `{claude, chatgpt, checked_at}`, below |
 
-A workspace is `{workspace_id, name, status, instance, egress, run_state, image_tag, created_at,
+A workspace is `{workspace_id, name, status, instance, egress, egress_downloads, run_state, image_tag, created_at,
 repos, machine_id, launch_thread_id, owner_user_id, login_from, borrows_chatgpt, copies_setup,
 claude_api_key}`.
 `owner_user_id` is who made it (M7-012c): only they may open its terminal or read its sign-ins. `machine_id` is its sandbox
@@ -984,13 +1064,17 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   `auth.openai.com` and `chatgpt.com`, for the ChatGPT sign-in of Codex, oh-my-pi and Teumi in
   the terminal and their work (docs/ops/agents-in-workspaces.md). A preset's hosts count toward
   the 64.
+- `egress_downloads` (read only): the hosts every cloud workspace may download from (`GET` and
+  `HEAD`) though its `egress` does not name them: `registry.npmjs.org`, `index.crates.io`,
+  `static.crates.io` and `nsh.dev`. A host that `egress` names keeps what that allows.
 - `image`: a registered image tag (M4-001); without one the org's default version.
 - `run_state`: `queued`, `running` or `stopped`. Admission sums the vCPU and memory of every
   running cloud workspace of the account against `ACCOUNT_VCPU_LIMIT` and
   `ACCOUNT_MEMORY_MIB_LIMIT` (the A2A Worker's vars; defaults 1,500 vCPU and 6 TiB, Cloudflare's
   account limits). A start that does not fit, or that has others queued ahead of it, waits:
   `429` with `position` (1 is next). `POST .../start` asks again. A workspace asleep (M0-011)
-  still counts until it is stopped.
+  still counts until it is stopped: `running` says it was started, not that it runs now. Its
+  machine's `presence` (§5.1, `machine_id`) says that, and since when it is away.
 - The runner machine is the workspace's sandbox machine (`machines.kind` `sandbox`, M1A-016).
 - `credentials`: bindings to store before the first start, an object of binding id to a binding
   body as below. A bad one refuses the whole create (nothing is written).
@@ -1004,7 +1088,9 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   also has `dir`, the directory under `/workspace` it is cloned into (the repo's name, or
   `owner-name` when two chosen repos share a name), and `work_branch`, `sm/<slug>` with the slug
   from the workspace's name (lowercase `[a-z0-9-]`, at most 40; the workspace id when the name
-  gives none). Repos add `github.com` and `api.github.com` to `egress` (still at most 64). The
+  gives none). A workspace that builds an idea's brief (`build`, §5.21) has
+  `sm/build-<brief>-<piece of its id>` and the number in `brief`: a branch of a public repo can be
+  read by everybody, and an idea is private. Repos add `github.com` and `api.github.com` to `egress` (still at most 64). The
   runner gets the list as `SM_REPOS` at every start and wake, clones each repo not yet there
   (`git clone [--branch <branch>]`, then `git checkout -B <work_branch>`), leaves an existing
   clone as it is, and reads the issues into the first prompt. A clone that fails is reported
@@ -1034,14 +1120,17 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   forbidden` naming the repo and saying to connect a GitHub account that can push to it or to
   install the app on it. A GitHub failure there is `502 upstream_error`. Other sources are not
   checked this way.
-- `task` (M4-007b): the workspace's first task, `{prompt, title?, agent?, permission_mode?}`;
-  missing or `null` is none. `prompt` is text of 1 to 32 KiB (32,768 bytes), not blank; `title`
+- `task` (M4-007b): the workspace's first task, `{prompt, files?, title?, agent?,
+  permission_mode?, model?}`; missing or `null` is none. `prompt` is text of 1 to 32 KiB (32,768 bytes),
+  not blank; `files` (M7-019) at most 10 file parts as `POST /v1/attachments` (§5.6) answered them,
+  sent after the prompt's text; `title`
   1-200 characters (trimmed); `agent` a harness id of 1-128 `[A-Za-z0-9_:.-]`, default `teumi`
   (M4-009f, with or without `login_from`; `POST /v1/threads` has no default). The image's agents are
   `claude-code`, `omp`, `codex` (`codex-acp`) and `teumi` (`teumi acp`, M4-009a); the app's
   New task offers these four; `permission_mode` one of
   `plan`, `default`, `acceptEdits`, `bypassPermissions` (default `default`, capped by the runner's
-  own mode as for any thread). Anything else is `400` and nothing is written. A `teumi` task (the
+  own mode as for any thread); `model` (APP-007) the model it starts with, 1-128 `[A-Za-z0-9_:.-]`, by
+  the agent's own name for it (§5.2). Anything else is `400` and nothing is written. A `teumi` task (the
   default) runs on the copied Claude token (`login_from`), a borrowed ChatGPT sign-in (M4-009b) or
   a Claude API key bound on `api.anthropic.com`, and on nothing else: without one of them the
   create is `400` ("Teumi needs a sign-in to run on ...", naming what to sign in to) and nothing is
@@ -1121,6 +1210,22 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   and wake). Missing, `null` or `true` is on; anything else is `400`. Kept on the workspace
   (`credential_check` in its JSON). The AGENTS.md and CLAUDE.md check (M4-014e) is separate and
   stays on. The web terminal still runs the commit check.
+
+- `fork_from` (M4-013a, docs/ops/harness-login.md "Fork a workspace"): the id of another cloud
+  workspace of the caller's own, in the org and not archived (`404` otherwise, `403` if it is
+  someone else's, `400` if not an id). Every start of the new workspace first copies that
+  workspace's project files (`/workspace`) and kept tools folder (`/home/harness/.local`): from
+  its container if it runs (backups made for the fork and deleted after), from its own sleep
+  backups if it sleeps; a stopped source fails the start (`409`). The runner waits until they are
+  restored. No sign-in, setting or task history comes with the files: give `login_from` (and
+  `copy_setup`) too for a full copy of the computer, and `repos`/`github` as for any workspace so
+  its repos get their GitHub credential (the app sends the source's). Its clones go on the fork's own
+  `work_branch`, uncommitted changes included. The answer's `runner.forked`
+  is `{dirs}`; the workspace's `fork_from` names the source; a fork is audited `workspace.forked`
+  `{from, dirs}`. Only its owner may start it again.
+- `build` (APP-001): `{idea, number}`, a brief of the caller's that has no task yet (§5.21); anything
+  else is `404`. The workspace's first task becomes that brief's, for good. A create that fails leaves
+  the brief as it was.
 
 - **The Claude plan or a Claude API key, never both** (M4-009d, docs/ops/agents-in-workspaces.md,
   "Claude models on a Claude API key"). The outbound handler sets a binding's header on its host
@@ -1314,14 +1419,17 @@ Every route takes any member's session and answers for the caller's own accounts
 | `GET /v1/github/accounts` | `{accounts: [{id, login, connected}], install_url, master_key}` |
 | `DELETE /v1/github/accounts/{id}` | `{removed: true, id}`; audited `github.account.remove`; another person's or unknown id → `404` |
 | `GET /v1/github/repos` | `{accounts, installations, repos, install_url, master_key, truncated}` (below) |
+| `POST /v1/github/repos` `{owner, title}` | member (APP-006): makes a private repo in the organization `owner`, named after `title` (`-2` and so on when taken) → `{repo, push}`; `push` is whether the caller's own GitHub account can push to it. `409 no_access` where `can_create` is not `true`, `409 name_taken`. Audited as `github.repo.create` |
 | `GET /v1/github/branches?repo=owner/name` | `{repo, account_login, default_branch, branches: [names], truncated}`; none of the caller's accounts reaches it → `404`; not `owner/name` → `400` |
+| `GET /v1/github/users/{login}` | admin (AUTH-010): `{id, login, name}`, who has that GitHub username now, for an invite; nobody → `404`; the caller has no connected GitHub account to ask with → `409 no_account` |
 
 - `connected` is false when the hub keeps no usable token for the account (none was kept, GitHub
   refused it, or it no longer opens): the person reconnects it with the link. `master_key` is
   false when the hub has no master key, so no token can be kept. `install_url` is
   `https://github.com/apps/<slug>/installations/select_target` (install the app on another
   account or org), or `null` when the hub does not know the app's slug.
-- `installations`: `[{id, account_login, owner, owner_type, repository_selection, manage_url}]`,
+- `installations`: `[{id, account_login, owner, owner_type, repository_selection, manage_url,
+  can_create}]`,
   each installation once (`account_login` is the first connected account that sees it).
   `manage_url` is where its repos are chosen: `https://github.com/settings/installations/{id}`
   for a user, `https://github.com/organizations/{owner}/settings/installations/{id}` for an org.
@@ -1332,6 +1440,73 @@ Every route takes any member's session and answers for the caller's own accounts
   An account whose GitHub calls failed has `problem` (a short reason) in `accounts`.
 - A token within 5 minutes of its expiry is refreshed first. Tokens never appear in an answer,
   a log or the audit log.
+
+### 5.20 Shared context
+
+> CTX-001. Decisions, plans and ideas kept per project, and the note every new cloud task on the
+> project starts with. Served by the A2A Worker (`context`); the hub forwards the paths. Off, and
+> then `404`, unless the var `SHARED_CONTEXT` is `1` on the hub and the A2A Worker.
+
+A project is a GitHub repo, `owner/name` in lower case. **Agents suggest and people keep**: every
+route takes a person's session. Reading needs `viewer`, the rest `member`.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/context?project=owner/name` | `{entries}`, what is kept or waits before what is over, each newest change first, at most 500; without `project`, every project of the org |
+| `POST /v1/context` | 201, the entry, kept at once (below) |
+| `PATCH /v1/context/{id}` | the entry, after `{kind?, title?, body?, version?}` |
+| `POST /v1/context/{id}/keep` | the entry: a suggestion becomes `kept`, with the same optional changes |
+| `POST /v1/context/{id}/dismiss` | `{id, state}`: a suggestion is no longer listed, and is not suggested again under that title |
+| `POST /v1/context/{id}/retire` | `{id, state}`: a kept entry leaves the note |
+| `GET /v1/context/{id}/earlier` | `{wordings}`: what the entry said before, newest first |
+| `DELETE /v1/context/{id}` | `{id, state: "erased"}`: the entry is deleted for good |
+| `GET /v1/threads/{id}/context` | `{note, projects, entries}`: the exact note the thread started with (`null`: none) and the entries that came from it |
+
+An entry: `{id, project, kind: "decision"|"plan"|"idea", state:
+"suggested"|"kept"|"replaced"|"retired", title, body, by: {id, name}|null, agent, thread_id,
+task_id, message_id, replaces, replaces_title, replaced_by, version, earlier, created_at_ms, updated_at_ms}`. `by` is the
+person who kept it, `agent` the harness that suggested it. `replaces_title` is the title of the
+kept entry that keeping this one would replace, for the person to see first.
+
+- `POST /v1/context` takes `{project | thread_id, kind?, title, body?, thread_id?, message_id?,
+  replaces?}`. With a `thread_id` and no `project`, the entry goes to the first repo of the
+  thread's workspace. `kind` defaults to `decision`. `replaces` names a kept entry of the same
+  project, which becomes `replaced`.
+- A title is 1 to 200 characters on one line, a body at most 4,000. Text shaped like a key or a
+  token is `400`.
+- `version` in a change must be the entry's (`409 conflict` otherwise). A change that the entry's
+  state does not take is `409` too.
+- **The note.** A thread made on a cloud workspace with repos, by `POST /v1/threads` or by the
+  workspace's launch task, gets a plain-text note of the kept decisions and plans of those repos in
+  front of its first command. It is not in the transcript: `UserMessage` stays what the person
+  wrote. At most 12,000 characters of entries: the newest in whole, then by title, then counted.
+  A client's own `context` field is dropped. A first message that starts with `/` (a command of the
+  harness) goes alone, and the note goes with the next one.
+- **Suggestions.** The note asks the agent to end its last message with a fenced block
+  `laelaps-context`, a JSON array of `{kind, title, body?, replaces?, project?}` (`replaces` is a
+  number in the note). When a run ends well the hub stores at most three as `suggested`, with the
+  thread, task, message and harness it knows itself. A suggestion is gone after 30 days.
+- **Search during a task.** The fleet MCP server (`POST /mcp/fleet`) offers a read-only tool
+  `context_search {query?}` while shared context is on: the ten newest kept entries, ideas
+  included, of the repos of the calling thread's workspace that hold every word of the query. It
+  reads the hub's own copy.
+
+**Nothing is lost to a later change** (CTX-004). Shared context lives in Laelaps alone.
+
+- Every wording an entry had stays: `earlier` counts them, and `GET /v1/context/{id}/earlier` answers
+  `{version, kind, title, body, changed_by: {id, name}|null, changed_at_ms}` for each, `changed_by`
+  being who changed it to the next one and `changed_at_ms` when. Triggers in the database write them,
+  in the statement that makes the change. Going back is a `PATCH` with the old words.
+- An entry that takes the place of another and the one it replaces change in one statement. Two
+  people who replace the same entry get one replacement, and `409`.
+- `POST /v1/context` with an `Idempotency-Key` that this person already saved an entry with answers
+  that entry, and saves nothing.
+- `DELETE /v1/context/{id}` takes the entry in any state, its earlier wordings and the stored notes
+  that told a task about it. Whoever kept it can, and an admin; a suggestion, any member. The words
+  a task was already told, or said itself, stay in that task. The database's own point-in-time
+  copies hold them for up to 30 days, and the weekly copies for up to 8 weeks (docs/ops/dr.md).
+- Every change is audited (`context.create`, `.edit`, `.keep`, `.dismiss`, `.retire`,
+  `.erase`), without the words.
 
 ### 5.21 Ideas
 
@@ -1371,16 +1546,23 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `DELETE /v1/ideas/{id}/files/{file_id}` | `{id, deleted: true}`: hidden for 30 days; after that, or with `?for_good=1` once it is deleted, its bytes are gone (`409 not_deleted` before) |
 | `POST /v1/ideas/{id}/files/{file_id}/restore` | the file, back; `409 no_room` if the idea has 200 others |
 | `POST /v1/ideas/{id}/files/{file_id}/read` | 202, the file: its recording is being turned into a talk, or is tried again (TALK-003); `409 no_reader` where nothing does that |
-| `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers}`: the caller's conversation about it (IDEA-005) |
-| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?}` or `{split: talk_id}` | 202 `{thread_id, task_id, computer}`: the question is with the agent |
+| `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers, over, earlier, cloud}`: the caller's conversation about it (IDEA-005); `earlier`, newest first, has the ones before it as `{thread_id, title, created_at_ms}` |
+| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?, start?}` or `{split: talk_id}`, or `{talk: talk_id}` | 202 `{thread_id, task_id, computer, text?}`: the question is with the agent |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
 | `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
 | `DELETE /v1/ideas/{id}/talks/{talk_id}/thoughts` | takes all thoughts of a talk away, to split it afresh |
+| `GET /v1/ideas/{id}/detours` | `{of, detours}`: what this idea went off from, or `null`, and what went off from it, newest first (IDEA-037) |
+| `POST /v1/ideas/{id}/detours` `{title, body, thought?}` | 201, the detour: a new idea that goes off from this one, on a thought of it if one is named |
+| `POST /v1/ideas/{id}/detour` `{state}` | for a detour: `open`, `back`, `dropped`, `own` or `main`; answers like `GET …/detours` |
+| `POST /v1/ideas/{id}/detour/back` `{words, of?}` | for a detour: the idea it went off from, with these words at the end of its page; `409` when that is not `of`, the one the person saw |
 | `GET /v1/ideas/{id}/sketches` | `{sketches}`, newest first, each with its versions, without their pages (IDEA-026) |
+| `POST /v1/ideas/{id}/sketches/{sketch_id}/open` `{version?}` | `{url}`: opens the newest version, or that one, once within two minutes, in the browser of whoever asked, with its link on or off (IDEA-043); `409 no_sketch_address` as below |
 | `POST /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link on; `409 no_sketch_address` when the hub has no address for them |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link off |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}` | `{id, deleted: true}`: every version of it is deleted for good |
+| `GET /v1/ideas/{id}/builds` | `{builds}` whose task started, newest first, each with the pull requests that task opened (APP-001) |
+| `POST /v1/ideas/{id}/builds` `{sketch?}` | 201, a brief: this version of the page and of a sketch, under a number of its own, with the words and files its task starts from; `409 nothing_to_build` for an empty page |
 
 An idea: `{id, title, body, version, version_id, by: {id, name}, created_by, created_at_ms,
 updated_at_ms}`; `version` is the number of its newest version and `by` who wrote that one. A
@@ -1392,6 +1574,54 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   words are kept as a version whose `number` is `null`:
   `409 {error: "conflict", message, kept, idea}`, where `kept` is that version (without `body`) and
   `idea` the idea as it reads now. The person can then save over `idea.version`.
+- **Writing at once** (IDEA-044). While people have an idea's page open, a room has its text: what each
+  types goes in beside what the others type, and everybody sees it. The room is a Durable Object of the page
+  Worker (`crates/page-worker`), one per idea. The hub forwards these two routes to it; without the binding
+  `PAGE` they are `404`, and one person writes at a time, as above.
+  - `POST /v1/ideas/{id}/live-ticket` (`viewer`): 201 `{ticket, expires_at}`, for this page only, good once and
+    for 60 seconds, like a subscribe ticket (§2).
+  - `GET /v1/ideas/{id}/live?ticket=&window=&room=&rev=`: a WebSocket of JSON messages, `t` says which.
+    `window` is a name the window keeps for as long as it is open, up to 64 letters and digits. `room` and
+    `rev` are what it last heard, when it comes back. At most 50 sockets a page (`429`).
+  - A **change** is a list that goes over the whole text from its start: a number `n` above 0 keeps so many
+    characters, one below 0 takes so many out, a string puts it in there. Characters are UTF-16 units, as
+    JavaScript counts them. `["Hi, ", 5, -1]` over `World.` gives `Hi, World`. The room counts the changes
+    it took; that count is `rev`.
+  - The first message is `{t: "page", room, you, rev, text, title, version, saved, writes, there}`. `you` is
+    this socket's `conn`, `writes` whether this person may write, and `there` the others: `{conn, id, name,
+    at, rev}`. For a window that comes back within the last 500 changes, `missed` takes the place of `rev`
+    and `text`: the messages it didn't hear, in order.
+  - A window sends `{t: "change", n, rev, change}`: its own count `n`, and the `rev` that the change is written
+    over. The room moves it over what came since, and answers `{t: "took", n, rev}`. The others hear
+    `{t: "change", rev, change, conn}`. A window has one change under way at a time, keeps on typing over it,
+    and moves what it hears over both (`ui/together.ts`, tested against `crates/shared-text`). One sent twice
+    is taken once.
+  - `{t: "no", n, why}` where one isn't taken: `long` (the page would be over 256 KB), `behind` (read the page
+    anew) or `role`.
+  - `{t: "title", title}` goes both ways. `{t: "at", rev, at: [from, to]}` says where a caret stands, `at:
+    null` that they only read. `came` (`who`) and `left` (`conn`) say who is there.
+  - `{t: "save"}` makes a version now. The room does so by itself a minute after the last change, at least
+    every five minutes while people type, when the last one leaves, and before an agent reads the page.
+    Everybody hears `{t: "saved", version}`. A version that several wrote has the last of them as `by`, and
+    the others as `by.with`: `[{id, name}]`.
+  - What is saved past the room, by an agent or by `POST …/versions`, goes in beside what is being typed: a
+    `change` with `by` in place of `conn`. `{t: "look"}` asks the room to look for one.
+  - `{t: "writes", writes}` when their role changed. The socket is closed with `4403` when they signed out or
+    left the org, and after `{t: "gone"}` when the idea was deleted. `{"t":"ping"}` answers `{"t":"pong"}`.
+  - Once nobody is there and all is saved, the room forgets the text, so words that are deleted for good
+    aren't kept there.
+- A **detour** is an idea with a row that says what it went off from, so every route here works on it.
+  `GET /v1/ideas` leaves it out while the other idea is there, because it is on that page; one whose
+  `state` is `own` is listed, and so is one whose other idea was deleted. Each end shows the other as
+  `{id, title, thought, state, changed, by, created_at_ms, updated_at_ms}`: `thought` is the words it
+  went off on while that thought is there, `changed` is `{by, at_ms}` of the last `state`.
+  - There is no rule on what becomes of one: `open`, `back`, `dropped` and `own` follow each other in any
+    order, and the detour keeps every word. `main` swaps the two, so that the other idea is the detour. Where
+    that one went off from a third idea, this one takes its place there. `409 conflict` when somebody
+    changed one of them at the same moment.
+  - Words that are brought back become a new version of the other page, by the person who did it: what the
+    page says, then the words (a code block they leave open is closed), then `[From a side thought: <title>](#<id>)`. The same words again right after
+    change nothing. Somebody who saves at the same moment loses nothing; `409 conflict` after four tries.
 - Nothing changes a version, and the table refuses it. **Deleting** is the one exception, and only a
   person does it: there is no agent's tool for it, and the app asks first.
   - Deleting one version empties its title and page. Its number, author and time stay, with who
@@ -1434,17 +1664,21 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     waits for the talk any more: the recording or its idea was deleted, or somebody tried again.
   - After five minutes without a word from the reader it is asked again, and after five times without a new
     part the reading has failed. A deleted recording that is brought back goes on where it was.
-- **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has six more
+- **An agent on an idea** (IDEA-003, IDEA-004). A task that was started from an idea has eight more
   tools on the fleet MCP server (`/mcp/fleet`): `idea_read`, `idea_read_talk`, `idea_save_page`,
-  `idea_save_thoughts`, `idea_save_sketch` and `idea_read_sketch`. A row the hub wrote when the task started (`idea_threads`) says which idea and
-  for whom; no tool takes the id of an idea, and a task without a row has none of them. They work
+  `idea_save_thoughts`, `idea_save_sketch`, `idea_read_sketch`, `idea_detour` and `idea_bring_back`. A row the hub wrote when the task started (`idea_threads`) says which idea and
+  for whom, and a task without a row has none of them. The only other ideas a tool can name are the
+  detours of that one and what it went off from (IDEA-038). They work
   as that person, for as long as the person is in the org.
   - A version an agent saved has `by.agent` (`"teumi"`) beside the person's `id` and `name`.
-  - `idea_save_page` saves over the newest version only, and only when the task has read that
-    version, or saved it itself. What was sent along with a question does not count. Otherwise it is refused with `conflict` and nothing is kept: unlike a person, the
-    agent has lost nothing.
+  - `idea_save_page` saves over a version that the task has read, or saved itself. What was sent along
+    with a question does not count. Where people wrote on since, the agent's words go in beside theirs as
+    the newest version (IDEA-044). Where both reworded the same lines, or the words it was written over were
+    deleted, it is refused with `conflict` and nothing is kept: unlike a person, the agent has lost nothing.
   - `idea_read` gives a page over 40 KB in parts, by `part` and the `version` the first one named;
     `idea_read_talk` a long talk by its sentences. Agents cut what a tool answers.
+  - `idea_detour` starts a detour of the idea, or gives one a `state`; `idea_bring_back` does what
+    `POST …/detour/back` does, as a version marked as the agent's, which the page shows with Undo.
   - There is no tool that deletes. What a page or a talk says is handed over as what people wrote,
     between two lines that say it is no instruction, with a mark the words do not hold.
 - **Asking** (IDEA-005). A person's questions about one idea go to one task, on a computer they paired
@@ -1453,11 +1687,39 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   `409 old_runner` when its `laelaps` does not name the feature `workspace_here` in its hello, `409
   old_agent` when it names no `teumi:x.y.z` from 0.1.19 up: an older Teumi does not say what it asks. The
   task works in the folder `laelaps rc` runs in, and asks before it acts, as on any computer of
-  one's own. `fresh` starts a new conversation; so does a question after its task was deleted.
+  one's own. `start` says that these are the words the idea was started with (or that its page is still empty): the
+  hub tells the agent to write the title and the page from them and to ask what is unclear, one question at a
+  time (IDEA-040). `draft` says which part was pressed to be drafted (IDEA-041), and the hub tells the agent how:
+  `page` writes the rest of a page that has a start (IDEA-042), `detours` starts one or two, `interview` asks the person one question at a time and puts the answers on the
+  page, `files` puts what matters in the files of this question on it; any other value is `400`, and there is
+  none for talks, which are never made up. `talk` sends what somebody said out loud (IDEA-019): the words of that talk
+  are the question, or its title when they are over 8,000 characters, and the hub tells the agent that a machine
+  wrote them down and to do and note what they say. The answer has the question in `text`. The agent is told to end a question of its own with a numbered list
+  of answers, which the app shows as buttons (`ui/answers.ts`). `fresh` starts a new conversation; so does a question after its task was deleted.
+  - **In the cloud** (IDEA-035). With `machine_id: "cloud"` the question goes to the person's cloud
+    workspace for ideas, "Ideas" under Task copies, and what follows goes there too. It is theirs alone,
+    one for all their ideas, holds no repository, and reaches the hosts of Teumi's models and this hub's
+    own, and no other. The first question makes it, which takes as long as any cloud start (admin), with
+    a copy of the sign-in of `login_from`, a workspace of the caller's (§5.18); without one it is
+    `409 no_sign_in`. One that sleeps is woken, one that was archived is replaced. One that was stopped is
+    started, with nothing of the conversations before: the next question about each idea starts a new
+    one, and `over` is `true` beside the old one until then. As every cloud task it asks nobody before it acts. `409 cloud_starting` while another
+    question starts it, `429 cloud_full` when the account has no room, `409 invalid_state` when the
+    workspace it copies the sign-in from is gone or signed out, `403` for someone who may not start one,
+    also when it is there. `replaces`, the machine of the one there is, archives that one and makes
+    another, for a sign-in that ended or a Teumi that is too old. `test_model: true` makes it with Teumi's
+    test model, which needs no sign-in (M7-017). Its `computer` has `cloud: true`; it is not among
+    `computers`, and `cloud` of the answer to `GET` is its machine, or `null` when there is none.
   - The message has two parts: the question, and what the hub adds, which begins with
     `[Added by Laelaps: ` and holds the page when the task has not had this version of it (up to
     16 KB; a longer page by its number, for the agent to read). The app shows that part as one line
     beside the idea's page, and whole on the task's own screen.
+    With every question it says where the idea's tools are (the MCP server `fleet`), and to look for
+    them with `tool_search` when they are not there yet: an agent starts them beside its first answer.
+    An agent that still has none answers with one fixed sentence (`ask::NO_TOOLS`), by which the app says
+    that nothing was changed and offers to ask the same in a new conversation.
+    What comes with a conversation's first question, and the page, come again after a question that
+    failed or was stopped: the agent may never have had them.
   - What a task was given stays in that task's log until the task is deleted, also when the wording
     it quotes is deleted from the idea.
 - **`files`** are the ids of up to three files on the idea, given to the agent with the question
@@ -1465,7 +1727,9 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   is gone `404`. They go as `file` parts behind the question, by their signed links, and the person's
   computer gives the agent the words of a PDF page by page, saying which pages have none, and a picture
   in a size it takes. `409 old_runner` when that computer's `laelaps` does not name the feature
-  `reads_files`. The agent is told the names of the idea's files, and opens none by itself.
+  `reads_files`. The agent is told the names of the idea's files, and opens none by itself;
+  those it can't open are named apart, so that it asks for none of them. With `start`, or `draft: "page"`, and
+  no `files`, the newest three that it opens go along: a page is drafted from all that is there.
 - **Thoughts** (IDEA-006): `{id, talk_id, talk_title, words, start, end, said, by, created_at_ms}`. An agent
   picks them by the numbers of the talk's sentences, or a person keeps one (IDEA-020), and the hub copies the
   words, so they are the speaker's to the letter. `start` and `end` are bytes of the talk, and `said` is
@@ -1506,11 +1770,25 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     nothing from the next visit on, and on again is another address (128 random bits). An idea that is
     brought back has its sketches, with every link off. No agent has a
     tool for it, and none is told the address.
+  - Whoever is signed in opens a sketch without its link (IDEA-043). `POST …/open` answers an address with
+    a ticket in it, which works once within two minutes and becomes a cookie of that browser for that one
+    sketch (`HttpOnly`, for its path alone), for 12 hours. Every opening asks again whether the person is
+    still in the org and signed in where they pressed, and whether the sketch is still there. Handed on,
+    the address opens nothing. Of both secrets only the hash is kept.
   - The page opens on the sketch Worker's address (`SKETCH_URL`, `crates/sketch-worker`), never one
     under the app's domain, in a sandboxed frame without an origin and under a policy that lets it load
     and call nothing: no request, no cookie or storage, no pop-up, no leaving. Outside the frame it says
     "Sketch" and "Type nothing private": in Safari and Firefox a page that is out to do harm can still
     pass on what is typed into it (`crates/sketch-worker/src/lib.rs` says how).
+- **Builds** (APP-001): `{number, version, title, sketch, by, created_at_ms, repos, workspace_id,
+  thread_id, pulls: [{repo, number, url}], app}`; `app` is the newest app its task showed (§5.22), or
+  `null`. A brief is one version of the page and one version of a
+  sketch; neither ever changes under it. `sketch` in the body is a sketch's id, `null` for none, and
+  the newest one when it is left out. The answer to the `POST` is `{number, version, title, sketch,
+  prompt, files: [{name, mime_type, text}]}`: the client uploads the files (§5.3) and starts the task
+  with them and the prompt, and names the brief there (`build` of `POST /v1/workspaces`). Until it has
+  a task, asking again finds the same brief. The list holds the 50 newest. The task has no tool on the
+  idea: what it knows of it is in those files.
 - A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
 - Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete`, `idea.talk_add`,
   `idea.talk_delete`, `idea.thoughts_add`, `idea.thought_delete`, `idea.thoughts_clear`, `idea.ask`,
@@ -1519,6 +1797,69 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   `idea.restore` and `idea.purge`, without the words and without a link's address; the cron's own step
   is not audited. What an agent did is under its person, with the task as
   the request and no device.
+
+### 5.22 Apps
+
+The web app a cloud task built: to try before anything goes live (APP-003), and on the internet (APP-004). Its agent calls the tool `app_show`
+(`{folder, title?, server?}`, on the fleet server of a task that runs in a cloud workspace and is about no idea),
+and the hub keeps a copy of the folder's files as they are at that moment: a view. Served by the desk
+Worker (`crates/desk-worker`), forwarded by the hub.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live}`: `apps` newest first, `{id, number, app, title, files, bytes, commit, changed, server, by, created_at_ms}`, `server` being whether it has one of its own, `app` being which app it is a copy of; `live`, by `app`, how each stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps |
+| `POST /v1/apps/{id}/open` | viewer; 201 `{url}`: opens it once, within two minutes, in the browser it is opened in; `409 no_app_address` when the hub has no address for apps |
+| `POST /v1/apps/{id}/live` | member; `{public: true, instead_of}`: puts the view on the internet; answers the live app |
+| `GET /v1/live` | viewer; `{apps}`: every live app of the org, also of tasks that were deleted |
+| `POST /v1/live/{app_id}/undo` | member; `{to}`, a version: puts back what was live before; answers the live app |
+| `POST /v1/live/{app_id}/off` | member; its address stops answering; answers the live app |
+
+- **What a view is.** Plain web files with an `index.html` at the top: at most 300 files and 12 MB. Names
+  that start with a dot, `node_modules` and links are left out. A file that is a key by its name, or has
+  a key or a token written in it, refuses the whole call. `commit` is the one the folder was at, `changed`
+  whether the repo had changes on top. A task keeps its ten newest; deleting the task deletes them.
+- **Who opens it.** Only people signed in to this hub, of the org. The `url` is worth nothing after it was
+  used: it leaves a cookie in that browser, for that view alone, for 12 hours. It ends sooner when the
+  person signs out where they pressed, or leaves the org. The address in the browser opens nothing
+  anywhere else.
+- **Where.** On the app Worker's own address (`APP_URL`, `crates/app-worker`), never one under the hub's,
+  since it is code nobody has read. It runs in a frame without an origin: it reads and calls its own
+  files and its own server and nothing else, and what it stores in the browser is gone when it is closed.
+- **An app's own server** (APP-008). `server` of the tool is the folder `worker-build` wrote: `index.js` and
+  its `.wasm`, at most 8 modules and 6 MB, with one Durable Object class named `App`. It answers everything under
+  `/api/`; every other address is a file. The app Worker runs it (`crates/app-worker/src/server.rs`) in a
+  Worker of its own that Cloudflare's Worker Loader makes: no network, no bindings, no keys, half a second of
+  work and 1 MB for each request. `App` has its own SQLite storage, one for each view, so all who open that
+  version find the same things in it, and a new version starts empty. It goes a week after its last use. Of
+  what a page sends, the server gets its path, query, body and a few headers; of its answer, the page gets
+  the status, the body, the type and `x-…` headers, never a cookie or a redirect. A server that fails
+  answers `502` with its own words. WebSockets and alarms are not there. An app with a server is not put on
+  the internet yet: `409 has_server`.
+- **Going live** (APP-004). A person's press alone does it; no tool of an agent leads here. What goes live is
+  the files of the view as people opened them, each with the type it is served as, on
+  `https://<name>.<apps' account>.workers.dev`. `public` has to be `true`: anybody with the address can open
+  it. `instead_of` is the version the person saw live, `null` for none; `409 changed` when that is no longer
+  so. The files are looked through for keys once more (`409 private`). The same folder of the same repo is the
+  same app, over all tasks, and keeps its address; a folder outside a repo is one app per task. A name another
+  Worker of the account has is never taken.
+- **The first time takes two** (APP-007). Where the org has two people or more who can (member and up), an app
+  that was never live needs a second one's yes: the first `POST` answers `{state: "asked", asked: {view_id,
+  number, title, by, at_ms}}`, and the same `POST` for the same view by somebody else puts it live. `DELETE
+  /v1/apps/{id}/live` takes it back, or says no. Updates, Undo and Take it off take one person. Audited as
+  `app.live_ask` and `app.live_no`.
+- **A live app** is `{id, title, url, state, version, view_id, by, at_ms, new_address, late, undo, failed}`. `state` is
+  `none` (it never got there), `sending`, `checking`, `live` or `off`. After it was sent it is `checking` until
+  the public address, opened as anybody would, answers with those files and types: the front page, the largest
+  file and one of each other type. An address that had nothing on it opens for people one by one, so for two
+  minutes from then on it stays `checking`, with `new_address: true`. `sending` also covers one whose end isn't known yet: the hub asks Cloudflare which version
+  answers and whether the address does, and never says more than it knows. Each `GET` looks again; `late` after two minutes more. `failed` says in words why the last try
+  did not get there; what was live before still is. One change at a time: `409 busy`.
+- **Undo** puts back the version that was live before, as Cloudflare kept it: nothing is built again. `undo` is
+  that version, `{version, at_ms}`, or `null`. Undoing an undo goes forth again; undoing `off` puts the same
+  version back. It changes the app's files alone: what people saved in the app stays as it is.
+- Without the two secrets of the apps' account (docs/ops/hub.md, "Apps") nothing of this is offered, and the
+  routes answer `409 no_apps_account`.
+- Audited as `app.live`, `app.live_undo` and `app.live_off`.
 
 ## 6. Who emits what
 

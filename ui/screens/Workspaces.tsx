@@ -22,8 +22,10 @@ import {
   DEFAULT_AGENT,
   getWorkspace,
   listWorkspaces,
+  ownWorkspaces,
   reachesClaude,
   reachesOpenAI,
+  session,
   startedNote,
   startTask,
   startWorkspace,
@@ -33,9 +35,9 @@ import {
   type Workspace,
 } from "../hub";
 import { age, workspacePresence } from "../status";
-import { cloud, computer, go, isAdmin, workspaceNote } from "../store";
+import { cloud, computer, go, isAdmin, isOrgOwner, machineKnown, personAt, workspaceNote } from "../store";
 import { AgentPicker } from "./NewTask";
-import { openTask } from "./draft";
+import { copyName, mayCopy, openBox, openCopy } from "./draft";
 import { failure } from "./signins";
 
 const POLL_MS = 5000;
@@ -63,7 +65,7 @@ export function Workspaces() {
     try {
       const next = await listWorkspaces();
       if (!alive) return;
-      list.set(next);
+      list.set(ownWorkspaces(next, session()?.user?.id));
       cloud.set(next);
       message.set("");
     } catch (error) {
@@ -85,7 +87,7 @@ export function Workspaces() {
         onBack={() => go({ name: "computer" })}
         actions={
           <If when={isAdmin()}>
-            <Button testID="workspace-new" size="sm" label="New task" onPress={() => openTask("")} />
+            <Button testID="workspace-new" size="sm" label="New task" onPress={openBox} />
           </If>
         }
       />
@@ -103,7 +105,7 @@ export function Workspaces() {
           </If>
           <Each of={list()} key={(w) => w.workspace_id}>
             {(w) => {
-              const presence = () => workspacePresence(w());
+              const presence = () => workspacePresence(w(), machineKnown(w().machine_id ?? ""));
               return (
                 <ListRow
                   testID={`workspace-${w().workspace_id}`}
@@ -230,8 +232,12 @@ export function WorkspacePage(props: { id: string }) {
     }
     if (alive) taskBusy.set(false);
   };
-  const presence = () => workspacePresence(workspace() ?? undefined);
+  const presence = () => workspacePresence(workspace() ?? undefined, machineKnown(workspace()?.machine_id ?? ""));
   const running = () => workspace()?.run_state === "running";
+  /** Whose copy it is, when it isn't yours: its owner alone wakes it, works in it and signs in there. */
+  const person = () => personAt(workspace()?.machine_id ?? "");
+  /** The defaults its own list doesn't name: one that it does name is allowed in full. */
+  const downloads = () => (workspace()?.egress_downloads ?? []).filter((host) => !(workspace()?.egress ?? []).includes(host));
   const created = () => {
     const at = age(workspace()?.created_at);
     return at ? (at === "now" ? "Just now" : `${at} ago`) : "";
@@ -244,7 +250,7 @@ export function WorkspacePage(props: { id: string }) {
         badge={<StatusDot testID={`workspace-presence-${props.id}`} status={presence().status} label={presence().label} />}
         onBack={() => go({ name: "workspaces" })}
         actions={
-          <If when={isAdmin() && !!workspace() && !running()}>
+          <If when={isAdmin() && !!workspace() && !running() && !person()}>
             <Button testID="workspace-start" size="sm" label="Wake" disabled={busy()} onPress={() => void start()} />
           </If>
         }
@@ -285,7 +291,7 @@ export function WorkspacePage(props: { id: string }) {
           </ListGroup>
         </If>
 
-        <If when={running()}>
+        <If when={running() && !person()}>
           <View testID="workspace-new-task" class="gap-2 px-4">
             <SectionLabel>New task here</SectionLabel>
             <AgentPicker testID="task-agent" picked={pickedAgent()} onPick={(id) => taskAgent.set(id)} />
@@ -310,6 +316,17 @@ export function WorkspacePage(props: { id: string }) {
           </View>
         </If>
 
+        <If when={mayCopy(workspace())}>
+          <ListGroup>
+            <ListRow
+              testID="workspace-copy"
+              row={{ title: computer()?.id === props.id ? "New task with everything on it" : "New task from this copy", subtitle: "Starts with its files and changes" }}
+              fields={["title", "subtitle"]}
+              onPress={() => openCopy(workspace()!)}
+            />
+          </ListGroup>
+        </If>
+
         <If when={(workspace()?.repos ?? []).length > 0}>
           <ListGroup label="Repos" testID="workspace-repos">
             <Each of={workspace()?.repos ?? []} key={(r) => r.repo}>
@@ -329,16 +346,26 @@ export function WorkspacePage(props: { id: string }) {
 
         <ListGroup label="About" testID="workspace-about">
           <Fact label="State" value={presence().label} />
+          <If when={!!person()}>
+            <Fact testID="workspace-person" label="Whose" value={person()} />
+          </If>
           <Fact label="Size" value={workspace()?.instance ?? "—"} />
           <Fact testID="workspace-login-from" label="Sign-in from" value={nameOf(workspace()?.login_from) || "None"} />
+          <If when={!!workspace()?.fork_from}>
+            <Fact testID="workspace-fork-from" label="Copy of" value={copyName(workspace()?.fork_from)} />
+          </If>
           <If when={onKey()}>
             <Fact testID="workspace-models" label="Claude models" value="On your Claude API key" />
           </If>
-          <Fact label="Allowed hosts" value={(workspace()?.egress ?? []).join(", ") || "None"} />
+          <Fact testID="workspace-hosts" label="Allowed hosts" value={(workspace()?.egress ?? []).join(", ") || "None"} />
+          <If when={downloads().length > 0}>
+            <Fact testID="workspace-hosts-default" label="Allowed by default" value={`${downloads().join(", ")} (downloads only)`} />
+          </If>
           <Fact label="Image" value={workspace()?.image_tag ?? "Default"} />
           <Fact label="Made" value={created() || "—"} />
         </ListGroup>
 
+        <If when={!person()}>
         <ListGroup
           label="Claude Code"
           testID="workspace-claude"
@@ -403,16 +430,19 @@ export function WorkspacePage(props: { id: string }) {
             </Each>
           </If>
         </ListGroup>
+        </If>
 
-        <If when={isAdmin() && !!workspace()}>
+        <If when={isAdmin() && !!workspace() && (!person() || isOrgOwner())}>
           <View class="items-start px-4">
             <Button testID="workspace-archive" variant="ghost" size="sm" label="Archive this copy" onPress={() => archiving.set(true)} />
           </View>
         </If>
       </PaneBody>
       <Dialog open={archiving()} onClose={() => archiving.set(false)} title={`Archive ${workspace()?.name ?? "this copy"}?`} testID="archive-dialog">
-        <Text class="text-body text-muted-foreground">
-          It stops now and leaves the list. Its task stays readable, and its pull requests stay on GitHub. Sign-ins kept in it go with it.
+        <Text testID="archive-text" class="text-body text-muted-foreground">
+          {person()
+            ? `This is ${person()}'s copy. It stops now and leaves the list. Their files, backups and the sign-ins saved in it are deleted for good. Its task stays readable, and its pull requests stay on GitHub.`
+            : "It stops now and leaves the list. Its files, its backups and the sign-ins saved in it are deleted for good. Its task stays readable, and its pull requests stay on GitHub."}
         </Text>
         <ButtonRow class="justify-end">
           <Button testID="archive-cancel" label="Cancel" onPress={() => archiving.set(false)} />

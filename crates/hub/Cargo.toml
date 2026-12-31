@@ -28,6 +28,7 @@ wasm-opt = [
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+shared-text = { path = "../shared-text" }
 protocol = { path = "../protocol" }
 # The fleet MCP server (M5C-011) the Worker serves at /mcp/fleet (M5-014b).
 fleet-mcp = { path = "../fleet-mcp" }
@@ -229,5 +230,21 @@ name = "ui_profile"
 required-features = ["live"]
 
 [[test]]
+name = "context_route"
+required-features = ["live"]
+
+[[test]]
+name = "context_teumi"
+required-features = ["live"]
+
+[[test]]
+name = "cloud_tools"
+required-features = ["live"]
+
+[[test]]
 name = "ideas"
+required-features = ["live"]
+
+[[test]]
+name = "apps"
 required-features = ["live"]

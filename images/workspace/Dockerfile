@@ -3,7 +3,7 @@
 # The sprite-machine workspace image (M0-008c, docs/PLAN-v2-ade.md §4.3).
 #
 # Built only in CI (.github/workflows/workspace-image.yml), never on a laptop. Every input is
-# pinned: base images and Bun by digest, rustup-init, Teumi and the `sm` binary by sha256, the ACP
+# pinned: base images and Bun by digest, rustup-init, Teumi, nsh, wasm-bindgen, worker-build, esbuild and the `sm` binary by sha256, the ACP
 # adapters, omp and Codex by the integrity hashes in adapters/package-lock.json. `build.sh --dry-run`
 # checks the pins without a docker daemon.
 #
@@ -36,9 +36,10 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # OS packages from the base's Debian release. `sudo` lets the runner start harness processes
 # as the `harness` user and as no one else (/etc/sudoers.d/runner below). sudo's default
 # env_reset drops the runner's environment, so the harness sees only what the runner passes.
+# libssl-dev: worker-build (below) links OpenSSL, as do many crates a task builds (Dec 30).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git gnupg openssh-client sudo build-essential pkg-config \
+      ca-certificates curl git gnupg openssh-client sudo build-essential pkg-config libssl-dev \
  && rm -rf /var/lib/apt/lists/*
 
 # The sandbox shim from the matching cloudflare/sandbox image.
@@ -62,12 +63,13 @@ RUN groupadd --system harness \
  && install -d -o harness -g harness -m 0755 /workspace \
  && install -d -o harness -g harness -m 0700 /home/harness/.claude \
  && install -d -o harness -g harness -m 0700 /home/harness/.codex /home/harness/.omp \
-      /home/harness/.teumi /home/harness/.config /home/harness/.config/teumi \
+      /home/harness/.teumi /home/harness/.config /home/harness/.config/teumi /home/harness/.local \
  && echo 'runner ALL=(harness) NOPASSWD:SETENV: ALL' > /etc/sudoers.d/runner \
  && chmod 0440 /etc/sudoers.d/runner \
  && visudo -cf /etc/sudoers.d/runner
 
-# Rust, installed system-wide for the harness at a pinned version.
+# Rust, installed system-wide for the harness at a pinned version, with the wasm32 target for
+# Workers and browser builds (Dec 29).
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN curl -fsSLo /tmp/rustup-init \
       "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
@@ -75,9 +77,11 @@ RUN curl -fsSLo /tmp/rustup-init \
  && chmod +x /tmp/rustup-init \
  && /tmp/rustup-init -y --no-modify-path --profile minimal \
       --default-toolchain "${RUST_VERSION}" --component rustfmt,clippy \
+      --target wasm32-unknown-unknown \
  && rm /tmp/rustup-init \
  && chmod -R a+rX /opt/rustup /opt/cargo \
- && rustc --version && cargo --version && node --version && git --version
+ && rustc --version && cargo --version && node --version && git --version \
+ && rustup target list --installed | grep -qx wasm32-unknown-unknown
 
 # ACP adapters from the committed lockfile. No install script runs unless its package is in
 # allow-scripts.txt; check-scripts.sh fails the build if a package wants one that is not listed.
@@ -104,8 +108,8 @@ RUN cd /opt/adapters \
 # tarball's `teumi-app-tui` needs glibc 2.43, newer than this base's, and the terminal app is not
 # used here. `teumi` needs glibc 2.39 (the base is Debian 13). Its ChatGPT sign-in runs in the
 # workspace terminal (`teumi auth login --provider chatgpt`); nothing here signs in.
-ARG TEUMI_VERSION=0.1.20
-ARG TEUMI_SHA256=baf61714c0bf249144c21e21b919f2127b310412588acb4f8c8f11258658a425
+ARG TEUMI_VERSION=0.1.21
+ARG TEUMI_SHA256=cbc8f108b92feb335acd43b941935b6238208838f343b460f34e584a4fabb1e8
 RUN work="$(mktemp -d)" \
  && curl -fsSLo "$work/teumi.tar.gz" \
       "https://github.com/howlerops/teumi/releases/download/v${TEUMI_VERSION}/teumi-x86_64-unknown-linux-gnu.tar.gz" \
@@ -115,6 +119,75 @@ RUN work="$(mktemp -d)" \
  && ln -s "/usr/local/lib/teumi/${TEUMI_VERSION}/teumi" /usr/local/bin/teumi \
  && rm -rf "$work" \
  && HOME=/tmp/teumi-check teumi --version && rm -rf /tmp/teumi-check
+
+# nsh (longbridge/nsh, the project behind nsh.dev): the screens of the apps people build here. Its
+# installer downloads from GitHub releases, which a cloud task cannot reach, and nsh fetches its web
+# runtime on first use the same way, so both come in the image: the release for this platform and
+# its web runtime, pinned by version and by sha256 (each checked against the release's .sha256 file
+# and GitHub's own digest, Dec 30). Both unpack under nsh/ (bin, runtime/linux, runtime/web,
+# components); nsh finds its runtimes next to bin/nsh, so the directory stays whole. It needs glibc
+# 2.39 (the base is Debian 13). build.sh then makes and packages a small web app with no network.
+ARG NSH_VERSION=0.9.0
+ARG NSH_SHA256=d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200
+ARG NSH_WEB_SHA256=25b0b940799c221c70b54a1e4716808fce2d1c844f84216d46f3bdda8ecfb32f
+RUN work="$(mktemp -d)" \
+ && rel="https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}" \
+ && curl -fsSLo "$work/nsh.tar.gz" "$rel/nsh-linux-x86_64.tar.gz" \
+ && echo "${NSH_SHA256}  $work/nsh.tar.gz" | sha256sum -c - \
+ && curl -fsSLo "$work/web.tar.gz" "$rel/nsh-web.tar.gz" \
+ && echo "${NSH_WEB_SHA256}  $work/web.tar.gz" | sha256sum -c - \
+ && install -d "/usr/local/lib/nsh/${NSH_VERSION}" \
+ && tar -xzf "$work/nsh.tar.gz" -C "/usr/local/lib/nsh/${NSH_VERSION}" --strip-components=1 nsh \
+ && tar -xzf "$work/web.tar.gz" -C "/usr/local/lib/nsh/${NSH_VERSION}" --strip-components=1 nsh \
+ && test -x "/usr/local/lib/nsh/${NSH_VERSION}/bin/nsh" \
+ && test -s "/usr/local/lib/nsh/${NSH_VERSION}/runtime/web/nsh-browser.wasm" \
+ && chmod -R a+rX,go-w "/usr/local/lib/nsh/${NSH_VERSION}" \
+ && ln -s "/usr/local/lib/nsh/${NSH_VERSION}/bin/nsh" /usr/local/bin/nsh \
+ && rm -rf "$work" \
+ && HOME=/tmp/nsh-check nsh --version && rm -rf /tmp/nsh-check
+
+# The build tools of an app with a Rust server on Cloudflare Workers (Dec 30): worker-build, and the
+# wasm-bindgen and esbuild it runs. On its own worker-build downloads wasm-bindgen from GitHub
+# releases (which a cloud task cannot reach) and esbuild from npm; WASM_BINDGEN_BIN and ESBUILD_BIN
+# point it at these instead, so a build needs only crates.io. wasm-opt is left out (318 MB): an app
+# sets `wasm-opt = false` under [package.metadata.wasm-pack.profile.release], else worker-build
+# downloads it. Each pinned by version and sha256:
+# - wasm-bindgen 0.2.129 (github.com/wasm-bindgen/wasm-bindgen), the x86_64 musl release; the
+#   sha256 matches the release's .sha256sum file and GitHub's digest. An app's Cargo.lock must ask
+#   for this same wasm-bindgen: build.sh checks that another version fails and says so.
+# - worker-build 0.8.7 (cloudflare/workers-rs), which has no release binary: its crate from
+#   crates.io (sha256 as crates.io lists it), built here with its own Cargo.lock (--locked).
+# - esbuild 0.28.2 (evanw/esbuild), the @esbuild/linux-x64 npm tarball, the version worker-build
+#   0.8.7 asks for (sha512 matches npm's integrity).
+ARG WASM_BINDGEN_VERSION=0.2.129
+ARG WASM_BINDGEN_SHA256=82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e
+ARG WORKER_BUILD_VERSION=0.8.7
+ARG WORKER_BUILD_SHA256=1051c05ef088889a30ad3bad40c22a716ba8ca8d02a3fb01cef8c143ba952222
+ARG ESBUILD_VERSION=0.28.2
+ARG ESBUILD_SHA256=9573bb2233aab0f9ea7647d5cca9726113cc1768de61d66b17267f4db84488f6
+RUN work="$(mktemp -d)" \
+ && wb="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl" \
+ && curl -fsSLo "$work/wb.tar.gz" \
+      "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${wb}.tar.gz" \
+ && echo "${WASM_BINDGEN_SHA256}  $work/wb.tar.gz" | sha256sum -c - \
+ && tar -xzf "$work/wb.tar.gz" -C "$work" "${wb}/wasm-bindgen" \
+ && install -m 0755 "$work/${wb}/wasm-bindgen" /usr/local/bin/wasm-bindgen \
+ && curl -fsSLo "$work/esbuild.tgz" \
+      "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-${ESBUILD_VERSION}.tgz" \
+ && echo "${ESBUILD_SHA256}  $work/esbuild.tgz" | sha256sum -c - \
+ && tar -xzf "$work/esbuild.tgz" -C "$work" package/bin/esbuild \
+ && install -m 0755 "$work/package/bin/esbuild" /usr/local/bin/esbuild \
+ && curl -fsSLo "$work/worker-build.crate" \
+      "https://static.crates.io/crates/worker-build/worker-build-${WORKER_BUILD_VERSION}.crate" \
+ && echo "${WORKER_BUILD_SHA256}  $work/worker-build.crate" | sha256sum -c - \
+ && tar -xzf "$work/worker-build.crate" -C "$work" \
+ && CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/target" cargo install --locked --root /usr/local \
+      --path "$work/worker-build-${WORKER_BUILD_VERSION}" \
+ && rm -rf "$work" \
+ && wasm-bindgen --version | grep -qx "wasm-bindgen ${WASM_BINDGEN_VERSION}" \
+ && esbuild --version | grep -qx "${ESBUILD_VERSION}" \
+ && worker-build --version
+ENV WASM_BINDGEN_BIN=/usr/local/bin/wasm-bindgen ESBUILD_BIN=/usr/local/bin/esbuild
 
 # Claude Code (M4-008b, docs/ops/harness-login.md): the unmodified binary as Anthropic publishes
 # it, so the person can sign in with their own Claude account in the workspace terminal and use

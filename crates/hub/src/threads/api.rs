@@ -14,6 +14,7 @@
 //! | `POST /v1/threads/{id}/prompts`                   | `Idempotency-Key`                  |
 //! | `GET  /v1/threads/{id}/pending`                   |                                    |
 //! | `DELETE /v1/threads/{id}/pending/{task_id}`       | `Idempotency-Key`                  |
+//! | `POST /v1/threads/{id}/pending/{task_id}/now`     | `Idempotency-Key`; piece 34        |
 //! | `POST /v1/threads/{id}/interrupts/{interrupt_id}` | `Idempotency-Key`                  |
 //! | `POST /v1/threads/{id}/cancel`                    | `Idempotency-Key`                  |
 //! | `POST /v1/threads/{id}/session`                   | `Idempotency-Key`; mode/config checked against `session` state (§5.5a) |
@@ -174,9 +175,23 @@ fn route<S: ThreadStore>(
             agui_run(core, request, thread_id, now_ms)
         }
         ("POST", ["v1", "threads", _, "prompts"]) => {
+            /// `now`: a message that has to wait may be offered to the agent while it works, with
+            /// `true` at once. Left out, it always waits for its turn.
+            #[derive(Deserialize)]
+            struct Now {
+                #[serde(default)]
+                now: Option<bool>,
+            }
+            let Now { now } = parse_body(&request.body)?;
             let body: PromptBody = parse_body(&request.body)?;
-            write(core, request, now_ms, |core, actor, key| {
-                core.submit_prompt(actor, key, body, now_ms)
+            write(core, request, now_ms, |core, actor, key| match now {
+                Some(now) => core.submit_prompt_now(actor, key, body, now, now_ms),
+                None => core.submit_prompt(actor, key, body, now_ms),
+            })
+        }
+        ("POST", ["v1", "threads", _, "pending", task_id, "now"]) => {
+            write(core, request, now_ms, |core, _, _| {
+                core.send_pending_now(task_id, now_ms)
             })
         }
         ("DELETE", ["v1", "threads", _, "pending", task_id]) => {
@@ -420,7 +435,16 @@ where
             "Idempotency-Key must be 1-128 characters of [A-Za-z0-9_:.-], not starting with local:",
         ));
     }
-    let hash = request_hash(&request.method, &request.path, &request.body);
+    // The note of shared context is the hub's own addition: a retry without it, or with another,
+    // is the same request.
+    let hash = match request.body.get("context") {
+        Some(_) => {
+            let mut body = request.body.clone();
+            body.as_object_mut().map(|body| body.remove("context"));
+            request_hash(&request.method, &request.path, &body)
+        }
+        None => request_hash(&request.method, &request.path, &request.body),
+    };
     core.idempotent(actor, key, &hash, now_ms, |core| op(core, actor, key))
 }
 

@@ -21,6 +21,13 @@ struct Clone {
     status: Option<String>,
     /// What `git diff --name-only <base>...HEAD` prints.
     history: String,
+    /// What `git diff --name-only <base> HEAD` prints: the files that differ from the base.
+    differs: String,
+    /// `git fetch` of the base fails, as does that compare when `compare_fails`.
+    fetch_fails: bool,
+    compare_fails: bool,
+    /// The work branch is on `origin` (false: a fork's, before its first push).
+    on_origin: bool,
 }
 
 impl Default for Clone {
@@ -33,6 +40,10 @@ impl Default for Clone {
             origin_head: Some("origin/main".to_owned()),
             status: None,
             history: String::new(),
+            differs: "src/lib.rs\n".to_owned(),
+            fetch_fails: false,
+            compare_fails: false,
+            on_origin: true,
         }
     }
 }
@@ -82,6 +93,10 @@ impl FakeGit {
             "rev-parse" if rest.last().is_some_and(|a| a.starts_with("HEAD:")) => {
                 Ok("1111111111111111111111111111111111111111\n".to_owned())
             }
+            "rev-parse" if rest.contains(&"--verify") => clone
+                .on_origin
+                .then(String::new)
+                .ok_or_else(|| "git failed".to_owned()),
             "rev-parse" => clone
                 .origin_head
                 .clone()
@@ -96,7 +111,11 @@ impl FakeGit {
                 String::new()
             }),
             "add" | "reset" => Ok(String::new()),
-            "diff" => Ok(clone.history.clone()),
+            "diff" if rest.iter().any(|a| a.contains("...")) => Ok(clone.history.clone()),
+            "diff" if clone.compare_fails => Err("fatal: bad revision".to_owned()),
+            "diff" => Ok(clone.differs.clone()),
+            "fetch" if clone.fetch_fails => Err("fatal: unable to access the remote".to_owned()),
+            "fetch" => Ok(String::new()),
             "commit" => {
                 clone.dirty = false;
                 clone.ahead += 1;
@@ -209,6 +228,7 @@ fn entry(repo: &str, dir: &str) -> RepoPlan {
         issue: None,
         dir: dir.to_owned(),
         work_branch: "sm/fix-login".to_owned(),
+        brief: None,
     }
 }
 
@@ -216,7 +236,7 @@ fn task() -> TaskRef {
     TaskRef {
         thread_id: "th_1".to_owned(),
         task_id: Some("tk_1".to_owned()),
-        title: None,
+        ..TaskRef::default()
     }
 }
 
@@ -276,11 +296,12 @@ fn only_changed_repos_get_a_draft_pull_request() {
     assert_eq!(created.len(), 1, "one pull request, for the changed repo");
     let (repo, title, head, base, body) = &created[0];
     assert_eq!(repo, "acme/api");
-    assert_eq!(title, "Laelaps: sm/fix-login");
+    // No answer and no title: a plain title, never the branch or an id (Dec 29).
+    assert_eq!(title, PLAIN_TITLE);
     assert_eq!(head, "sm/fix-login");
     assert_eq!(base, "main", "the clone's default branch");
     assert!(
-        body.contains("task tk_1") && body.contains("thread th_1"),
+        body.contains("opened by Laelaps") && !body.contains("tk_1") && !body.contains("th_1"),
         "{body}"
     );
     // The changed repo was committed as the agent and pushed; the other was not touched.
@@ -324,6 +345,124 @@ fn nothing_changed_means_no_push_and_no_pull_request() {
     assert!(github.created.borrow().is_empty());
     assert!(github.asked_open.borrow().is_empty());
     assert_eq!(published.opened().count(), 0);
+}
+
+/// Dec 30 (sorting-visualizer): a branch ahead of the base by commits whose files all equal the
+/// base's opens no pull request and pushes nothing.
+#[test]
+fn commits_that_change_no_file_open_no_pull_request() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let same_files = Clone {
+        ahead: 1,
+        unpushed: 1,
+        differs: String::new(),
+        ..Clone::default()
+    };
+    let git = FakeGit::default().with(&s.root.join("api"), same_files);
+    let github = FakeGithub::default();
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
+    assert_eq!(published.repos[0].outcome, PrOutcome::Unchanged);
+    assert!(git.calls_for("push").is_empty());
+    assert!(github.created.borrow().is_empty());
+    // The base was fetched fresh right before the compare.
+    let calls = git.calls();
+    let fetched = calls.iter().position(|c| c.contains(&"fetch".to_owned()));
+    let compared = calls
+        .iter()
+        .position(|c| c.contains(&"diff".to_owned()) && c.contains(&"HEAD".to_owned()));
+    assert!(
+        matches!((fetched, compared), (Some(f), Some(d)) if f < d),
+        "{calls:?}"
+    );
+}
+
+/// A fetch or a compare that fails proves nothing: the pull request opens as before.
+#[test]
+fn a_failed_fetch_or_compare_never_counts_as_unchanged() {
+    for (fetch_fails, compare_fails) in [(true, false), (false, true)] {
+        let s = setup();
+        let plan = vec![entry("acme/api", "api")];
+        let clone = Clone {
+            ahead: 1,
+            unpushed: 1,
+            differs: String::new(),
+            fetch_fails,
+            compare_fails,
+            ..Clone::default()
+        };
+        let git = FakeGit::default().with(&s.root.join("api"), clone);
+        let github = FakeGithub::default();
+        let published = publish(
+            &s.root,
+            &s.meta,
+            &plan,
+            &task(),
+            &git,
+            &github,
+            &s.meta.join("approvals"),
+        );
+        assert!(
+            matches!(published.repos[0].outcome, PrOutcome::Opened(_)),
+            "fetch fails {fetch_fails}, compare fails {compare_fails}: {:?}",
+            published.repos[0].outcome
+        );
+    }
+}
+
+/// M4-013a: a fork's clone holds its source's pushed commits. Alone they are the source's to review;
+/// with one of its own, the fork's branch goes up and gets its own pull request.
+#[test]
+fn a_fork_opens_a_pull_request_only_for_work_of_its_own() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let forked = Clone {
+        ahead: 2,
+        on_origin: false,
+        ..Clone::default()
+    };
+    let git = FakeGit::default().with(&s.root.join("api"), forked.clone());
+    let github = FakeGithub::default();
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
+    assert_eq!(published.repos[0].outcome, PrOutcome::Unchanged);
+    assert!(git.calls_for("push").is_empty());
+    assert!(github.asked_open.borrow().is_empty());
+
+    let worked = Clone {
+        dirty: true,
+        ..forked
+    };
+    let git = FakeGit::default().with(&s.root.join("api"), worked);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
+    assert!(matches!(published.repos[0].outcome, PrOutcome::Opened(_)));
+    assert_eq!(
+        git.calls_for("push"),
+        [push_args(&s.root.join("api"), "sm/fix-login")]
+    );
 }
 
 #[test]
@@ -439,7 +578,7 @@ fn pull_requests_of_one_task_link_each_other_and_the_task() {
     assert_eq!(bodies.len(), 2, "each pull request's body set once");
     let (repo, number, body) = &bodies[0];
     assert_eq!((repo.as_str(), *number), ("acme/api", 101));
-    assert!(body.contains("task tk_1"), "{body}");
+    assert!(body.contains("opened by Laelaps"), "{body}");
     assert!(
         body.contains("acme/web#102: https://github.com/acme/web/pull/102"),
         "{body}"
@@ -938,4 +1077,201 @@ fn an_agent_commit_with_an_unapproved_instruction_change_is_flagged_in_the_pull_
         "{}",
         created[0].4
     );
+}
+
+#[test]
+fn attached_files_in_the_repo_are_never_committed() {
+    // A one-repo task's agent works in the repo, so a non-picture attachment lands in
+    // `<repo>/.sm/attachments/` (sidecar::bridge::files): kept out of the commit and the push.
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let dest = s.root.join("api");
+    std::fs::create_dir_all(dest.join(".sm/attachments")).unwrap();
+    std::fs::write(dest.join(".sm/attachments/notes.txt"), "private").unwrap();
+    let only_attachments = Clone {
+        dirty: true,
+        status: Some("?? .sm/\n".to_owned()),
+        ..Clone::default()
+    };
+    let git = FakeGit::default().with(&dest, only_attachments);
+    let github = FakeGithub::default();
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
+    // Nothing else changed: no commit, no push, no pull request.
+    assert_eq!(published.repos[0].outcome, PrOutcome::Unchanged);
+    assert!(git.calls_for("add").is_empty());
+    assert!(git.calls_for("commit").is_empty());
+    assert!(git.calls_for("push").is_empty());
+    // The folder is ignored from now on, for the agent's own commits too.
+    assert_eq!(
+        std::fs::read_to_string(dest.join(".sm/.gitignore")).unwrap(),
+        crate::bridge::files::SM_GITIGNORE
+    );
+
+    // With other changes, the commit goes, and `.sm` is unstaged before it.
+    let s = setup();
+    let dest = s.root.join("api");
+    std::fs::create_dir_all(dest.join(".sm/attachments")).unwrap();
+    let both = Clone {
+        dirty: true,
+        status: Some(" M src/lib.rs\n?? .sm/\n".to_owned()),
+        ..Clone::default()
+    };
+    let git = FakeGit::default().with(&dest, both);
+    let published = publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
+    assert!(matches!(published.repos[0].outcome, PrOutcome::Opened(_)));
+    let calls = git.calls();
+    let at = |verb: &str| {
+        calls
+            .iter()
+            .position(|c| c.iter().any(|a| a == verb))
+            .unwrap()
+    };
+    assert!(
+        at("add") < at("reset") && at("reset") < at("commit"),
+        "{calls:?}"
+    );
+    assert!(
+        calls.iter().any(|c| c.ends_with(&[
+            "reset".to_owned(),
+            "-q".to_owned(),
+            "--".to_owned(),
+            ".sm".to_owned()
+        ])),
+        "{calls:?}"
+    );
+}
+
+// ---- the words of a pull request (Dec 29) ----------------------------------------------------
+
+fn worded(ask: Option<&str>, answer: Option<&str>) -> TaskRef {
+    TaskRef {
+        ask: ask.map(str::to_owned),
+        answer: answer.map(str::to_owned),
+        ..task()
+    }
+}
+
+#[test]
+fn the_title_is_the_answers_first_line_when_short_and_plain() {
+    let p = entry("acme/api", "api");
+    let t = worded(
+        Some("make the login page work"),
+        Some("## Fixed the login redirect\n\nIt now goes back to the page you came from."),
+    );
+    assert_eq!(title_for(&t, &p, false), "Fixed the login redirect");
+    let long = "x ".repeat(60);
+    let t = worded(
+        Some("Make the login page work on phones, please, and keep the old cookie name"),
+        Some(&long),
+    );
+    // A long answer: the ask in a private repo, cut at a word.
+    let private = title_for(&t, &p, true);
+    assert!(
+        private.starts_with("Make the login page work on phones"),
+        "{private}"
+    );
+    assert!(private.chars().count() <= 71, "{private}");
+    // A public repo never shows the person's ask.
+    assert_eq!(title_for(&t, &p, false), PLAIN_TITLE);
+    // Code in the first line is not a title.
+    let t = worded(None, Some("`cargo test` passes now"));
+    assert_eq!(title_for(&t, &p, false), PLAIN_TITLE);
+}
+
+#[test]
+fn the_words_ping_nobody_close_nothing_and_hold_no_key() {
+    let p = entry("acme/api", "api");
+    let key = fake_token();
+    let t = worded(
+        None,
+        Some(&format!(
+            "Fixes #12 for @octocat\nThe token {key} is gone.\nMore\nlines\nhere\nand\nhere\ntoo"
+        )),
+    );
+    let title = title_for(&t, &p, false);
+    assert!(
+        !title.contains("#12") && !title.contains("@octocat"),
+        "{title}"
+    );
+    assert!(
+        title.contains("Fixes #\u{2060}12") && title.contains("@\u{2060}octocat"),
+        "{title}"
+    );
+    let body = body(&t, &p, true, &[]);
+    assert!(!body.contains(&key), "{body}");
+    assert!(body.contains("[redacted]"), "{body}");
+    assert!(!body.contains("too"), "only the first lines: {body}");
+    assert!(
+        body.ends_with("review it before marking it ready.\n"),
+        "{body}"
+    );
+}
+
+#[test]
+fn a_build_of_an_idea_says_nothing_of_it_in_a_public_repo() {
+    let p = RepoPlan {
+        brief: Some(3),
+        ..entry("acme/api", "api")
+    };
+    let t = worded(
+        Some("Build \"A secret plan\" from brief 3."),
+        Some("The secret plan works.\nI guessed its colours."),
+    );
+    assert_eq!(title_for(&t, &p, false), "Build 3 from Laelaps");
+    let public = body(&t, &p, false, &[]);
+    assert!(!public.contains("secret") && !public.contains("guessed"));
+    assert!(public.starts_with("This draft was opened by Laelaps"));
+    // In a private one it is named by what was asked for, and says what came of it.
+    let named = "Build \"A secret plan\" from brief 3.";
+    assert_eq!(title_for(&t, &p, true), named);
+    assert!(body(&t, &p, true, &[]).contains("I guessed its colours."));
+}
+
+/// Dec 30 live run: the failed clone's reason read "Remote branch [redacted] not found", since
+/// the branch `laelaps-no-such-branch-1798647708` is 33 characters of letters and digits. Words
+/// and numbers joined by `-` stay; keys and tokens, hyphenated or not, are still cut.
+#[test]
+fn a_branch_named_with_words_and_a_number_is_not_taken_for_a_secret() {
+    let reason = failure_reason(
+        "fatal: Remote branch laelaps-no-such-branch-1798647708 not found in upstream origin",
+    );
+    assert_eq!(
+        reason,
+        "fatal: Remote branch laelaps-no-such-branch-1798647708 not found in upstream origin"
+    );
+    for name in [
+        "release_2026_12_30_nightly_build_of_the_app",
+        "feature/add-the-weekly-backup-of-shared-memory-218",
+    ] {
+        assert!(
+            failure_reason(&format!("no branch {name}")).contains(name),
+            "{name}"
+        );
+    }
+    for secret in [
+        "550e8400-e29b-41d4-a716-446655440000-0f3c9a1b".to_owned(),
+        "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdo".to_owned(),
+        "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5bC7d-eF9g".to_owned(),
+        format!("abc-{}", "x9".repeat(16)),
+    ] {
+        let reason = failure_reason(&format!("push refused with {secret}"));
+        assert!(!reason.contains(&secret), "{reason}");
+        assert!(reason.contains("[redacted]"), "{reason}");
+    }
 }

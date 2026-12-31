@@ -37,8 +37,15 @@ const start = async (files: ReturnType<typeof file>[], answers: Stub[] = []) => 
   };
   const network = { [`GET ${FILES}`]: () => ({ body: { files, deleted } }), [`POST ${FILES}?name=*`]: keep, [`DELETE ${FILES}/*`]: change, [`POST ${FILES}/*`]: change };
   const app = await open("./IdeaFilesAlone.tsx", { network: network as never, width: 700, height: 800 });
-  await app.waitFor("id:idea-files");
+  await app.waitFor("id:idea-add");
   return { app, sent };
+};
+/** From the page's one Add button. */
+const add = async (app: Awaited<ReturnType<typeof open>>, id: string) => {
+  await app.waitFor("id:idea-add");
+  await app.press("id:idea-add");
+  await app.waitFor(id);
+  await app.press(id);
 };
 const says = (app: Awaited<ReturnType<typeof open>>, words: string) => app.waitUntil(() => app.texts().some((t) => t.includes(words)));
 /** Files are picked and sounds play headless only: with `--target tui` or `web` a test ends here. */
@@ -54,13 +61,14 @@ const headless = (app: Awaited<ReturnType<typeof open>>): boolean => {
 
 test("files are added with their own type, one after the other", async () => {
   const { app, sent } = await start([]);
-  await says(app, "A voice memo, a PDF or a photo");
+  // Nothing is here yet, so the section takes no room.
+  expect(app.shows("id:idea-files")).toBe(false);
   if (!headless(app)) return;
   app.onPick(() => [
     { name: "New Recording 12.m4a", type: "audio/x-m4a", data: new Uint8Array([1, 2, 3]) },
     { name: "plan é.pdf", type: "application/pdf", data: new Uint8Array([4]) },
   ]);
-  await app.press("id:file-add");
+  await add(app, "id:file-add");
   await app.waitFor("id:file-idf_2");
   expect(app.texts().some((t) => t.includes("New Recording 12.m4a"))).toBe(true);
   expect(app.shows("id:sending-plan é.pdf")).toBe(false);
@@ -73,7 +81,7 @@ test("one that did not get there says why, and is sent again under the same key"
   const { app, sent } = await start([], [{ status: 503, body: { error: "down", message: "down" } }, { status: 409, body: { error: "no_room", message: "there is no room left for files; all ideas together hold 5 GB" } }]);
   if (!headless(app)) return;
   app.onPick(() => [{ name: "a.pdf", type: "application/pdf", data: new Uint8Array([1]) }]);
-  await app.press("id:file-add");
+  await add(app, "id:file-add");
   await says(app, "That didn't go through (503).");
   await app.press("id:again-a.pdf");
   await says(app, "There is no room left for files; all ideas together hold 5 GB.");
@@ -87,7 +95,7 @@ test("a name is cut between letters, and one that came too late is sent as a new
   const { app, sent } = await start([], [{ status: 409, body: { error: "file_not_added", message: "too late" } }]);
   if (!headless(app)) return;
   app.onPick(() => [{ name: `${"a".repeat(254)}😀.txt`, type: "text/plain", data: new Uint8Array([1]) }]);
-  await app.press("id:file-add");
+  await add(app, "id:file-add");
   await says(app, "That took too long.");
   const name = `${"a".repeat(254)}😀`;
   await app.press(`id:again-${name}`);
@@ -100,7 +108,7 @@ test("an empty file is never sent, and can be taken away", async () => {
   const { app, sent } = await start([]);
   if (!headless(app)) return;
   app.onPick(() => [{ name: "talk.wav", type: "audio/wav", data: new Uint8Array(0) }]);
-  await app.press("id:file-add");
+  await add(app, "id:file-add");
   await says(app, "This file is empty.");
   expect(app.shows("id:again-talk.wav")).toBe(false);
   await app.press("id:drop-talk.wav");

@@ -139,6 +139,28 @@ impl PermissionMode {
         }
     }
 
+    /// The session modes a remote command may put a running session in on a machine whose local
+    /// mode is `self`, by ACP id: `None` when that is every mode an agent has. `dontAsk` refuses
+    /// what `default` would ask, so it is never looser. Modes of an agent's own are not known to
+    /// be as strict, so they are left out.
+    pub(crate) fn allows(self) -> Option<Vec<String>> {
+        const ALL: [PermissionMode; 3] = [
+            PermissionMode::Plan,
+            PermissionMode::Default,
+            PermissionMode::AcceptEdits,
+        ];
+        if self == Self::BypassPermissions {
+            return None;
+        }
+        let mut ids: Vec<String> = ALL
+            .into_iter()
+            .filter(|mode| mode.rank() <= self.rank())
+            .map(|mode| mode.as_str().to_owned())
+            .collect();
+        ids.push("dontAsk".to_owned());
+        Some(ids)
+    }
+
     /// The ACP session mode id.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -156,8 +178,15 @@ impl PermissionMode {
         std::fs::write(session_dir.join(MODE_RECORD), self.as_str())
     }
 
-    /// The mode recorded by [`PermissionMode::save`]; `None` when there is no (valid) record.
+    /// The mode the session was last in: the one picked while it ran, else the one recorded by
+    /// [`PermissionMode::save`]; `None` when there is no (valid) record. A picked mode that is
+    /// not one of these is the agent's own, and it is asked in `default` until it has that one.
     pub(crate) fn load(session_dir: &std::path::Path) -> Option<Self> {
+        let picked = sidecar::bridge::Picks::load(&session_dir.join(PICKS_RECORD))
+            .and_then(|picks| picks.mode);
+        if let Some(mode) = picked {
+            return Some(Self::parse(&mode).unwrap_or(Self::Default));
+        }
         let text = std::fs::read_to_string(session_dir.join(MODE_RECORD)).ok()?;
         Self::parse(text.trim())
     }
@@ -165,6 +194,8 @@ impl PermissionMode {
 
 /// The record of a thread's effective permission mode, in the session's directory.
 const MODE_RECORD: &str = "permission_mode";
+/// What a person picked for the running session (`sidecar::bridge::Picks`), beside it.
+const PICKS_RECORD: &str = "picks.json";
 
 /// Everything `sm rc` needs. [`RcArgs::parse`] fills the flags; `sm` fills the environment.
 pub struct Options {
@@ -351,6 +382,26 @@ pub async fn run_with_file_policy(
     run_with(options, file_policy, None, shutdown).await
 }
 
+/// In a cloud workspace, the base the hub's own attachment links are fetched from: the
+/// workspace's own way to the hub (`http://hub.internal`), because the sandbox cannot reach the
+/// hub's public address (Dec 27 live test). `None` on any other machine, and for any other hub.
+fn sandbox_hub_attachments(mode: crate::host::HostMode, hub: &str) -> Option<reqwest::Url> {
+    if mode != crate::host::HostMode::Sandbox {
+        return None;
+    }
+    // The tunnel's `ws://` form maps to http, as `signin::http_base` maps it.
+    let hub = hub.trim();
+    let http = match (hub.strip_prefix("ws://"), hub.strip_prefix("wss://")) {
+        (Some(rest), _) => format!("http://{rest}"),
+        (_, Some(rest)) => format!("https://{rest}"),
+        _ => hub.to_owned(),
+    };
+    let base = reqwest::Url::parse(&http).ok()?;
+    base.host_str()
+        .is_some_and(|host| host.eq_ignore_ascii_case(crate::host::SANDBOX_HUB_HOST))
+        .then_some(base)
+}
+
 async fn run_with(
     options: Options,
     file_policy: FilePolicy,
@@ -397,6 +448,9 @@ async fn run_with(
     capabilities
         .features
         .extend(harness::teumi_feature(&found).await);
+    // Dec 29: a new id for each start of this process, so the hub can tell a restart (whatever
+    // the old process had taken is lost) from a reconnect.
+    capabilities.features.push(format!("boot:{}", boot_id()));
     // The saved / chosen mode first: it is the one a dispatch without a preference gets.
     capabilities
         .spawn
@@ -427,6 +481,10 @@ async fn run_with(
             Some(crate::host::HARNESS_USER.to_owned()),
         );
     }
+    // Dec 29: a run this runner had open when it stopped (a restart, a crash, a wake) is lost
+    // with its agent. Each one goes up as `run_lost`, and the hub ends it, so the task does not
+    // stay on Working for good.
+    report_lost_runs(&options.state_dir, &sink);
     // M1A-012: a sandbox runner checkpoints `/workspace` (shadow commit + the hub's backup) each
     // time a run settles, before its `RunFinished` goes up.
     if crate::host::mode() == crate::host::HostMode::Sandbox {
@@ -473,6 +531,9 @@ async fn run_with(
     let trust = TrustStore::new(&options.state_dir, &options.home);
     let audit = Audit::new(&options.state_dir);
 
+    let mut file_policy = file_policy;
+    file_policy.hub_attachments = sandbox_hub_attachments(crate::host::mode(), &login.hub);
+
     let launch = options.launch.map(|plan| {
         launch::Launch::new(
             plan.repos_ready,
@@ -518,8 +579,90 @@ async fn run_with(
 }
 
 /// `state_dir/sessions/<thread id>`: the sidecar store of one session.
+/// The file the Workspace DO writes in the runner's state when a wake could not bring back the
+/// sign-in the workspace was given (Dec 29; workers/workspace `LOGIN_MISSING_FILE`).
+pub const LOGIN_MISSING_FILE: &str = "login-missing";
+
+/// Whether the workspace lost the sign-in it was given ([`LOGIN_MISSING_FILE`]).
+pub(crate) fn login_missing(state_dir: &Path) -> bool {
+    state_dir.join(LOGIN_MISSING_FILE).exists()
+}
+
 pub(crate) fn session_dir(state_dir: &Path, thread_id: &str) -> PathBuf {
     state_dir.join("sessions").join(thread_id)
+}
+
+/// An id for this start of the process: the start time and the process id, in hex. Never a
+/// secret, and not stable across starts on purpose.
+fn boot_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("{nanos:x}{:x}", std::process::id())
+}
+
+/// The `run_lost` events for the runs an earlier process of this runner left open: each task
+/// a thread's store still has as `running` (a paused one waits on an answer, and the bridge
+/// ends it when it reopens). Each is marked `failed` in its store, so it goes up once.
+pub(crate) fn lost_runs(state_dir: &Path, now_ms: u64) -> Vec<protocol::turn_event::Envelope> {
+    let Ok(dirs) = std::fs::read_dir(state_dir.join("sessions")) else {
+        return Vec::new();
+    };
+    let mut events = Vec::new();
+    for dir in dirs.flatten() {
+        let Some(thread_id) = dir.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !protocol::turn_event::is_valid_id(&thread_id)
+            || !dir.path().join(sidecar::store::DB_FILE).exists()
+        {
+            continue;
+        }
+        let tasks = Store::open(&dir.path()).and_then(|store| {
+            let lost: Vec<String> = store
+                .tasks_for_thread(&thread_id)?
+                .into_iter()
+                .filter(|task| task.state == "running")
+                .map(|task| task.task_id)
+                .collect();
+            for task_id in &lost {
+                store.upsert_task(task_id, &thread_id, "failed")?;
+            }
+            Ok(lost)
+        });
+        match tasks {
+            Ok(tasks) => events.extend(tasks.into_iter().map(|task_id| {
+                tracing::warn!(%thread_id, %task_id, "a run was open when the runner stopped");
+                protocol::turn_event::Envelope::new(
+                    thread_id.clone(),
+                    None,
+                    None,
+                    protocol::turn_event::format_timestamp(now_ms),
+                    protocol::turn_event::Custom {
+                        name: protocol::turn_event::Custom::RUN_LOST.to_owned(),
+                        value: serde_json::json!({ "task_id": task_id })
+                            .as_object()
+                            .cloned()
+                            .unwrap_or_default(),
+                    },
+                )
+            })),
+            Err(error) => tracing::warn!(%error, %thread_id, "could not read a thread's store"),
+        }
+    }
+    events
+}
+
+fn report_lost_runs(state_dir: &Path, sink: &crate::tunnel::TunnelSink) {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let events = lost_runs(state_dir, now_ms);
+    if !events.is_empty()
+        && let Err(error) = sink.send_events(&events)
+    {
+        tracing::warn!(%error, "could not report the runs lost in a restart");
+    }
 }
 
 #[cfg(test)]
@@ -532,6 +675,22 @@ mod file_policy_tests {
         assert!(!FilePolicy::default().allows_loopback());
     }
 
+    /// Dec 27 live test: a photo in a cloud workspace failed with "host resolves to a
+    /// non-public address". Only a sandbox whose hub is `hub.internal` fetches the hub's links
+    /// through it; a computer, or any other hub, keeps the public rules.
+    #[test]
+    fn only_a_sandbox_on_hub_internal_fetches_attachments_through_it() {
+        use crate::host::HostMode;
+        let base = super::sandbox_hub_attachments(HostMode::Sandbox, "ws://hub.internal")
+            .expect("a sandbox on hub.internal");
+        assert_eq!(base.as_str(), "http://hub.internal/");
+        assert!(super::sandbox_hub_attachments(HostMode::Local, "ws://hub.internal").is_none());
+        assert!(
+            super::sandbox_hub_attachments(HostMode::Sandbox, "wss://hub.example.com").is_none()
+        );
+        assert!(FilePolicy::default().hub_attachments.is_none());
+    }
+
     /// The loopback policy is built only by the `test-support` constructor, so a build without
     /// the feature has no way to make one.
     #[cfg(feature = "test-support")]
@@ -540,5 +699,46 @@ mod file_policy_tests {
         let policy = FilePolicy::loopback_for_tests(1024);
         assert!(policy.allows_loopback());
         assert_eq!(policy.max_bytes, 1024);
+    }
+}
+
+#[cfg(test)]
+mod lost_run_tests {
+    use super::*;
+
+    #[test]
+    fn a_run_left_open_by_an_earlier_process_goes_up_once_as_run_lost() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = session_dir(state.path(), "th_1");
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir).unwrap();
+        store.upsert_task("tk_done", "th_1", "completed").unwrap();
+        store.upsert_task("tk_paused", "th_1", "paused").unwrap();
+        store.upsert_task("tk_open", "th_1", "running").unwrap();
+        drop(store);
+        // Not a thread's folder.
+        std::fs::create_dir_all(state.path().join("sessions").join("not a thread")).unwrap();
+
+        let events = lost_runs(state.path(), 1_000);
+        assert_eq!(events.len(), 1);
+        let json = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(json["thread_id"], "th_1");
+        assert!(json["task_id"].is_null() && json["run_id"].is_null());
+        assert_eq!(json["event"]["type"], "Custom");
+        assert_eq!(json["event"]["name"], "run_lost");
+        assert_eq!(json["event"]["value"]["task_id"], "tk_open");
+        // Once: the next start finds nothing.
+        assert!(lost_runs(state.path(), 2_000).is_empty());
+        let tasks = Store::open(&dir).unwrap().tasks_for_thread("th_1").unwrap();
+        let open = tasks.iter().find(|t| t.task_id == "tk_open").unwrap();
+        assert_eq!(open.state, "failed");
+        let paused = tasks.iter().find(|t| t.task_id == "tk_paused").unwrap();
+        assert_eq!(paused.state, "paused");
+    }
+
+    #[test]
+    fn without_sessions_nothing_is_lost() {
+        let state = tempfile::tempdir().unwrap();
+        assert!(lost_runs(state.path(), 1_000).is_empty());
     }
 }

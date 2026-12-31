@@ -16,9 +16,8 @@ use super::handler::{Internal, Resources};
 use super::ids::SharedIds;
 use super::io::{CommandFailure, CommandSource, EventSink, IncomingCommand, Origin};
 use super::stale::{end_interrupts_of_earlier_process, stale_mapper};
-use super::steer::answered;
 use super::{ActiveTask, Bridge, BridgeError, Start, ThreadState};
-use crate::acp::client::{AcpClient, ClientError};
+use crate::acp::client::{AcpClient, ClientError, Said};
 use crate::acp::fs::Workspace;
 use crate::acp::reattach::{
     Attach, Attached, ReattachError, agent_has_no_history, expire_overdue_interrupts,
@@ -62,16 +61,10 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                     Some(incoming) => self.on_incoming(incoming).await?,
                     None => return Ok(()),
                 },
-                Some(notification) = self.updates.recv() => {
-                    self.on_update(notification).await?;
-                }
+                Some(said) = self.updates.recv() => self.on_said(said).await?,
                 Some(message) = self.internal.recv() => {
                     self.drain_updates().await?;
                     self.on_internal(message).await?;
-                }
-                (steer, answer) = answered(&mut self.steers) => {
-                    self.drain_updates().await?;
-                    self.tell_steer(steer, Some(answer)).await?;
                 }
                 () = self.client.closed(), if !self.harness_down => {
                     self.on_harness_exit().await?;
@@ -365,7 +358,11 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
                     _ => "protocol",
                 };
                 return self
-                    .fail_task(&thread_id, code, &format!("could not attach: {error}"))
+                    .fail_task(
+                        &thread_id,
+                        code,
+                        &super::signin::prompt_failure("could not attach: ", &error.to_string()),
+                    )
                     .await;
             }
         };
@@ -430,7 +427,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             self.emit(thread_id, snapshot).await?;
         }
         // The permission mode is in force before the agent sees the prompt.
-        if let Err(message) = self.apply_initial_mode(&session).await {
+        if let Err(message) = self.apply_initial_mode(thread_id, &session).await {
             self.fail_task(thread_id, "protocol", &message).await?;
             return Ok(None);
         }
@@ -477,7 +474,8 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             }
             Err(error) => {
                 let code = prompt_error_code(&error);
-                self.fail_task(&thread_id, code, &error.to_string()).await
+                let message = super::signin::prompt_failure("", &error.to_string());
+                self.fail_task(&thread_id, code, &message).await
             }
         }
     }
@@ -629,16 +627,24 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
 
     // ---- traffic from the agent -------------------------------------------------------------
 
-    async fn drain_updates(&mut self) -> Result<(), BridgeError> {
-        while let Ok(params) = self.updates.try_recv() {
-            self.on_update(params).await?;
+    pub(super) async fn drain_updates(&mut self) -> Result<(), BridgeError> {
+        while let Ok(said) = self.updates.try_recv() {
+            self.on_said(said).await?;
         }
         Ok(())
     }
 
+    /// The next thing the agent said.
+    async fn on_said(&mut self, said: Said) -> Result<(), BridgeError> {
+        match said {
+            Said::Update(params) => self.on_update(params).await,
+            Said::Answered(steer) => self.steer_answered(steer).await,
+        }
+    }
+
     /// One `session/update`, as the JSON the agent sent. The mapper keeps its `update` object as
     /// the `raw.payload` and turns one it cannot parse into a `Raw` event.
-    async fn on_update(&mut self, params: Value) -> Result<(), BridgeError> {
+    pub(super) async fn on_update(&mut self, mut params: Value) -> Result<(), BridgeError> {
         let Some(session) = params.get("sessionId").and_then(Value::as_str) else {
             tracing::warn!("session/update without a sessionId dropped");
             return Ok(());
@@ -658,6 +664,7 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         {
             self.record_allowed_writes(&thread_id, Some(call));
         }
+        self.show_settings(&thread_id, &mut params);
         let ts = self.ts();
         let events = match self.threads.get_mut(&thread_id) {
             Some(thread) => match thread.mapper.on_session_update_json(&params, &ts) {
@@ -782,7 +789,8 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
             Ok(stop) => thread.mapper.on_prompt_response(stop, &ts),
             Err(error) => {
                 let code = prompt_error_code(&error);
-                thread.mapper.on_error(code, &error.to_string(), &ts)
+                let message = super::signin::prompt_failure("", &error.to_string());
+                thread.mapper.on_error(code, &message, &ts)
             }
         };
         self.emit(thread_id, events).await

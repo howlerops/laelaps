@@ -3,6 +3,7 @@
 // sign-in again). Every POST that changes something carries an Idempotency-Key (§3).
 
 import { platform, signal, Storage, UrlScheme } from "nsh";
+import type { FilePart } from "./attachments";
 
 export type Session = {
   token: string;
@@ -18,7 +19,11 @@ export type Machine = {
   name: string;
   kind?: string;
   presence?: Presence;
-  capabilities?: { harnesses?: string[] };
+  /** `features`: what its runner can do that a screen has to know (`picks`, `steers`). */
+  capabilities?: { harnesses?: string[]; features?: string[] } | null;
+  /** A person's own computer: whether it is yours (only you run tasks on it), and whose it is. */
+  mine?: boolean;
+  person?: string | null;
 };
 export type InterruptOption = { option_id: string; name: string; kind?: string };
 export type PendingInterrupt = {
@@ -36,6 +41,10 @@ export type ThreadRow = {
   updated_at?: string;
   workspace?: string | null;
   pending_interrupts?: PendingInterrupt[];
+  /** The person's own idea it is the conversation about, and whether the idea's page shows this one. */
+  idea?: { id: string; title: string; now: boolean };
+  /** Whose task it is, when it is somebody else's: they alone write to it and answer it (`store.ts`). */
+  person?: string;
 };
 
 const SESSION_KEY = "sm.session";
@@ -132,8 +141,8 @@ export function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${random}${counter.toString(36)}`;
 }
 
-/** `file` sends its bytes as they are, in place of `body`. `signal` gives up on the call. `key`: true sends a fresh Idempotency-Key; a string sends that one (the outbox retries with it). */
-type Options = { body?: unknown; file?: { type: string; data: Blob }; token?: string; auth?: boolean; key?: boolean | string; signal?: AbortSignal };
+/** `file` sends its bytes as they are, in place of `body`. `signal` gives up on the call. `key`: true sends a fresh Idempotency-Key; a string sends that one (the outbox retries with it). `ifMatch`: only over this version (an etag). */
+type Options = { body?: unknown; file?: { type: string; data: Blob }; token?: string; auth?: boolean; key?: boolean | string; ifMatch?: string; signal?: AbortSignal };
 
 /** One call. Resolves to the JSON body (null when empty); rejects with ApiError. */
 export async function request<T = unknown>(method: string, path: string, options: Options = {}): Promise<T> {
@@ -143,6 +152,7 @@ export async function request<T = unknown>(method: string, path: string, options
   const headers: Record<string, string> = {};
   if (options.body !== undefined) headers["content-type"] = "application/json";
   if (options.file) headers["content-type"] = options.file.type;
+  if (options.ifMatch) headers["if-match"] = `"${options.ifMatch}"`;
   if (options.key) headers["idempotency-key"] = typeof options.key === "string" ? options.key : newId("idk");
   const bearer = options.token ?? (auth ? session()?.token : undefined);
   if (bearer) headers.authorization = `Bearer ${bearer}`;
@@ -232,7 +242,10 @@ export type Workspace = {
   status?: string;
   instance?: string;
   egress?: string[];
-  /** `queued`, `running` or `stopped`. */
+  /** The hosts every cloud task may download from, whatever `egress` says. */
+  egress_downloads?: string[];
+  /** `queued`, `running` or `stopped`. `running` while it sleeps, too: its machine's presence says
+   * whether it runs now (`workspacePresence`). */
   run_state?: string;
   image_tag?: string | null;
   created_at?: string;
@@ -243,6 +256,8 @@ export type Workspace = {
   launch_thread_id?: string | null;
   /** The workspace whose Claude sign-in it copies at each start, or null. */
   login_from?: string | null;
+  /** The workspace whose files and installed tools it starts with (a full copy, M4-013a), or null. */
+  fork_from?: string | null;
   /** Who made it: the only person who may open its terminal or read its sign-ins (M7-012c). */
   owner_user_id?: string | null;
   /** It runs Claude models on a Claude API key bound on api.anthropic.com, never on the Claude
@@ -269,13 +284,20 @@ export type WorkspaceBody = {
   egress: string[];
   repos?: { repo: string; branch?: string; issue?: number }[];
   github?: "github_app";
-  task?: { prompt: string; agent?: AgentId };
+  /** `files`: the parts `POST /v1/attachments` answered (M7-019). */
+  task?: { prompt: string; agent?: AgentId; files?: FilePart[]; /** The model it starts with (APP-007). */ model?: string };
   login_from?: string;
+  /** Another workspace of the caller's: this one starts with its files and kept tools (M4-013a). */
+  fork_from?: string;
   /** Credential bindings for the outbound handler (M4-004): here only the Claude API key's. */
   credentials?: Record<string, CredentialBinding>;
   /** M4-014f: `false` turns the credential check off for this workspace; left out, it is on. */
   credential_check?: false;
+  /** The brief of an idea that its task builds (APP-001). */
+  build?: BuildOf;
 };
+/** A brief: which idea's, and its number there. */
+export type BuildOf = { idea: string; number: number; /** What the app is called; only the screens use it. */ title?: string; /** The Claude model it was asked to be built with. */ model?: string };
 /** A credential binding (`PUT /v1/workspaces/{id}/credentials/{binding}`'s body): the host and
  * paths the outbound handler sets `header` on, from `source`. Never a value. */
 export type CredentialBinding = { host: string; paths: string[]; header: string; source: string };
@@ -294,6 +316,12 @@ export type WorkspaceForm = {
   claudeKey?: boolean;
   /** M4-014f: don't check this workspace's commits and pushes for keys and sign-ins. */
   noCredentialCheck?: boolean;
+  /** The files that go with the words, uploaded already. */
+  files?: FilePart[];
+  /** The workspace this task starts as a full copy of (`fork_from`), or none. */
+  forkFrom?: string;
+  /** The brief it builds (APP-002), or none. */
+  build?: BuildOf;
 };
 
 /** How long a New task form kept for a GitHub connect (a full-page trip) is restored. */
@@ -315,7 +343,10 @@ export function readDraft(raw: string | null, now: number): WorkspaceForm | null
       return { repo: text(row.repo, 200), branch: text(row.branch, 200), issue: text(row.issue, 20) };
     });
     const agent = AGENTS.find((a) => a.id === f.agent)?.id ?? "";
-    return { name: text(f.name, 200), repos, prompt: text(f.prompt, 40_000), loginFrom: text(f.loginFrom, 100), agent, ...(f.claudeKey === true ? { claudeKey: true } : {}) };
+    const of = f.build && typeof f.build === "object" ? (f.build as Partial<BuildOf>) : {};
+    const build = typeof of.idea === "string" && typeof of.number === "number" ? { idea: of.idea.slice(0, 100), number: of.number, ...(of.title ? { title: text(of.title, 200) } : {}), ...(of.model ? { model: text(of.model, 128) } : {}) } : null;
+    const files = (Array.isArray(f.files) ? (f.files as Partial<FilePart>[]) : []).slice(0, 10).filter((p): p is FilePart => p?.type === "file" && typeof p.name === "string" && typeof p.url === "string");
+    return { name: text(f.name, 200), repos, prompt: text(f.prompt, 40_000), loginFrom: text(f.loginFrom, 100), agent, ...(f.claudeKey === true ? { claudeKey: true } : {}), ...(files.length > 0 ? { files } : {}), ...(text(f.forkFrom, 100) ? { forkFrom: text(f.forkFrom, 100) } : {}), ...(build ? { build } : {}) };
   } catch {
     return null;
   }
@@ -354,19 +385,24 @@ export const takesClaudeKey = (agent: AgentId | "" | undefined) => !!agent && CL
 /** The org credential the Claude API key is saved as (`PUT /v1/secrets/{name}`, kind
  * `agent_api_key`): its value is never shown again, only its last four characters. */
 export const CLAUDE_KEY_NAME = "anthropic-key";
+/** A key is its person's alone, and names are the whole org's: where somebody else's has the plain
+ * name, yours has one of its own. */
+const ownKeyName = () => `${CLAUDE_KEY_NAME}-${(session()?.user?.id ?? "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(-16)}`;
+/** The name yours is saved under, as last read. */
+const keyName = signal(CLAUDE_KEY_NAME);
 /** The binding a workspace on the Claude API key gets: the key as `x-api-key` on Anthropic's API,
  * set by the outbound handler on requests from inside the sandbox. */
-export const CLAUDE_KEY_BINDING: CredentialBinding = {
+export const claudeKeyBinding = (): CredentialBinding => ({
   host: "api.anthropic.com",
   paths: ["/v1/*"],
   header: "x-api-key",
-  source: `org_credential:${CLAUDE_KEY_NAME}`,
-};
+  source: `org_credential:${keyName()}`,
+});
 /** Whether a form runs Claude models on the Claude API key: chosen, with oh-my-pi or Teumi. */
 export const usesClaudeKey = (form: Pick<WorkspaceForm, "agent" | "claudeKey">) => !!form.claudeKey && takesClaudeKey(form.agent);
 
 /** An org credential as `GET /v1/secrets` lists it (§5.12): never its value. */
-export type SecretRow = { name: string; kind: string; version?: number; hint?: string; updated_at_ms?: number };
+export type SecretRow = { name: string; kind: string; version?: number; hint?: string; updated_at_ms?: number; /** You added it, so you may use it. */ mine?: boolean };
 
 /** What is wrong with a typed Claude API key, or "" when it looks like one. A Claude plan token
  * (`sk-ant-oat…`, from `claude setup-token`) is refused: a plan token is not an API key. */
@@ -391,16 +427,19 @@ export function claudeKeyLine(read: KeyRead): string {
   return read.saved.hint ? `Your Claude API key is saved (ends in ${read.saved.hint}).` : "Your Claude API key is saved.";
 }
 
-/** The saved Claude API key (`GET /v1/secrets`, admin), or null when there is none. */
+/** Your saved Claude API key (`GET /v1/secrets`, admin), or null when there is none. */
 export async function getClaudeKey(): Promise<SecretRow | null> {
   const answer = await request<{ secrets?: SecretRow[] }>("GET", "/v1/secrets");
-  return (answer?.secrets ?? []).find((s) => s.name === CLAUDE_KEY_NAME && s.kind === "agent_api_key") ?? null;
+  const keys = (answer?.secrets ?? []).filter((s) => s.kind === "agent_api_key" && (s.name === CLAUDE_KEY_NAME || s.name === ownKeyName()));
+  const mine = keys.find((s) => s.mine !== false) ?? null;
+  keyName.set(mine?.name ?? (keys.some((s) => s.name === CLAUDE_KEY_NAME) ? ownKeyName() : CLAUDE_KEY_NAME));
+  return mine;
 }
 
-/** Saves (or replaces) the Claude API key: `PUT /v1/secrets/anthropic-key` `{kind, value}`, sealed
+/** Saves (or replaces) your Claude API key: `PUT /v1/secrets/{name}` `{kind, value}`, sealed
  * by the hub and never returned. Resolves to the saved row (its last four characters). */
 export async function saveClaudeKey(value: string): Promise<SecretRow> {
-  const answer = await request<{ secret: SecretRow }>("PUT", `/v1/secrets/${CLAUDE_KEY_NAME}`, {
+  const answer = await request<{ secret: SecretRow }>("PUT", `/v1/secrets/${keyName()}`, {
     body: { kind: "agent_api_key", value: value.trim() },
     key: true,
   });
@@ -435,9 +474,14 @@ export function workspaceBody(form: WorkspaceForm): { body: WorkspaceBody } | { 
   if (prompt) body.task = agent ? { prompt, agent } : { prompt };
   // M4-009d: the Claude plan's sign-in or a Claude API key, never both. On the key the workspace
   // copies and borrows no sign-in.
-  if (usesClaudeKey(form)) body.credentials = { anthropic: { ...CLAUDE_KEY_BINDING, paths: [...CLAUDE_KEY_BINDING.paths] } };
+  if (usesClaudeKey(form)) body.credentials = { anthropic: claudeKeyBinding() };
   else if (form.loginFrom) body.login_from = form.loginFrom;
   if (form.noCredentialCheck) body.credential_check = false;
+  if (form.forkFrom) body.fork_from = form.forkFrom;
+  if (form.build) {
+    body.build = { idea: form.build.idea, number: form.build.number };
+    if (body.task && form.build.model) body.task.model = form.build.model;
+  }
   return { body };
 }
 
@@ -510,6 +554,16 @@ export async function startWorkspace(id: string): Promise<Started> {
     const wait = queued(error);
     if (wait) return wait;
     throw error;
+  }
+}
+
+/** `POST /v1/workspaces/{id}/runner/wake`: a workspace that went to sleep when idle is up again when it
+ * answers. One that is up already is no error. */
+export async function wakeWorkspace(id: string): Promise<void> {
+  try {
+    await request("POST", `/v1/workspaces/${encodeURIComponent(id)}/runner/wake`, { body: {}, key: true });
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 409)) throw error;
   }
 }
 

@@ -1,11 +1,14 @@
 //! The repos a cloud workspace is made from (M4-003), cloned by the runner in the sandbox.
 //!
 //! The hub hands the plan over as [`REPOS_ENV`] (`SM_REPOS`) at every start and wake: a JSON
-//! array of `{repo, branch?, issue?, dir, work_branch}` (`hub::workspaces::repos::RepoPlan`).
+//! array of `{repo, branch?, issue?, dir, work_branch, brief?}` (`hub::workspaces::repos::RepoPlan`).
 //! [`prepare`] clones each repo that is not there yet into `<root>/<dir>`
 //! (`git clone [--branch <branch>] https://github.com/<owner>/<repo>.git`), checks out its work
 //! branch (`git checkout -B <work_branch>`), and leaves a clone that is already there as it is
-//! (a wake restores `/workspace`). Git runs with `GIT_TERMINAL_PROMPT=0`, no credential helper and
+//! (a wake restores `/workspace`). A clone that came with a fork's files (M4-013a) is on the
+//! source's work branch and has none of this workspace's: it goes on this workspace's own from
+//! where it stands, uncommitted changes and all ([`own_branch`]), so the fork's work never lands on
+//! the source's pull request. Git runs with `GIT_TERMINAL_PROMPT=0`, no credential helper and
 //! no credential in its URL, arguments or environment: the Workspace DO's outbound handler adds
 //! the GitHub token at the edge, for the chosen repos' paths only (M4-004). A clone that fails is
 //! recorded and the others go on.
@@ -53,6 +56,10 @@ pub struct RepoPlan {
     pub dir: String,
     /// The branch checked out after the clone.
     pub work_branch: String,
+    /// The number of the brief this task builds (APP-001): an idea is private to the people who have
+    /// it, so nothing in a public repo names it or quotes the answer about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<i64>,
 }
 
 /// Reads the plan from [`REPOS_ENV`]'s value.
@@ -222,6 +229,25 @@ pub fn checkout_args(entry: &RepoPlan, dest: &Path) -> Vec<String> {
     ]
 }
 
+/// Puts a clone that came with a fork's files on this workspace's own work branch, made from where
+/// the clone stands (`git checkout -b`, which keeps uncommitted changes). A clone that has the
+/// branch is left alone, on whatever branch it is: a wake must not move an agent's checkout.
+fn own_branch(entry: &RepoPlan, dest: &Path, git: &impl Git) -> Result<(), String> {
+    let at = |rest: &[&str]| -> Vec<String> {
+        let mut args = vec!["-C".to_owned(), dest.display().to_string()];
+        args.extend(rest.iter().map(|a| (*a).to_owned()));
+        args
+    };
+    let own = format!("refs/heads/{}", entry.work_branch);
+    if git
+        .read(&at(&["rev-parse", "--verify", "--quiet", &own]))
+        .is_ok()
+    {
+        return Ok(());
+    }
+    git.run(&at(&["checkout", "-b", &entry.work_branch]))
+}
+
 fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
@@ -233,13 +259,13 @@ fn clip(text: &str, max: usize) -> String {
 
 /// The first prompt from the repos' issues: each issue's title, link, where its repo is and its
 /// text. `root` is the workspace root the repos are cloned under.
-pub fn seed_prompt(root: &Path, issues: &[(&RepoPlan, &Result<Issue, String>)]) -> String {
+pub fn seed_prompt(root: &Path, issues: &[(&RepoPlan, &Result<Issue, String>, bool)]) -> String {
     let mut out = String::from(if issues.len() == 1 {
         "Work on this GitHub issue.\n"
     } else {
         "Work on these GitHub issues.\n"
     });
-    for (plan, issue) in issues {
+    for (plan, issue, cloned) in issues {
         let number = plan.issue.unwrap_or_default();
         let place = root.join(&plan.dir);
         out.push('\n');
@@ -257,12 +283,19 @@ pub fn seed_prompt(root: &Path, issues: &[(&RepoPlan, &Result<Issue, String>)]) 
                 let _ = writeln!(out, "https://github.com/{}/issues/{number}", plan.repo);
             }
         }
-        let _ = writeln!(
-            out,
-            "The repo is cloned in {} on branch {}.",
-            place.display(),
-            plan.work_branch
-        );
+        if *cloned {
+            let _ = writeln!(
+                out,
+                "The repo is cloned in {} on branch {}.",
+                place.display(),
+                plan.work_branch
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "Laelaps could not clone this repo, so it is not in the workspace."
+            );
+        }
         if let Ok(issue) = issue {
             let body = issue.body.trim();
             if !body.is_empty() {
@@ -271,6 +304,56 @@ pub fn seed_prompt(root: &Path, issues: &[(&RepoPlan, &Result<Issue, String>)]) 
         }
     }
     out
+}
+
+/// The note for the first prompt when repos could not be cloned: each repo and why, and that the
+/// agent says so to the person first. `failures` is `(repo, reason)`; the reasons are scrubbed
+/// to one short line ([`pr::failure_reason`]).
+pub fn clone_failures_note(failures: &[(&str, &str)]) -> String {
+    let mut out = String::from(
+        "Laelaps could not clone these repos, so they are not in this workspace. Start your \
+         answer by telling the person which repo is missing and why, before anything else.\n",
+    );
+    for (repo, reason) in failures {
+        let _ = writeln!(out, "- {repo}: {}", pr::failure_reason(reason));
+    }
+    out
+}
+
+/// Dec 30: the repo whose clone failed into the workspace folder `dir` (the report's `dir`), and
+/// why, in the words [`failed_clones`] uses. `None` when that folder's repo was cloned, or the
+/// report has no such folder.
+pub fn failed_clone_at(meta: &Path, dir: &str) -> Option<(String, String)> {
+    let bytes = std::fs::read(meta.join(REPORT_FILE)).ok()?;
+    let report: Value = serde_json::from_slice(&bytes).ok()?;
+    report["repos"].as_array()?.iter().find_map(|r| {
+        (r["status"] == "failed" && r["dir"].as_str() == Some(dir)).then(|| {
+            (
+                r["repo"].as_str().unwrap_or(dir).to_owned(),
+                pr::failure_reason(r["reason"].as_str().unwrap_or_default()),
+            )
+        })
+    })
+}
+
+/// The repos `repos.json` under `meta` says could not be cloned: `(repo, reason)`, the reason
+/// scrubbed to one short line. Empty when there is no report or nothing failed.
+pub fn failed_clones(meta: &Path) -> Vec<(String, String)> {
+    let Ok(bytes) = std::fs::read(meta.join(REPORT_FILE)) else {
+        return Vec::new();
+    };
+    let report: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    report["repos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["status"] == "failed")
+        .filter_map(|r| {
+            let repo = r["repo"].as_str()?.to_owned();
+            let reason = pr::failure_reason(r["reason"].as_str().unwrap_or_default());
+            Some((repo, reason))
+        })
+        .collect()
 }
 
 /// Clones the planned repos under `root` and writes `repos.json` (and `seed.md`, once) under
@@ -291,6 +374,9 @@ pub fn prepare(
             None => {
                 let dest = root.join(&entry.dir);
                 if dest.join(".git").exists() {
+                    if let Err(error) = own_branch(entry, &dest, git) {
+                        tracing::warn!(%error, dir = %entry.dir, "could not put a clone on its work branch");
+                    }
                     Outcome::Present
                 } else {
                     git.run(&clone_args(entry, &dest))
@@ -311,11 +397,30 @@ pub fn prepare(
             issue,
         });
     }
-    let with_issues: Vec<(&RepoPlan, &Result<Issue, String>)> = results
+    let with_issues: Vec<(&RepoPlan, &Result<Issue, String>, bool)> = results
         .iter()
-        .filter_map(|r| r.issue.as_ref().map(|issue| (&r.plan, issue)))
+        .filter_map(|r| {
+            let cloned = !matches!(r.outcome, Outcome::Failed(_));
+            r.issue.as_ref().map(|issue| (&r.plan, issue, cloned))
+        })
         .collect();
-    let seed = (!with_issues.is_empty()).then(|| seed_prompt(root, &with_issues));
+    // Dec 29: a repo that could not be cloned was never explained. The first prompt says so,
+    // once, like the issues (the same seed), and the runner tells the person.
+    let failures: Vec<(&str, &str)> = results
+        .iter()
+        .filter_map(|r| match &r.outcome {
+            Outcome::Failed(reason) if !seeded => Some((r.plan.repo.as_str(), reason.as_str())),
+            _ => None,
+        })
+        .collect();
+    let parts: Vec<String> = [
+        (!failures.is_empty()).then(|| clone_failures_note(&failures)),
+        (!with_issues.is_empty()).then(|| seed_prompt(root, &with_issues)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let seed = (!parts.is_empty()).then(|| parts.join("\n"));
     let prepared = Prepared {
         repos: results,
         seed,
@@ -382,13 +487,26 @@ impl CommandGit {
             return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let line = stderr
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("git failed");
-        Err(clip(line.trim(), REASON_MAX_CHARS))
+        Err(clip(git_failure_line(&stderr), REASON_MAX_CHARS))
     }
+}
+
+/// The line of git's stderr that says why it failed: the remote's refusal of a push
+/// (`! [remote rejected] … (reason)`) when there is one, since the last line is only "failed to
+/// push some refs" (Dec 27: a push GitHub refused for a CI file showed no reason); otherwise the
+/// last line.
+pub fn git_failure_line(stderr: &str) -> &str {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    lines
+        .iter()
+        .find(|l| l.contains("[remote rejected]") || l.contains("[rejected]"))
+        .or_else(|| lines.last())
+        .copied()
+        .unwrap_or("git failed")
 }
 
 /// Issues from `api.github.com` with the runner's HTTP client, trusting the CA in

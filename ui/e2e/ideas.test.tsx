@@ -36,35 +36,50 @@ const tidy = async (machineId: string) => {
   await owner("DELETE", `/v1/machines/${machineId}`);
 };
 
-const story = async (machine: { machine_id: string; credential: string }) => {
+type Machine = { machine_id: string; credential: string };
+const serve = async (machine: Machine) => {
   await computer("/serve", { machine_id: machine.machine_id, credential: machine.credential }, 60000);
   await until("the computer", () => read("/v1/machines"), (all) => all.machines.some((m: any) => m.machine_id === machine.machine_id && m.presence?.state === "online"), 60000);
+};
+
+const story = async (machine: Machine) => {
+  await serve(machine);
 
   // Somebody else's idea: what Teumi must not reach from this one.
   const other = (await owner("POST", "/v1/ideas", { title: "Not this one", body: "Keep out." })).body;
   const app = await open(APP, { storage: storage(await session()), network: "live", width: 1440, height: 900 });
   await pressWhenThere(app, "id:ideas-open");
   const title = unique("Talk it, then build it");
-  await app.waitFor("id:idea-title-new");
-  await app.type("id:idea-title-new", title);
+  // What is typed goes to Teumi by itself: it writes the page, after the yes it needs here, and asks.
+  await app.waitFor("id:idea-new");
+  await app.type("id:idea-new", `${title}: You say it out loud.`);
   await app.press("id:idea-start");
-  await app.waitFor("id:idea-text-edit", { timeout: 30000 });
-  await app.type("id:idea-text-edit", "You say it out loud.");
-  await app.press("id:idea-save");
+  await app.waitFor("text:Let Teumi update the page?", { timeout: 60000 });
+  expect(app.shows("id:idea-body")).toBe(false);
+  await app.press("text:/^Yes, this once$/");
+  await says(app, "Who is it for?");
+  // Its answers are buttons (IDEA-041), and a press is the next message.
+  await app.waitFor("id:answer-2", { timeout: 30000 });
+  await app.waitFor("id:answer-decide");
+  await app.press("id:answer-2");
+  await says(app, "Question 2, version 2, no change.");
+  expect(app.texts()).toContain("A whole team");
+  expect(app.shows("id:answers")).toBe(false);
   await app.waitFor("id:idea-text", { timeout: 30000 });
   const idea = (await read("/v1/ideas")).ideas.find((i: any) => i.title === title);
 
-  await app.press("id:talk-paste");
+  await app.press("id:idea-add");
+  await pressWhenThere(app, "id:talk-paste");
   await app.waitFor("id:talk-text");
   await app.type("id:talk-text", "Keith: I talk for an hour and then it's gone.\nJacob: Gone how?\nKeith: Gone. It should keep my words.");
   await app.press("id:talk-add");
   await app.waitFor("id:talk-words", { timeout: 30000 });
   // Its thoughts, picked by Teumi and copied by the hub: the speaker's words, and no doubles.
   await app.press("id:talk-split");
-  await app.waitFor("text:Let Teumi keep these thoughts?", { timeout: 60000 });
+  await app.waitFor("text:Let Teumi keep what it picked out?", { timeout: 60000 });
   await app.press("text:/^Yes, this once$/");
   await says(app, "Saved 2 thoughts. Again: Saved 0 thoughts. 2 more overlap");
-  await says(app, "2 thoughts so far");
+  await says(app, "2 picked out so far");
   const { thoughts } = await read(`/v1/ideas/${idea.id}/thoughts`);
   expect(thoughts.map((t: any) => t.words)).toEqual(["Keith: I talk for an hour and then it's gone.", "It should keep my words."]);
   await app.press("id:back");
@@ -79,14 +94,14 @@ const story = async (machine: { machine_id: string; credential: string }) => {
     await app.press("id:ask-send");
   };
   await ask("Who is it for?");
-  await says(app, "Question 2, version 2, no change. Tools: idea_read, idea_read_talk, idea_save_page, idea_save_thoughts", 60000);
+  await says(app, "Question 4, version 2, no change. Tools: idea_read, idea_read_talk, idea_save_page, idea_save_thoughts", 60000);
   await ask("And what then?");
-  await says(app, "Question 3, version 2, no change.");
+  await says(app, "Question 5, version 2, no change.");
   // Somebody changes the page meanwhile: the next question has the newest words.
   const theirs = await owner("POST", `/v1/ideas/${idea.id}/versions`, { base: 2, title, body: "You say it out loud. It listens." });
   expect(theirs.status).toBe(200);
   await ask("Still the same?");
-  await says(app, "Question 4, version 3, with the page.");
+  await says(app, "Question 6, version 3, with the page.");
 
   // It asks before it changes the page, and nothing changes until the yes.
   await ask("Add a line: It keeps your words.");
@@ -100,7 +115,7 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   expect(now.by.agent).toBe("teumi");
 
   // "Show me" has it build a web page, which opens from a link that a person turns on.
-  await app.press("id:sketch-show");
+  await pressWhenThere(app, "id:next-show-me");
   await app.waitFor("text:Let Teumi add this sketch?", { timeout: 30000 });
   await app.press("text:/^Yes, this once$/");
   await until("the first version", () => read(`/v1/ideas/${idea.id}/sketches`), (all) => all.sketches.length === 1);
@@ -110,7 +125,7 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   const drawn = (await read(`/v1/ideas/${idea.id}/sketches`)).sketches[0];
   expect([drawn.title, drawn.version, drawn.versions.length, drawn.link, drawn.by.agent]).toEqual(["The bell", 2, 2, null, "teumi"]);
   await pressWhenThere(app, `id:sketch-on-${drawn.id}`);
-  await app.waitFor(`id:sketch-open-${drawn.id}`, { timeout: 30000 });
+  await app.waitFor(`id:sketch-copy-${drawn.id}`, { timeout: 30000 });
   expect((await read(`/v1/ideas/${idea.id}/sketches`)).sketches[0].link.url).toMatch(/\/[0-9a-f]{32}$/);
 
   // From an old version it is refused, and nothing is kept of it.
@@ -128,6 +143,14 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   const state = await read(`/v1/ideas/${idea.id}/ask`);
   expect(state.computer.id).toBe(machine.machine_id);
   await app.waitFor("id:ask-conversation");
+
+  // Without its tools it says so, and one press asks the same in a new conversation, which has them.
+  await ask("Lose your tools");
+  await app.waitFor("text:Teumi couldn't reach your idea", { timeout: 30000 });
+  await app.press("id:ask-again");
+  await says(app, "Question 1, version 4, with the page. Tools: idea_read", 60000);
+  expect(app.shows("id:ask-cut-off")).toBe(false);
+  expect((await read(`/v1/ideas/${idea.id}/ask`)).thread_id).not.toBe(state.thread_id);
 
   // Teumi's change is undone, and the undo too: nothing is lost on the way (IDEA-012).
   await app.press("id:last-change-undo");
@@ -147,6 +170,7 @@ const story = async (machine: { machine_id: string; credential: string }) => {
   // A file is added, deleted and brought back (IDEA-010, IDEA-011).
   if (!env.target) {
     app.onPick(() => [{ name: "plan.pdf", type: "application/pdf", data: new Uint8Array([37, 80, 68, 70]) }]);
+    await pressWhenThere(app, "id:idea-add");
     await pressWhenThere(app, "id:file-add");
     const { files } = await until("the file", () => read(`/v1/ideas/${idea.id}/files`), (all) => all.files.length === 1);
     expect([files[0].name, files[0].mime_type, files[0].size]).toEqual(["plan.pdf", "application/pdf", 4]);
@@ -183,4 +207,41 @@ test(
     }
   },
   240000,
+);
+
+// The first page a save makes takes half of a wide window, and the conversation moves aside for it.
+// Answers that stood there before moved away under a press, which then did nothing.
+test(
+  "the answers to Teumi's question wait for the page that moves them",
+  async () => {
+    const machine = await pairMachine(unique("studio"));
+    try {
+      await serve(machine);
+      const { base } = await computer("/slow", { path: "^/v1/ideas/[^/?]+$", ms: 1000 });
+      const app = await open(APP, { storage: { ...storage(await session()), "sm.hub": base }, network: "live", width: 1440, height: 900 });
+      await pressWhenThere(app, "id:ideas-open");
+      const title = unique("Out of the way");
+      await app.waitFor("id:idea-new", { timeout: 30000 });
+      await app.type("id:idea-new", `${title}: You say it out loud.`);
+      await app.press("id:idea-start");
+      await app.waitFor("text:Let Teumi update the page?", { timeout: 60000 });
+      await app.press("text:/^Yes, this once$/");
+      await app.waitFor("id:answer-2", { timeout: 30000 });
+      expect(app.shows("id:idea-text")).toBe(true);
+      // With enough on the page to build from, Build it is there beside the open question (APP-007).
+      expect(app.shows("id:next-build-it")).toBe(false);
+      const { id, version } = (await read("/v1/ideas")).ideas.find((i: any) => i.title === title);
+      const longer = await owner("POST", `/v1/ideas/${id}/versions`, { base: version, title, body: "You say it out loud. It listens. ".repeat(30) });
+      expect(longer.status).toBe(200);
+      await app.waitFor("id:next-build-it", { timeout: 60000 });
+      expect(app.shows("id:answer-2")).toBe(true);
+      expect(app.shows("id:next-interview-me")).toBe(false);
+      await app.press("id:answer-2");
+      await says(app, `Question 2, version ${version + 1}, with the page.`);
+      for (const how of ["", "?for_good=1"]) expect((await owner("DELETE", `/v1/ideas/${id}${how}`)).status).toBe(200);
+    } finally {
+      await tidy(machine.machine_id);
+    }
+  },
+  180000,
 );

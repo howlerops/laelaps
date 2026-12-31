@@ -80,6 +80,18 @@ script_name = "sm-hub-flows"
 binding = "A2A"
 service = "sm-hub-a2a"
 
+# APP-003: the desk Worker (crates/desk-worker) has the apps that tasks built; the hub forwards their
+# routes through this binding, and asks it for the tool that shows one.
+[[services]]
+binding = "DESK"
+service = "laelaps-desk"
+
+# IDEA-044: the page Worker (crates/page-worker) has the room of an idea's page, where several people
+# write at once; the hub hands it the two routes to it.
+[[services]]
+binding = "PAGE"
+service = "laelaps-page"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["TracerHub"]
@@ -227,6 +239,8 @@ ANDROID_SHA256_CERT_FINGERPRINTS = ""
 # (verification_uri) use it whichever hostname the request came in on. SIGNIN_EMAIL is a Worker
 # secret (`wrangler secret put SIGNIN_EMAIL --env production`), never here.
 HUB_PUBLIC_URL = "https://laelaps.howlerops.com"
+# Shared context (CTX-001, crates/hub/src/context): "1" turns it on, here and on the A2A Worker.
+SHARED_CONTEXT = "1"
 
 [[env.production.send_email]]
 name = "EMAIL"
@@ -252,6 +266,14 @@ script_name = "sm-hub-flows-production"
 [[env.production.services]]
 binding = "A2A"
 service = "sm-hub-a2a-production"
+
+[[env.production.services]]
+binding = "DESK"
+service = "laelaps-desk-production"
+
+[[env.production.services]]
+binding = "PAGE"
+service = "laelaps-page-production"
 
 [[env.production.migrations]]
 tag = "v1"

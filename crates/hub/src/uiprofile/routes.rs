@@ -24,7 +24,7 @@ use crate::worker::AppState;
 /// size; beyond that the body is refused unread.
 const READ_LIMIT: usize = 2 * MAX_PROFILE_BYTES;
 
-/// The UI profile routes, served by the A2A Worker (`worker::a2a_router`; the hub forwards them,
+/// The UI profile routes, served by the desk Worker (`worker::desk_router`; the hub forwards them,
 /// `a2a::forward`, to keep its own bundle under budget). (The schemas at
 /// `/v1/ui/schema/` are static assets and never reach the Worker.)
 pub fn ui_routes() -> Router<AppState> {
@@ -50,7 +50,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             .d1("DB")
             .map_err(|error| ApiError::internal(format!("D1 binding DB: {error}")))?;
         let db = D1::new(&database);
-        // Served by the A2A Worker: the hub forwards these requests and says whether its dev
+        // Served by the desk Worker: the hub forwards these requests and says whether its dev
         // fixtures are on (`a2a::forward`).
         let dev = dev_fixtures_enabled(header(&parts.headers, DEV_FIXTURES_HEADER).as_deref());
         let caller =

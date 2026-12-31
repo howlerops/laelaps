@@ -25,6 +25,24 @@ use super::store::{
     StoreError, StoreResult,
 };
 
+/// The runner feature that says it takes `dispatch.parent_thread_id` (Dec 29).
+pub const CHILD_DISPATCH: &str = crate::fleet::CHILD_DISPATCH;
+/// A runner that lists it reads `again` on a `dispatch` and refuses one for a thread it has no
+/// record of, so a lost conversation is sent again with its note (Dec 29).
+pub const DISPATCH_AGAIN: &str = "dispatch_again";
+
+/// The `boot:<id>` feature of a runner's hello: a new id each time its process starts.
+pub const BOOT_FEATURE: &str = "boot:";
+
+/// The process id in `capabilities` (the `boot:` feature), if the runner sends one.
+fn boot_of(capabilities: &serde_json::Value) -> Option<String> {
+    capabilities
+        .get("features")?
+        .as_array()?
+        .iter()
+        .find_map(|f| f.as_str()?.strip_prefix(BOOT_FEATURE).map(str::to_owned))
+}
+
 /// Heartbeat interval announced in `welcome` (tunnel.md §3.2).
 pub const HEARTBEAT_MS: u64 = 20_000;
 
@@ -93,6 +111,12 @@ pub struct Effects {
     pub acks: Vec<ThreadAcks>,
     /// Commands dropped after 7 days: fail their tasks.
     pub expired: Vec<OutboxRow>,
+    /// Commands dropped because their workspace could not be woken (Dec 30): fail their tasks
+    /// with this reason.
+    pub unwoken: Option<(String, Vec<OutboxRow>)>,
+    /// This `hello` came from a new runner process (another `boot:` feature than the last one):
+    /// tell the hosted threads, which end what the old one lost (Dec 29).
+    pub restarted: bool,
 }
 
 impl Effects {
@@ -552,6 +576,9 @@ impl<S: MachineStore> MachineCore<S> {
         self.state.heartbeat_ms = HEARTBEAT_MS;
         self.state.last_seen_ms = now_ms;
         self.state.runner_version = hello.runner_version;
+        let before = self.state.capabilities.as_ref().and_then(boot_of);
+        let now = boot_of(&hello.capabilities);
+        fx.restarted = matches!((&before, &now), (Some(a), Some(b)) if a != b);
         self.state.capabilities = Some(hello.capabilities);
         self.state.asleep_hint = false;
         fx.presence = self.set_presence(MachinePresence::Online, now_ms);
@@ -587,6 +614,16 @@ impl<S: MachineStore> MachineCore<S> {
     }
 
     /// Every command frame the window allows, once the runner has said `hello`.
+    /// Whether the runner's `hello` listed `feature` in its capabilities.
+    fn has_feature(&self, feature: &str) -> bool {
+        self.state
+            .capabilities
+            .as_ref()
+            .and_then(|caps| caps.get("features"))
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|features| features.iter().any(|f| f.as_str() == Some(feature)))
+    }
+
     fn drain(&mut self) -> StoreResult<Vec<Frame>> {
         if !self.state.hello_done || self.state.cur_conn == 0 {
             return Ok(Vec::new());
@@ -594,13 +631,38 @@ impl<S: MachineStore> MachineCore<S> {
         let rows = self.store.outbox()?;
         let mut sender = self.sender(&rows);
         let mut frames = Vec::new();
+        let child_dispatch = self.has_feature(CHILD_DISPATCH);
+        let dispatch_again = self.has_feature(DISPATCH_AGAIN);
         while let Some((position, row)) = sender.next_to_send() {
             let seq = self.state.down_base + position;
+            let mut command = row.command;
+            // A stopped task's command taken back on the wire: its resend cancels the task.
+            if self.state.withdrawn_on_wire.contains(&row.id)
+                && let Some((thread_id, task_id)) = task_of_run(&command)
+            {
+                command = Command::Cancel {
+                    thread_id: thread_id.to_owned(),
+                    task_id: task_id.to_owned(),
+                };
+            }
+            // An older runner refuses a field it does not know (Dec 29).
+            if let Command::Dispatch {
+                parent_thread_id, ..
+            } = &mut command
+                && !child_dispatch
+            {
+                *parent_thread_id = None;
+            }
+            if let Command::Dispatch { again, .. } = &mut command
+                && !dispatch_again
+            {
+                *again = false;
+            }
             frames.push(Frame::Command {
                 seq,
                 idempotency_key: row.idempotency_key,
                 issued_at: row.issued_at,
-                command: row.command,
+                command,
             });
             self.state.down_sent = seq;
         }
@@ -643,6 +705,15 @@ impl<S: MachineStore> MachineCore<S> {
     ) -> StoreResult<()> {
         let ids: Vec<u64> = rows.iter().map(|row| row.id).collect();
         self.store.outbox_remove(&ids)?;
+        if self
+            .state
+            .withdrawn_on_wire
+            .iter()
+            .any(|id| ids.contains(id))
+        {
+            self.state.withdrawn_on_wire.retain(|id| !ids.contains(id));
+            self.save()?;
+        }
         for row in rows {
             self.mark(row, state, now_ms)?;
         }
@@ -685,6 +756,34 @@ impl<S: MachineStore> MachineCore<S> {
         fx.add_acks(&expired);
         fx.expired.extend(expired);
         Ok(count)
+    }
+
+    /// The workspace of this sandbox machine could not be woken (Dec 30). With no runner
+    /// connected, every prompt and dispatch that never went on the wire leaves the queue and its
+    /// task ends with `reason`, so it does not wait 7 days for a runner that is not coming. A
+    /// runner that is connected, or connecting, takes them as usual; other commands (a cancel, a
+    /// steer) and anything already on the wire stay.
+    pub fn fail_unwoken(&mut self, reason: &str, now_ms: u64) -> StoreResult<Effects> {
+        let mut fx = Effects::default();
+        if !self.is_provisioned() || self.state.cur_conn != 0 {
+            return Ok(fx);
+        }
+        let on_wire = usize::try_from(self.state.down_sent.saturating_sub(self.state.down_base))
+            .unwrap_or(usize::MAX);
+        let rows: Vec<OutboxRow> = self
+            .store
+            .outbox()?
+            .into_iter()
+            .skip(on_wire)
+            .filter(|row| matches!(command_kind(&row.command), "prompt" | "dispatch"))
+            .collect();
+        if rows.is_empty() {
+            return Ok(fx);
+        }
+        self.finish_rows(&rows, ForwardState::Expired, now_ms)?;
+        fx.add_acks(&rows);
+        fx.unwoken = Some((reason.to_owned(), rows));
+        Ok(fx)
     }
 
     /// The scheduled sweep (M2B-002a), run by the Machine DO's alarm so a machine that never
@@ -822,13 +921,28 @@ impl<S: MachineStore> MachineCore<S> {
         let rows = self.store.outbox()?;
         let on_wire = usize::try_from(self.state.down_sent.saturating_sub(self.state.down_base))
             .unwrap_or(usize::MAX);
+        let missing = |row: &OutboxRow| {
+            row.thread_id == body.thread_id
+                && !body.commands.iter().any(|c| c.source_id == row.source_id)
+        };
+        // Dec 30 (sorting-visualizer): a stopped task's prompt or dispatch already on the wire.
+        // The runner may hold it, so it stays; a resend after a reconnect cancels the task
+        // instead of running a message the person stopped.
+        let taken_back: Vec<u64> = rows
+            .iter()
+            .take(on_wire)
+            .filter(|row| missing(row) && task_of_run(&row.command).is_some())
+            .map(|row| row.id)
+            .filter(|id| !self.state.withdrawn_on_wire.contains(id))
+            .collect();
+        if !taken_back.is_empty() {
+            self.state.withdrawn_on_wire.extend(taken_back);
+            self.save()?;
+        }
         let withdrawn: Vec<OutboxRow> = rows
             .into_iter()
             .skip(on_wire)
-            .filter(|row| {
-                row.thread_id == body.thread_id
-                    && !body.commands.iter().any(|c| c.source_id == row.source_id)
-            })
+            .filter(|row| missing(row))
             .collect();
         if !withdrawn.is_empty() {
             self.finish_rows(&withdrawn, ForwardState::Retracted, now_ms)?;
@@ -949,5 +1063,19 @@ pub fn command_task(command: &Command) -> String {
         | Command::Cancel { task_id, .. }
         | Command::Steer { task_id, .. } => task_id.clone(),
         Command::SessionConfig { .. } => String::new(),
+    }
+}
+
+/// The thread and task of a command that runs a message (`prompt`, `dispatch`), which a stopped
+/// task takes back (Dec 30). `None` for any other command.
+fn task_of_run(command: &Command) -> Option<(&str, &str)> {
+    match command {
+        Command::Prompt {
+            thread_id, task_id, ..
+        }
+        | Command::Dispatch {
+            thread_id, task_id, ..
+        } => Some((thread_id, task_id)),
+        _ => None,
     }
 }

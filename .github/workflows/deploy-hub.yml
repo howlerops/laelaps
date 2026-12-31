@@ -22,6 +22,10 @@ on:
       - 'crates/flows-worker/**'
       - 'crates/a2a-worker/**'
       - 'crates/sketch-worker/**'
+      - 'crates/app-worker/**'
+      - 'crates/desk-worker/**'
+      - 'crates/page-worker/**'
+      - 'crates/shared-text/**'
       - 'crates/a2a-edge/**'
       - 'crates/flow/**'
       - 'crates/protocol/**'
@@ -146,6 +150,36 @@ jobs:
           workingDirectory: crates/flows-worker
           command: deploy --env ${{ steps.a2a.outputs.bootstrap == 'true' && 'bootstrap' || 'production' }}
 
+      # APP-003: the hub binds the desk Worker (service DESK), and it needs neither the hub nor the A2A
+      # Worker, so it goes before them.
+      - name: Deploy the desk Worker
+        if: steps.creds.outputs.enabled == 'true'
+        uses: cloudflare/wrangler-action@v3.14.1
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: 'false'
+          HUB_STRIP_BIN: ${{ github.workspace }}/target/debug/cli
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4.154.0'
+          workingDirectory: crates/desk-worker
+          command: deploy --env production
+
+      # IDEA-044: the hub and the A2A Worker bind the page Worker (service PAGE), and it needs neither, so
+      # it goes before them.
+      - name: Deploy the page Worker
+        if: steps.creds.outputs.enabled == 'true'
+        uses: cloudflare/wrangler-action@v3.14.1
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: 'false'
+          HUB_STRIP_BIN: ${{ github.workspace }}/target/debug/cli
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4.154.0'
+          workingDirectory: crates/page-worker
+          command: deploy --env production
+
       # First deploy only: the hub's A2A service binding needs this Worker to exist.
       - name: Deploy the A2A Worker (bootstrap, no THREAD binding)
         if: steps.creds.outputs.enabled == 'true' && steps.a2a.outputs.bootstrap == 'true'
@@ -234,4 +268,19 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: '4.154.0'
           workingDirectory: crates/sketch-worker
+          command: deploy --env production
+
+      # APP-003: the apps cloud tasks built, on an address of their own (laelaps-app, workers.dev). It
+      # binds the desk Worker.
+      - name: Deploy the app Worker
+        if: steps.creds.outputs.enabled == 'true'
+        uses: cloudflare/wrangler-action@v3.14.1
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: 'false'
+          HUB_STRIP_BIN: ${{ github.workspace }}/target/debug/cli
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4.154.0'
+          workingDirectory: crates/app-worker
           command: deploy --env production

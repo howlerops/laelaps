@@ -20,10 +20,18 @@ use crate::workspace_do::{InstanceType, WorkspaceControl};
 
 /// Most hostnames in one egress allowlist (the Workspace DO's own limit).
 pub const EGRESS_LIMIT: usize = 64;
+/// The hosts the outbound handler lets every workspace download from (`READ_ONLY_HOSTS` in
+/// workers/workspace/src/outbound.ts, which decides; a test holds the two together).
+pub const EGRESS_DOWNLOADS: [&str; 4] = [
+    "registry.npmjs.org",
+    "index.crates.io",
+    "static.crates.io",
+    "nsh.dev",
+];
 const NAME_MAX: usize = 64;
 const COLUMNS: &str = "id, org_id, name, status, instance, egress, run_state, queued_at, \
     image_tag, created_at, repos, launch_thread_id, owner_user_id, login_from, borrows_chatgpt, \
-    copies_setup, test_model, credential_check, EXISTS (SELECT 1 FROM workspace_credentials c WHERE c.org_id = workspaces.org_id \
+    copies_setup, test_model, credential_check, fork_from, EXISTS (SELECT 1 FROM workspace_credentials c WHERE c.org_id = workspaces.org_id \
     AND c.workspace_id = workspaces.id AND c.host = 'api.anthropic.com') AS claude_api_key";
 
 fn db_failure(error: DbError) -> ApiError {
@@ -206,6 +214,8 @@ fn to_json(row: &crate::db::Row) -> Value {
         "status": row.get("status"),
         "instance": row.get("instance"),
         "egress": egress,
+        // What every cloud task may download from besides, though its own list doesn't name it.
+        "egress_downloads": EGRESS_DOWNLOADS,
         "run_state": row.get("run_state"),
         "image_tag": row.get("image_tag"),
         "created_at": row.get("created_at"),
@@ -227,6 +237,9 @@ fn to_json(row: &crate::db::Row) -> Value {
         "borrows_chatgpt": super::login::flag(row.get("borrows_chatgpt")),
         // Whether each start also copies that workspace's settings files (M4-008d).
         "copies_setup": super::login::flag(row.get("copies_setup")),
+        // The workspace this one is a fork of (M4-013a): each start copies its project files and
+        // kept tools first. Null: not a fork.
+        "fork_from": row.get("fork_from"),
         // Whether it runs Claude models on a Claude API key bound on api.anthropic.com, and so
         // never on the Claude plan's sign-in (M4-009d).
         "claude_api_key": super::login::flag(row.get("claude_api_key")),
@@ -356,6 +369,7 @@ where
         &super::repos::parse_repos(body.get("repos"))?,
         name,
         workspace_id,
+        crate::ideas::builds::named(body.get("build"))?.map(|(_, number)| number),
     )?;
     if !repos.is_empty() {
         for host in super::repos::GITHUB_HOSTS {
@@ -443,6 +457,11 @@ where
             .iter()
             .any(|(_, binding)| binding.host() == super::claude_key::ANTHROPIC_HOST),
     )?;
+    // M4-013a: a fork of another of the caller's workspaces starts with its files.
+    let fork_from = super::login::parse_fork(body.get("fork_from"))?;
+    if let Some(source) = &fork_from {
+        super::login::owned_fork_source(db, caller, source).await?;
+    }
     // M4-009b: a source with a ChatGPT sign-in lends it too.
     let borrows_chatgpt = login_from.is_some() && logins.is_some_and(|k| k.chatgpt);
     let copies_claude = login_from.is_some() && logins.is_none_or(|k| k.claude);
@@ -531,9 +550,9 @@ where
     db.execute(
         "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, instance, egress, \
          run_state, queued_at, repos, pending_task, login_from, borrows_chatgpt, copies_setup, \
-         public_repos, test_model, credential_check) \
+         public_repos, test_model, credential_check, fork_from) \
          VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'queued', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, \
-         ?, ?, ?, ?, ?, ?)",
+         ?, ?, ?, ?, ?, ?, ?)",
         &[
             workspace_id.into(),
             caller.org_id.as_str().into(),
@@ -549,6 +568,7 @@ where
             Param::Int(i64::from(public_repos)),
             Param::Int(i64::from(test_model)),
             Param::Int(i64::from(credential_check)),
+            fork_from.clone().map_or(Param::Null, Param::Text),
         ],
     )
     .await
@@ -589,6 +609,7 @@ where
                 "login_from": login_from,
                 "borrows_chatgpt": borrows_chatgpt,
                 "copies_setup": copies_setup,
+                "fork_from": fork_from,
             }),
         ),
     )
@@ -615,6 +636,7 @@ where
         borrow_chatgpt: borrows_chatgpt,
         copy_setup: copies_setup,
         moved_to: None,
+        fork_from,
     };
     admit_and_start(
         db, machines, workspace, caller, run, limits, sources, now_ms, request_id,
@@ -646,6 +668,14 @@ where
     if text("status").as_deref() == Some("archived") {
         return Err(ApiError::new(404, "not_found", "no such workspace"));
     }
+    // Its tasks work with its owner's sign-ins, keys and GitHub access, so its owner starts it.
+    if text("owner_user_id").is_some_and(|owner| owner != caller.user_id) {
+        return Err(ApiError::new(
+            403,
+            "forbidden",
+            "only the workspace's owner may start it: it works with that person's own sign-ins and access",
+        ));
+    }
     match text("run_state").as_deref() {
         Some("running") => {
             return Err(ApiError::new(
@@ -672,13 +702,6 @@ where
     // start, from a source they still own.
     let login_from = text("login_from");
     if let Some(source) = &login_from {
-        if text("owner_user_id").as_deref() != Some(caller.user_id.as_str()) {
-            return Err(ApiError::new(
-                403,
-                "forbidden",
-                "only the workspace's owner may start it: it starts with that person's own Claude login",
-            ));
-        }
         super::login::owned_source(db, caller, source)
             .await
             .map_err(|error| ApiError::new(409, "invalid_state", error.message))?;
@@ -687,6 +710,13 @@ where
     let moved_to = crate::images::newer_default(db, &caller.org_id, workspace_id)
         .await?
         .map(|(tag, _)| tag);
+    // A fork copies its source's files again at each start (M4-013a): the owner's to start too.
+    let fork_from = text("fork_from");
+    if let Some(source) = &fork_from {
+        super::login::owned_fork_source(db, caller, source)
+            .await
+            .map_err(|error| ApiError::new(409, "invalid_state", error.message))?;
+    }
     let run = Run {
         workspace_id,
         instance: admission::parse_instance(&text("instance").unwrap_or_default()),
@@ -697,6 +727,7 @@ where
         borrow_chatgpt: login_from.is_some() && super::login::flag(row.get("borrows_chatgpt")),
         copy_setup: login_from.is_some() && super::login::flag(row.get("copies_setup")),
         login_from,
+        fork_from,
     };
     admit_and_start(
         db,
@@ -726,6 +757,8 @@ struct Run<'a> {
     moved_to: Option<String>,
     /// Whether the start also copies its settings files (M4-008d).
     copy_setup: bool,
+    /// The workspace whose files the start copies first (M4-013a), checked by the caller.
+    fork_from: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -764,6 +797,9 @@ where
         }),
         borrow_chatgpt: run.borrow_chatgpt,
         copy_setup: run.copy_setup,
+        fork_from: run.fork_from.as_deref().map(|source| {
+            crate::workspace_do::credential::workspace_object(&caller.org_id, source)
+        }),
     };
     let started = start_runner_with(
         db, machines, workspace, caller, id, options, now_ms, request_id,
@@ -807,6 +843,21 @@ where
             }
             if let Some(tag) = &run.moved_to {
                 crate::workspace_do::credential::moved_image(db, caller, id, tag).await;
+            }
+            if let (Some(source), Some(forked)) = (&run.fork_from, started.start.forked) {
+                // M4-013a: the fork's files came. Ids and a count only.
+                audit::record(
+                    db,
+                    &Event::by(
+                        caller,
+                        "workspace.forked",
+                        "workspace",
+                        id,
+                        request_id,
+                        json!({ "from": source, "dirs": forked.dirs }),
+                    ),
+                )
+                .await?;
             }
             let row = row(db, &caller.org_id, id).await?;
             let mut out = json!({ "workspace": to_json(&row) });
@@ -861,10 +912,47 @@ where
     W: WorkspaceControl,
 {
     caller.require(Role::Admin)?;
-    row(db, &caller.org_id, workspace_id).await?;
+    let found = row(db, &caller.org_id, workspace_id).await?;
+    let already = found.get("status").and_then(Value::as_str) == Some("archived");
+    if archive && !already {
+        // Deleting it deletes its files and the sign-ins saved in it for good, so only the person
+        // whose workspace it is may do that (as only they may start it, #222), and the org owner:
+        // every workspace runs on the org owner's account, so they can remove one that costs them.
+        // One with nobody on record is the org owner's. Other admins get 403.
+        let owner = found.get("owner_user_id").and_then(Value::as_str);
+        if !crate::machines::owner::is_theirs(caller, owner) && caller.role != Role::Owner {
+            return Err(ApiError::new(
+                403,
+                "forbidden",
+                "only the workspace's owner may delete it: its files and saved sign-ins go for good",
+            ));
+        }
+    }
     let stopped = stop_runner(db, machines, workspace, caller, workspace_id, request_id).await?;
     set_run_state(db, workspace_id, "stopped").await?;
-    if archive {
+    // Dec 30 (Jacob: "Delete backups too"): deleting it deletes its sleep backups and its
+    // checkpoints first; if that fails it is not archived, so a second try finishes it. One
+    // archived before this keeps what it has.
+    if archive && !already {
+        let gone =
+            crate::checkpoints::backup::forget_all(db, workspace, &caller.org_id, workspace_id)
+                .await?;
+        audit::record(
+            db,
+            &Event::by(
+                caller,
+                "workspace.archive",
+                "workspace",
+                workspace_id,
+                request_id,
+                json!({
+                    "owner_user_id": found.get("owner_user_id").cloned().unwrap_or(Value::Null),
+                    "backups_deleted": gone.deleted,
+                    "backups_waiting": gone.waiting,
+                }),
+            ),
+        )
+        .await?;
         db.execute(
             "UPDATE workspaces SET status = 'archived', \
              archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
@@ -911,6 +999,18 @@ mod tests {
             parse_egress(Some(&Value::Array(many))).unwrap_err().status,
             400
         );
+    }
+
+    /// What the page shows as allowed is what the outbound handler lets through.
+    #[test]
+    fn the_default_downloads_are_the_outbound_handlers() {
+        let handler = include_str!("../../../../workers/workspace/src/outbound.ts");
+        let (_, rest) = handler
+            .split_once("export const READ_ONLY_HOSTS: readonly string[] = ")
+            .expect("READ_ONLY_HOSTS in outbound.ts");
+        let (list, _) = rest.split_once(';').expect("its end");
+        let hosts: Vec<String> = serde_json::from_str(list).expect("a list of hosts");
+        assert_eq!(hosts, EGRESS_DOWNLOADS);
     }
 
     #[test]

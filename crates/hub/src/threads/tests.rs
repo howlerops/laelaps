@@ -5,8 +5,8 @@ use protocol::tunnel::{Actor, ActorKind, Command, ContentPart, Outcome};
 use protocol::turn_event::{
     Envelope, Event, Interrupt, InterruptKind, InterruptOption, PatchOp, PatchOpKind,
     PermissionOptionKind, ResolvedOutcome, RunError, RunErrorReason, RunFinished, RunOutcome,
-    RunReason, RunStarted, StateDelta, StateScope, StateSnapshot, StopReason, TextMessageEnd,
-    TextMessageStart, format_timestamp,
+    RunReason, RunStarted, StateDelta, StateScope, StateSnapshot, StopReason, TextMessageContent,
+    TextMessageEnd, TextMessageStart, format_timestamp,
 };
 use serde_json::{Value, json};
 
@@ -2987,5 +2987,998 @@ fn agui_resume_maps_payloads_to_outcomes() {
             &json!({"threadId": "th_1", "runId": "local:x", "messages": []})
         )
         .is_err()
+    );
+}
+
+// ---- shared context (CTX-001) --------------------------------------------------------------
+
+fn command_parts(core: &ThreadCore<MemoryStore>) -> Vec<Vec<String>> {
+    core.store()
+        .unacked_commands(10)
+        .expect("commands")
+        .into_iter()
+        .filter_map(|record| match record.command {
+            Command::Dispatch { parts, .. } | Command::Prompt { parts, .. } => Some(
+                parts
+                    .into_iter()
+                    .map(|part| match part {
+                        ContentPart::Text { text } => text,
+                        ContentPart::File { name, .. } => name,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_context_note_goes_before_the_first_command_and_never_into_the_transcript() {
+    // With a prompt at the create.
+    let mut core = core();
+    let mut body = create_body(true);
+    body["prompt"]["parts"][0]["text"] = json!("Fix it");
+    body["context"] = json!("Agreed so far");
+    created(&mut core, body);
+    assert_eq!(
+        command_parts(&core),
+        [[
+            format!("{}Agreed so far", super::core::CONTEXT_NOTE_HEAD),
+            "Fix it".to_owned()
+        ]]
+    );
+    let told: Vec<Envelope> = core.take_appended();
+    let said = told.iter().find_map(|e| match &e.event {
+        Event::UserMessage(message) => Some(message.parts.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        said,
+        Some(vec![ContentPart::Text {
+            text: "Fix it".to_owned()
+        }])
+    );
+
+    // Without one, before the first prompt only.
+    let mut core = ThreadCore::new_in_memory("th_1");
+    let mut body = create_body(false);
+    body["context"] = json!("Agreed so far");
+    created(&mut core, body);
+    core.submit_prompt(&actor("usr_1"), "idk_1", prompt("tk_1", "One"), NOW)
+        .expect("first");
+    append(&mut core, started("tk_1", "run_1"));
+    append(&mut core, success("tk_1", "run_1"));
+    core.submit_prompt(&actor("usr_1"), "idk_2", prompt("tk_2", "Two"), NOW)
+        .expect("second");
+    let parts = command_parts(&core);
+    assert_eq!(
+        parts[0],
+        [
+            format!("{}Agreed so far", super::core::CONTEXT_NOTE_HEAD),
+            "One".to_owned()
+        ]
+    );
+    assert_eq!(parts[1], ["Two"]);
+
+    // A command of the harness's own goes as it is, and the note with the message after it.
+    let mut core = ThreadCore::new_in_memory("th_1");
+    let mut body = create_body(true);
+    body["prompt"]["parts"][0]["text"] = json!("/review");
+    body["context"] = json!("Agreed so far");
+    let task = body["prompt"]["task_id"].as_str().unwrap().to_owned();
+    created(&mut core, body);
+    append(&mut core, started(&task, "run_1"));
+    append(&mut core, success(&task, "run_1"));
+    core.submit_prompt(&actor("usr_1"), "idk_2", prompt("tk_2", "Two"), NOW)
+        .expect("second");
+    let parts = command_parts(&core);
+    assert_eq!(parts[0], ["/review"]);
+    assert_eq!(
+        parts[1],
+        [
+            format!("{}Agreed so far", super::core::CONTEXT_NOTE_HEAD),
+            "Two".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn the_last_message_is_read_only_after_a_run_ends_well_in_a_thread_with_a_note() {
+    let say = |core: &mut ThreadCore<MemoryStore>, id: &str, chunks: usize| {
+        let start = TextMessageStart {
+            message_id: id.to_owned(),
+            role: Default::default(),
+        };
+        append(core, run_event("tk_1", "run_1", start));
+        for n in 0..chunks {
+            let chunk = TextMessageContent {
+                message_id: id.to_owned(),
+                delta: format!("{id}{n} "),
+            };
+            append(core, run_event("tk_1", "run_1", chunk));
+        }
+        let end = TextMessageEnd {
+            message_id: id.to_owned(),
+        };
+        append(core, run_event("tk_1", "run_1", end));
+    };
+    for note in [true, false] {
+        let mut core = ThreadCore::new_in_memory("th_1");
+        let mut body = create_body(false);
+        if note {
+            body["context"] = json!("Agreed so far");
+        }
+        created(&mut core, body);
+        core.submit_prompt(&actor("usr_1"), "idk_1", prompt("tk_1", "One"), NOW)
+            .expect("prompt");
+        append(&mut core, started("tk_1", "run_1"));
+        say(&mut core, "a", 2);
+        // Longer than one page of the log.
+        say(&mut core, "b", 700);
+        core.take_appended();
+        append(&mut core, success("tk_1", "run_1"));
+        let appended = core.take_appended();
+        let last = core.last_message(&appended).expect("read");
+        assert_eq!(core.last_message(&[]).expect("read"), None);
+        if !note {
+            assert_eq!(last, None);
+            continue;
+        }
+        let last = last.expect("a last message");
+        assert_eq!(
+            (last.task_id.as_str(), last.message_id.as_str()),
+            ("tk_1", "b")
+        );
+        assert!(last.text.starts_with("b0 b1 ") && last.text.ends_with("b699 "));
+        assert_eq!(last.text.split_whitespace().count(), 700);
+    }
+}
+
+#[test]
+fn a_create_tried_again_is_the_same_request_whatever_its_note() {
+    let mut core = ThreadCore::new_in_memory("th_1");
+    let path = "/internal/threads/th_1/create";
+    let mut create = |note: Option<&str>| {
+        let mut body = create_body(true);
+        if let Some(note) = note {
+            body["context"] = json!(note);
+        }
+        let request = request("POST", path, "usr_1", Some("idk_1"), body);
+        api::handle(&mut core, &request, NOW)
+    };
+    let first = create(Some("Agreed so far"));
+    assert_eq!(first.status, 201);
+    assert_eq!(create(Some("Agreed since")), first);
+    assert_eq!(create(None), first);
+}
+
+// ---- a run its runner lost (Dec 29) -----------------------------------------------------
+
+fn run_lost(task: &str) -> Envelope {
+    envelope(
+        None,
+        None,
+        protocol::turn_event::Custom {
+            name: protocol::turn_event::Custom::RUN_LOST.to_owned(),
+            value: json!({ "task_id": task }).as_object().cloned().unwrap(),
+        },
+    )
+}
+
+#[test]
+fn a_run_its_restarted_runner_lost_ends_with_a_plain_error_and_the_next_task_starts() {
+    let mut core = core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("start");
+    append(&mut core, started("tk_1", "run_1"));
+    append(&mut core, text_start("tk_1", "run_1"));
+    append(
+        &mut core,
+        run_event(
+            "tk_1",
+            "run_1",
+            protocol::turn_event::ToolCallStart {
+                tool_call_id: "tc_1".to_owned(),
+                title: Some("Bash".to_owned()),
+                kind: None,
+                status: None,
+                locations: None,
+                parent_message_id: None,
+            },
+        ),
+    );
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "second"), NOW)
+        .expect("queue");
+    core.take_appended();
+
+    // A run_lost for another task changes nothing.
+    append(&mut core, run_lost("tk_9"));
+    assert_eq!(
+        types(&mut core).iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+        ["Custom"]
+    );
+
+    append(&mut core, run_lost("tk_1"));
+    let appended = core.take_appended();
+    let names: Vec<&str> = appended.iter().map(|e| e.event.type_name()).collect();
+    assert_eq!(
+        &names[..4],
+        ["Custom", "TextMessageEnd", "ToolCallEnd", "RunError"],
+        "{names:?}"
+    );
+    let Event::RunError(error) = &appended[3].event else {
+        panic!("not a RunError");
+    };
+    assert_eq!(error.code.as_deref(), Some("runner_restarted"));
+    assert!(error.message.contains("Send your message again"));
+    assert_eq!(appended[3].run_id.as_deref(), Some("run_1"));
+    // The queued message starts now.
+    assert!(names[4..].contains(&"UserMessage"), "{names:?}");
+    assert!(matches!(
+        commands(&core).last(),
+        Some(Command::Prompt { task_id, .. } | Command::Dispatch { task_id, .. }) if task_id == "tk_2"
+    ));
+
+    // Said again (a second restart): nothing more.
+    append(&mut core, run_lost("tk_1"));
+    assert_eq!(
+        types(&mut core).iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+        ["Custom"]
+    );
+}
+
+/// An agent that stopped itself waits for the person's word: its thread is not done until then.
+#[test]
+fn a_task_whose_agent_needs_the_person_waits_and_is_done_after_the_next() {
+    let mut core = core();
+    let me = actor("usr_1");
+    let status = |core: &ThreadCore<MemoryStore>| {
+        let row = core.index_row(NOW).expect("row");
+        assert!(row.pending_interrupts.is_empty(), "nothing to approve");
+        row.status
+    };
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "fix it"), NOW)
+        .expect("start");
+    append(&mut core, started("tk_1", "run_1"));
+    let stopped = RunFinished {
+        outcome: RunOutcome::Success {
+            stop_reason: Some(StopReason::NeedsPerson),
+        },
+    };
+    append(&mut core, run_event("tk_1", "run_1", stopped));
+    assert_eq!(status(&core), "waiting");
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "go on"), NOW)
+        .expect("start");
+    assert_eq!(status(&core), "running");
+    append(&mut core, started("tk_2", "run_2"));
+    append(&mut core, success("tk_2", "run_2"));
+    assert_eq!(status(&core), "done");
+}
+
+// ---- a new runner process (Dec 29) ------------------------------------------------------------
+
+fn runner_restarted(machine: &str) -> Envelope {
+    envelope(
+        None,
+        None,
+        protocol::turn_event::Custom {
+            name: protocol::turn_event::Custom::RUNNER_RESTARTED.to_owned(),
+            value: json!({ "machine_id": machine })
+                .as_object()
+                .cloned()
+                .unwrap(),
+        },
+    )
+}
+
+fn hosted_core() -> ThreadCore<MemoryStore> {
+    let mut core = core();
+    let reply = api::handle(
+        &mut core,
+        &request(
+            "POST",
+            "/internal/threads/th_1/init",
+            "usr_1",
+            None,
+            json!({"machine_id": "mch_1", "agent": "claude", "workspace": {"path": "/w"}, "permission_mode": "bypassPermissions"}),
+        ),
+        NOW,
+    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    core
+}
+
+#[test]
+fn a_session_that_a_new_runner_process_opens_again_has_what_the_person_picked() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("start");
+    append(&mut core, started("tk_1", "run_1"));
+    let snapshot = json!({
+        "current_mode_id": "bypassPermissions",
+        "modes": [{ "id": "default", "name": "Ask" }, { "id": "plan", "name": "Plan" }],
+        "config_options": [{ "id": "effort", "name": "Effort", "type": "select",
+            "currentValue": "high", "options": [{ "value": "low", "name": "Low" }] }],
+    });
+    append(
+        &mut core,
+        envelope(
+            None,
+            None,
+            StateSnapshot {
+                scope: StateScope::Session,
+                snapshot: snapshot.as_object().cloned().unwrap(),
+            },
+        ),
+    );
+    let pick = |body: Value| serde_json::from_value(body).expect("a session body");
+    core.session_config("idk_2", pick(json!({ "mode_id": "plan" })), NOW)
+        .expect("a mode");
+    core.session_config("idk_3", pick(json!({ "mode_id": "default" })), NOW)
+        .expect("another");
+    let effort = json!({ "config": { "id": "effort", "value": "low" } });
+    core.session_config("idk_4", pick(effort), NOW)
+        .expect("an option");
+    ack_all(&mut core);
+    append(&mut core, runner_restarted("mch_1"));
+    core.submit_prompt(&me, "idk_5", prompt("tk_2", "again"), NOW)
+        .expect("start");
+    let queued = commands(&core);
+    let [
+        Command::Dispatch {
+            permission_mode, ..
+        },
+        Command::SessionConfig {
+            mode_id: None,
+            config: Some(config),
+            ..
+        },
+    ] = &queued[queued.len() - 2..]
+    else {
+        panic!("{queued:#?}");
+    };
+    assert_eq!(permission_mode, "default", "not what the task began with");
+    assert_eq!(
+        (config.id.as_str(), &config.value),
+        ("effort", &json!("low"))
+    );
+}
+
+fn ack_all(core: &mut ThreadCore<MemoryStore>) {
+    let ids: Vec<u64> = core
+        .store()
+        .unacked_commands(10)
+        .expect("commands")
+        .iter()
+        .map(|c| c.id)
+        .collect();
+    core.ack_commands(&ids).expect("ack");
+}
+
+#[test]
+fn a_new_runner_process_ends_the_open_run_its_machine_lost() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("start");
+    ack_all(&mut core);
+    append(&mut core, started("tk_1", "run_1"));
+    append(&mut core, text_start("tk_1", "run_1"));
+    core.take_appended();
+
+    // Another machine's restart is not this thread's.
+    append(&mut core, runner_restarted("mch_other"));
+    assert_eq!(
+        types(&mut core).iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+        ["Custom"]
+    );
+
+    append(&mut core, runner_restarted("mch_1"));
+    let names: Vec<&str> = core
+        .take_appended()
+        .iter()
+        .map(|e| e.event.type_name())
+        .collect();
+    assert_eq!(names, ["Custom", "TextMessageEnd", "RunError"]);
+}
+
+#[test]
+fn after_a_new_runner_process_the_next_message_is_a_dispatch_once() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("start");
+    ack_all(&mut core);
+    append(&mut core, started("tk_1", "run_1"));
+    append(&mut core, runner_restarted("mch_1"));
+    core.take_appended();
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "again"), NOW + 1)
+        .expect("again");
+    let queued = core.store().unacked_commands(10).expect("commands");
+    let last = queued.last().expect("a command");
+    assert!(
+        matches!(&last.command, Command::Dispatch { task_id, agent, .. } if task_id == "tk_2" && !agent.is_empty()),
+        "{:?}",
+        last.command
+    );
+    ack_all(&mut core);
+    append(&mut core, started("tk_2", "run_2"));
+    append(&mut core, success("tk_2", "run_2"));
+    core.submit_prompt(&me, "idk_3", prompt("tk_3", "then"), NOW + 2)
+        .expect("then");
+    let queued = core.store().unacked_commands(10).expect("commands");
+    assert!(matches!(
+        &queued.last().expect("a command").command,
+        Command::Prompt { .. }
+    ));
+}
+
+#[test]
+fn a_child_dispatched_again_after_a_restart_still_knows_its_parent() {
+    let mut c = core();
+    let create: super::CreateThreadBody = serde_json::from_value(json!({
+        "machine_id": "mch_1", "agent": "claude", "workspace": {"path": "/w"},
+        "prompt": {"task_id": "tk_1", "parts": [{"type": "text", "text": "review it"}]}
+    }))
+    .expect("create body");
+    let parent = json!({"subagent_run_id": "run_sub", "thread_id": "th_parent", "task_id": "tk_p"});
+    c.create_child(
+        super::CreateChildBody {
+            create,
+            parent: parent.as_object().cloned().expect("object"),
+            actor: actor("usr_1"),
+        },
+        NOW,
+    )
+    .expect("child");
+    ack_all(&mut c);
+    append(&mut c, started("tk_1", "run_1"));
+    append(&mut c, runner_restarted("mch_1"));
+    c.take_appended();
+    c.submit_prompt(&actor("usr_1"), "idk_2", prompt("tk_2", "again"), NOW + 1)
+        .expect("again");
+    let queued = c.store().unacked_commands(10).expect("commands");
+    assert!(
+        matches!(
+            &queued.last().expect("a command").command,
+            Command::Dispatch { task_id, parent_thread_id: Some(p), .. } if task_id == "tk_2" && p == "th_parent"
+        ),
+        "{:?}",
+        queued.last().map(|q| &q.command)
+    );
+}
+
+fn session_lost(task: &str) -> Envelope {
+    let mut value = serde_json::Map::new();
+    value.insert("task_id".to_owned(), json!(task));
+    envelope(
+        None,
+        None,
+        protocol::turn_event::Custom {
+            name: protocol::turn_event::Custom::SESSION_LOST.to_owned(),
+            value,
+        },
+    )
+}
+
+fn said(task: &str, run: &str, words: &str) -> Vec<Envelope> {
+    vec![
+        started(task, run),
+        text_start(task, run),
+        run_event(
+            task,
+            run,
+            protocol::turn_event::TextMessageContent {
+                message_id: "m".into(),
+                delta: words.into(),
+            },
+        ),
+        text_end(task, run),
+        success(task, run),
+    ]
+}
+
+#[test]
+fn a_thread_that_names_a_model_starts_with_it_and_keeps_it() {
+    let start = |model: Option<&str>| {
+        let mut core = core();
+        let mut body = json!({
+            "machine_id": "mch_1",
+            "agent": "teumi",
+            "workspace": { "path": "/workspace" },
+            "prompt": { "task_id": "tk_1", "parts": [{ "type": "text", "text": "go" }] },
+        });
+        if let Some(model) = model {
+            body["model"] = json!(model);
+        }
+        let body = serde_json::from_value(body).expect("a body");
+        core.create_thread(&actor("usr_1"), "idk_1", body, NOW)
+            .expect("created");
+        commands(&core)
+    };
+    let plain = start(None);
+    assert!(
+        matches!(plain[..], [Command::Dispatch { .. }]),
+        "{plain:#?}"
+    );
+    // Right behind the dispatch: the runner refuses it for an agent that has no such model.
+    let picked = start(Some("claude-sonnet-5-6"));
+    let [
+        Command::Dispatch { .. },
+        Command::SessionConfig {
+            mode_id: None,
+            config: Some(config),
+            ..
+        },
+    ] = &picked[..]
+    else {
+        panic!("{picked:#?}");
+    };
+    assert_eq!(config.id, "model");
+    assert_eq!(config.value, json!("claude-sonnet-5-6"));
+}
+
+#[test]
+fn a_message_that_goes_again_opens_the_session_as_the_person_picked() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("start");
+    append(&mut core, started("tk_1", "run_1"));
+    let snapshot = json!({
+        "current_mode_id": "bypassPermissions",
+        "modes": [{ "id": "default", "name": "Ask" }],
+        "config_options": [
+            { "id": "model", "name": "Model", "type": "select",
+              "currentValue": "big", "options": [{ "value": "small", "name": "Small" }] },
+            { "id": "effort", "name": "Effort", "type": "select",
+              "currentValue": "high", "options": [{ "value": "low", "name": "Low" }] },
+        ],
+    });
+    append(
+        &mut core,
+        envelope(
+            None,
+            None,
+            StateSnapshot {
+                scope: StateScope::Session,
+                snapshot: snapshot.as_object().cloned().unwrap(),
+            },
+        ),
+    );
+    let pick = |body: Value| serde_json::from_value(body).expect("a session body");
+    core.session_config("idk_2", pick(json!({ "mode_id": "default" })), NOW)
+        .expect("a mode");
+    let model = json!({ "config": { "id": "model", "value": "small" } });
+    core.session_config("idk_m", pick(model), NOW)
+        .expect("a model");
+    let effort = json!({ "config": { "id": "effort", "value": "low" } });
+    core.session_config("idk_3", pick(effort), NOW)
+        .expect("an option");
+    append(&mut core, success("tk_1", "run_1"));
+    core.submit_prompt(&me, "idk_4", prompt("tk_2", "again"), NOW)
+        .expect("start");
+    ack_all(&mut core);
+    append(&mut core, session_lost("tk_2"));
+    let queued = commands(&core);
+    let modes: Vec<&str> = queued
+        .iter()
+        .filter_map(|command| match command {
+            Command::Dispatch {
+                permission_mode, ..
+            } => Some(permission_mode.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        modes.last(),
+        Some(&"default"),
+        "not what the task began with"
+    );
+    let after: Vec<(&str, &Value)> = queued
+        .iter()
+        .rev()
+        .take_while(|command| !matches!(command, Command::Dispatch { .. }))
+        .filter_map(|command| match command {
+            Command::SessionConfig {
+                mode_id: None,
+                config: Some(config),
+                ..
+            } => Some((config.id.as_str(), &config.value)),
+            _ => None,
+        })
+        .collect();
+    assert!(after.contains(&("model", &json!("small"))), "{queued:#?}");
+    assert!(after.contains(&("effort", &json!("low"))), "{queued:#?}");
+}
+
+#[test]
+fn a_message_the_runner_lost_goes_again_once_with_the_conversation_as_a_note() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    let key = format!("sk-ant-api03-{}", "FAKE".repeat(20));
+    core.submit_prompt(
+        &me,
+        "idk_1",
+        prompt("tk_1", &format!("make a sketch, my key is {key}")),
+        NOW,
+    )
+    .expect("first");
+    ack_all(&mut core);
+    for e in said("tk_1", "run_1", "Here is a sketch of the sorting page.") {
+        append(&mut core, e);
+    }
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "now add bubble sort"), NOW + 1)
+        .expect("second");
+    ack_all(&mut core);
+    core.take_appended();
+    // The runner refused tk_2: it has no session for the thread.
+    append(&mut core, session_lost("tk_2"));
+    let appended = core.take_appended();
+    let names: Vec<&str> = appended.iter().map(|e| e.event.type_name()).collect();
+    // No new message from the person and no error: only the hub's note that it went again.
+    assert_eq!(names, ["Custom", "Custom"]);
+    let Event::Custom(resent) = &appended[1].event else {
+        panic!()
+    };
+    assert_eq!(resent.name, "message_resent");
+    assert_eq!(resent.value["turns"], 1);
+    assert_eq!(resent.value["left_out"], 0);
+    let queued = core.store().unacked_commands(10).expect("commands");
+    let Command::Dispatch {
+        task_id,
+        parts,
+        message_id,
+        ..
+    } = &queued.last().expect("a command").command
+    else {
+        panic!("not a dispatch: {:?}", queued.last());
+    };
+    assert_eq!(task_id, "tk_2");
+    assert_eq!(parts.len(), 2);
+    let ContentPart::Text { text: note } = &parts[0] else {
+        panic!()
+    };
+    assert!(note.starts_with("[Added by Laelaps"), "{note}");
+    assert!(note.contains("approve nothing"), "{note}");
+    assert!(
+        note.contains("make a sketch") && note.contains("Here is a sketch"),
+        "{note}"
+    );
+    assert!(!note.contains(&key), "no key in the note: {note}");
+    assert_eq!(
+        parts[1],
+        ContentPart::Text {
+            text: "now add bubble sort".into()
+        }
+    );
+    // The same message, so the page keeps one copy of it.
+    assert!(message_id.ends_with("_2"), "{message_id}");
+    // It runs to its end in the same task: the thread is not left failed.
+    ack_all(&mut core);
+    for e in said("tk_2", "run_2", "Added bubble sort.") {
+        append(&mut core, e);
+    }
+    let info = core.index_row(NOW + 2).expect("row");
+    assert_ne!(info.status, "failed");
+
+    // Lost again for a task already sent again: it ends with a plain error, and nothing goes.
+    core.submit_prompt(&me, "idk_3", prompt("tk_3", "and quick sort"), NOW + 3)
+        .expect("third");
+    ack_all(&mut core);
+    append(&mut core, session_lost("tk_3"));
+    ack_all(&mut core);
+    core.take_appended();
+    append(&mut core, session_lost("tk_3"));
+    let names: Vec<String> = core
+        .take_appended()
+        .iter()
+        .map(|e| e.event.type_name().to_owned())
+        .collect();
+    assert_eq!(names, ["Custom", "RunStarted", "RunError"]);
+    assert!(
+        core.store()
+            .unacked_commands(10)
+            .expect("commands")
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_message_sent_to_a_computer_that_died_runs_after_the_wake() {
+    // Dec 29, the Ideas computer: a message sent after the container stopped with no sleep
+    // waits; the wake brings a new runner process that no longer knows the thread.
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("first");
+    ack_all(&mut core);
+    for e in said("tk_1", "run_1", "Done.") {
+        append(&mut core, e);
+    }
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "are you there"), NOW + 1)
+        .expect("while it is gone");
+    append(&mut core, runner_restarted("mch_1"));
+    ack_all(&mut core);
+    core.take_appended();
+    append(&mut core, session_lost("tk_2"));
+    let queued = core.store().unacked_commands(10).expect("commands");
+    assert!(matches!(
+        &queued.last().expect("a command").command,
+        Command::Dispatch { task_id, .. } if task_id == "tk_2"
+    ));
+    ack_all(&mut core);
+    for e in said("tk_2", "run_2", "I am here.") {
+        append(&mut core, e);
+    }
+    assert_eq!(core.index_row(NOW + 2).expect("row").status, "done");
+}
+
+#[test]
+fn a_task_that_already_ran_is_never_sent_twice() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("first");
+    ack_all(&mut core);
+    for e in said("tk_1", "run_1", "Done.") {
+        append(&mut core, e);
+    }
+    core.take_appended();
+    append(&mut core, session_lost("tk_1"));
+    let names: Vec<&str> = core
+        .take_appended()
+        .iter()
+        .map(|e| e.event.type_name())
+        .collect();
+    assert_eq!(names, ["Custom"]);
+    assert!(
+        core.store()
+            .unacked_commands(10)
+            .expect("commands")
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_note_keeps_the_newest_turns_and_says_how_many_it_left_out() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    let long = "word ".repeat(1_000);
+    for n in 1..=5 {
+        let task = format!("tk_{n}");
+        core.submit_prompt(
+            &me,
+            &format!("idk_{n}"),
+            prompt(&task, &format!("question {n}")),
+            NOW + n,
+        )
+        .expect("ask");
+        ack_all(&mut core);
+        for e in said(&task, &format!("run_{n}"), &format!("answer {n} {long}")) {
+            append(&mut core, e);
+        }
+    }
+    core.submit_prompt(&me, "idk_6", prompt("tk_6", "the last"), NOW + 6)
+        .expect("last");
+    ack_all(&mut core);
+    append(&mut core, session_lost("tk_6"));
+    let queued = core.store().unacked_commands(10).expect("commands");
+    let Command::Dispatch { parts, .. } = &queued.last().expect("a command").command else {
+        panic!()
+    };
+    let ContentPart::Text { text: note } = &parts[0] else {
+        panic!()
+    };
+    assert!(note.len() < 13_500, "{}", note.len());
+    assert!(
+        note.contains("question 5") && !note.contains("question 1"),
+        "{note}"
+    );
+    assert!(note.contains("older turns are left out"), "{note}");
+}
+
+#[test]
+fn a_new_runner_process_ends_a_task_it_took_and_never_started() {
+    let mut core = hosted_core();
+    core.submit_prompt(&actor("usr_1"), "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("start");
+    ack_all(&mut core);
+    core.take_appended();
+    append(&mut core, runner_restarted("mch_1"));
+    let appended = core.take_appended();
+    let names: Vec<&str> = appended.iter().map(|e| e.event.type_name()).collect();
+    assert_eq!(names, ["Custom", "RunStarted", "RunError"]);
+    let Event::RunError(error) = &appended[2].event else {
+        panic!("not a RunError");
+    };
+    assert_eq!(error.code.as_deref(), Some("runner_restarted"));
+}
+
+#[test]
+fn a_message_that_wakes_a_sleeping_workspace_is_not_counted_as_lost() {
+    // The Dec 27 wake: the message waits for the runner, and the new runner process's hello
+    // comes first. The message has not been taken, so it must still run.
+    let mut core = hosted_core();
+    core.submit_prompt(&actor("usr_1"), "idk_1", prompt("tk_1", "wake up"), NOW)
+        .expect("start");
+    core.take_appended();
+    append(&mut core, runner_restarted("mch_1"));
+    assert_eq!(
+        types(&mut core).iter().map(|(_, t)| *t).collect::<Vec<_>>(),
+        ["Custom"]
+    );
+    assert_eq!(
+        core.store().unacked_commands(10).expect("commands").len(),
+        1
+    );
+    // It runs to its end as usual.
+    ack_all(&mut core);
+    append(&mut core, started("tk_1", "run_1"));
+    append(&mut core, success("tk_1", "run_1"));
+}
+
+/// The dispatches queued for `task`, in order: (permission mode, `again`, the first part's text).
+fn dispatches_of(core: &ThreadCore<MemoryStore>, task: &str) -> Vec<(String, bool, String)> {
+    core.store()
+        .unacked_commands(50)
+        .expect("commands")
+        .into_iter()
+        .filter_map(|row| match row.command {
+            Command::Dispatch {
+                task_id,
+                permission_mode,
+                again,
+                parts,
+                ..
+            } if task_id == task => {
+                let first = match parts.first() {
+                    Some(ContentPart::Text { text }) => text.clone(),
+                    _ => String::new(),
+                };
+                Some((permission_mode, again, first))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn after_a_restart_with_no_record_of_the_thread_the_message_runs_once_with_the_note_as_picked() {
+    // Dec 29: a lost computer comes back with only its files. The hub's dispatch after the
+    // restart says so, the runner refuses it as unknown, and the message goes once more, in the
+    // same task, with the earlier turns as a note and the mode the person picked.
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "make a sketch"), NOW)
+        .expect("first");
+    ack_all(&mut core);
+    for e in said("tk_1", "run_1", "Here is a sketch of the sorting page.") {
+        append(&mut core, e);
+    }
+    let snapshot = json!({
+        "current_mode_id": "bypassPermissions",
+        "modes": [{ "id": "default", "name": "Ask" }],
+    });
+    append(
+        &mut core,
+        envelope(
+            None,
+            None,
+            StateSnapshot {
+                scope: StateScope::Session,
+                snapshot: snapshot.as_object().cloned().unwrap(),
+            },
+        ),
+    );
+    let pick = serde_json::from_value(json!({ "mode_id": "default" })).expect("a body");
+    core.session_config("idk_m", pick, NOW).expect("a mode");
+    ack_all(&mut core);
+    append(&mut core, runner_restarted("mch_1"));
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "now add bubble sort"), NOW + 1)
+        .expect("second");
+    assert_eq!(
+        dispatches_of(&core, "tk_2"),
+        [("default".to_owned(), true, "now add bubble sort".to_owned())],
+        "sent again after the restart, marked, as picked"
+    );
+    ack_all(&mut core);
+    core.take_appended();
+    // The runner had no record of the thread and refused the dispatch.
+    append(&mut core, session_lost("tk_2"));
+    let appended = core.take_appended();
+    let names: Vec<&str> = appended
+        .iter()
+        .filter_map(|e| match &e.event {
+            Event::Custom(custom) => Some(custom.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, ["session_lost", "message_resent"]);
+    let sent = dispatches_of(&core, "tk_2");
+    let [(mode, again, note)] = &sent[..] else {
+        panic!("one resend: {sent:#?}");
+    };
+    assert_eq!((mode.as_str(), *again), ("default", false));
+    assert!(note.starts_with("[Added by Laelaps"), "{note}");
+    assert!(note.contains("Here is a sketch"), "{note}");
+    assert!(
+        matches!(core.store().get_task("tk_2").expect("read"), Some(t) if t.status == super::TaskStatus::Running),
+        "the same task runs"
+    );
+    // A second refusal sends nothing more.
+    ack_all(&mut core);
+    append(&mut core, session_lost("tk_2"));
+    assert!(dispatches_of(&core, "tk_2").is_empty(), "sent once");
+}
+
+#[test]
+fn after_a_restart_a_runner_that_kept_the_thread_gets_the_message_once_with_no_note() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("first");
+    ack_all(&mut core);
+    for e in said("tk_1", "run_1", "done") {
+        append(&mut core, e);
+    }
+    append(&mut core, runner_restarted("mch_1"));
+    core.submit_prompt(&me, "idk_2", prompt("tk_2", "go on"), NOW + 1)
+        .expect("second");
+    ack_all(&mut core);
+    core.take_appended();
+    // The runner carried on: the run starts and ends as any other.
+    for e in said("tk_2", "run_2", "carried on") {
+        append(&mut core, e);
+    }
+    let names: Vec<String> = core
+        .take_appended()
+        .iter()
+        .filter_map(|e| match &e.event {
+            Event::Custom(custom) => Some(custom.name.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !names
+            .iter()
+            .any(|n| n == "message_resent" || n == "session_lost"),
+        "{names:?}"
+    );
+    assert!(
+        dispatches_of(&core, "tk_2").is_empty(),
+        "nothing sent again"
+    );
+}
+
+#[test]
+fn a_new_threads_first_message_is_never_marked_as_sent_again() {
+    let mut core = hosted_core();
+    let me = actor("usr_1");
+    core.submit_prompt(&me, "idk_1", prompt("tk_1", "first"), NOW)
+        .expect("first");
+    assert!(
+        dispatches_of(&core, "tk_1")
+            .iter()
+            .all(|(_, again, _)| !again),
+        "{:#?}",
+        dispatches_of(&core, "tk_1")
+    );
+    let mut c = self::core();
+    let body: super::CreateThreadBody = serde_json::from_value(json!({
+        "machine_id": "mch_1", "agent": "claude", "workspace": {"path": "/w"},
+        "prompt": {"task_id": "tk_1", "parts": [{"type": "text", "text": "start"}]}
+    }))
+    .expect("create body");
+    c.create_thread(&actor("usr_1"), "idk_create", body, NOW)
+        .expect("create");
+    assert_eq!(
+        dispatches_of(&c, "tk_1")
+            .iter()
+            .map(|(_, again, _)| *again)
+            .collect::<Vec<_>>(),
+        [false]
     );
 }

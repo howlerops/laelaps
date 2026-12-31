@@ -14,6 +14,7 @@
 //! | `POST /v1/threads/{id}/prompts`                      | same                      |
 //! | `GET  /v1/threads/{id}/pending`                      | same                      |
 //! | `DELETE /v1/threads/{id}/pending/{task_id}`          | same                      |
+//! | `POST /v1/threads/{id}/pending/{task_id}/now`        | same                      |
 //! | `POST /v1/threads/{id}/interrupts/{interrupt_id}`    | same                      |
 //! | `POST /v1/threads/{id}/cancel`                       | same                      |
 //! | `POST /v1/threads/{id}/session`                      | member, `Idempotency-Key`; §5.5a (M2-008b), see `session_config` |
@@ -83,6 +84,10 @@ pub fn thread_routes() -> Router<AppState> {
         .route("/v1/threads/{thread_id}/pending", get(forward))
         .route("/v1/threads/{thread_id}/export", get(forward))
         .route("/v1/threads/{thread_id}/pending/{task_id}", delete(forward))
+        .route(
+            "/v1/threads/{thread_id}/pending/{task_id}/now",
+            post(forward),
+        )
         .route(
             "/v1/threads/{thread_id}/interrupts/{interrupt_id}",
             post(forward),
@@ -285,7 +290,7 @@ async fn create_inner(env: &Env, req: Request) -> Result<Response, ApiError> {
     let bytes = axum::body::to_bytes(body, MAX_CREATE_BYTES)
         .await
         .map_err(|_| ApiError::invalid_request("request body is too large or unreadable"))?;
-    let value: Value = serde_json::from_slice(&bytes)
+    let mut value: Value = serde_json::from_slice(&bytes)
         .map_err(|error| ApiError::invalid_request(format!("body is not JSON: {error}")))?;
 
     let database = env
@@ -305,25 +310,28 @@ async fn create_inner(env: &Env, req: Request) -> Result<Response, ApiError> {
         .get(REQUEST_ID_HEADER)
         .and_then(|value| value.to_str().ok());
     let request_id = request_id(request_id_header, worker::Date::now().as_millis());
-    let machine_id = value.get("machine_id").and_then(Value::as_str);
-    let machine_id = machine_id
+    let machine_id = value
+        .get("machine_id")
+        .and_then(Value::as_str)
         .filter(|id| is_valid_id(id))
-        .ok_or_else(|| ApiError::invalid_request("machine_id is required"))?
-        .to_owned();
-    let machine_id = machine_id.as_str();
+        .map(str::to_owned)
+        .ok_or_else(|| ApiError::invalid_request("machine_id is required"))?;
+    // CTX-001: a client's own `context` is dropped.
+    let mut changed = value
+        .as_object_mut()
+        .is_some_and(|body| body.remove("context").is_some());
     // M4-014a: a cloud workspace's thread that names no mode gets its workspace's.
-    let mut value = value;
-    let mut bytes = bytes;
     if value.get("permission_mode").is_none_or(Value::is_null)
-        && let Some(mode) =
-            crate::workspaces::no_questions::default_for_machine(&db, &principal.org_id, machine_id)
-                .await?
+        && let Some(mode) = crate::workspaces::no_questions::default_for_machine(
+            &db,
+            &principal.org_id,
+            &machine_id,
+        )
+        .await?
         && let Some(object) = value.as_object_mut()
     {
         object.insert("permission_mode".to_owned(), Value::from(mode));
-        bytes = serde_json::to_vec(&value)
-            .map_err(|error| ApiError::internal(error.to_string()))?
-            .into();
+        changed = true;
     }
     // M2B-013: an unknown spawn mode, or one the machine did not advertise, is refused before
     // anything is mapped, audited or created; then the thread is mapped to the caller's org
@@ -332,12 +340,41 @@ async fn create_inner(env: &Env, req: Request) -> Result<Response, ApiError> {
         &db,
         &principal,
         &thread_id,
-        machine_id,
+        &machine_id,
         &value,
         policy.action.unwrap_or("thread.create"),
         &request_id,
     )
     .await?;
+    // CTX-001: a cloud workspace's task starts with what is kept for its repos. A failure here
+    // never stops the task.
+    if machine_id.starts_with(crate::context::SANDBOX_PREFIX)
+        && crate::context::on(env, dev_fixtures(env))
+    {
+        let ask = serde_json::json!({
+            "op": "note",
+            "org_id": principal.org_id,
+            "thread_id": thread_id,
+            "machine_id": machine_id,
+        });
+        match crate::context::routes::ask(env, &ask).await {
+            Ok(mut answer) if answer["context"].is_string() => {
+                value["context"] = answer["context"].take();
+                changed = true;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                worker::console_error!("thread {thread_id}: context note: {}", error.message);
+            }
+        }
+    }
+    let bytes = if changed {
+        serde_json::to_vec(&value)
+            .map_err(|error| ApiError::internal(error.to_string()))?
+            .into()
+    } else {
+        bytes
+    };
 
     let actor_json = serde_json::to_string(&principal.actor())
         .map_err(|error| ApiError::internal(error.to_string()))?;

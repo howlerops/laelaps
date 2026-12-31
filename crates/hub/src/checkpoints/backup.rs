@@ -9,8 +9,8 @@ use crate::db::{Db, DbError, Param, Role, Row, int, text};
 use crate::threads::ApiError;
 use crate::workspace_do::credential::{SANDBOX_KIND, sandbox_machine_id};
 use crate::workspace_do::{
-    BackupHandle, BackupRequest, DeleteBackupRequest, ErrorCode, ExecRequest, RestoreBackupRequest,
-    WorkspaceControl, WorkspaceError,
+    BackupHandle, BackupRequest, DeleteBackupRequest, ErrorCode, ExecRequest, FORGET_BATCH,
+    ForgetRequest, ForgetResponse, RestoreBackupRequest, WorkspaceControl, WorkspaceError,
 };
 
 /// Unnamed (turn) checkpoints kept per workspace; older ones lose their backup and their row.
@@ -469,6 +469,68 @@ pub async fn prune(
     }
 }
 
+/// Dec 30 (Jacob: "Delete backups too"): the workspace is being deleted. Asks its DO to delete
+/// its own sleep backups and every checkpoint backup of it, then forgets the checkpoints' rows.
+/// An error leaves the rows, so the workspace is not archived with them left; a backup the DO
+/// cannot delete now it keeps and tries again on its own (counted in `waiting`).
+pub async fn forget_all(
+    db: &impl Db,
+    workspace: &impl WorkspaceControl,
+    org_id: &str,
+    workspace_id: &str,
+) -> Result<ForgetResponse, ApiError> {
+    let mut total = ForgetResponse::default();
+    // A checkpoint whose backup finished as the workspace stopped may land its row after the
+    // first look, so look again until none is left (the DO now refuses to start or back up).
+    for round in 0..3 {
+        let rows = db
+            .query(
+                "SELECT id, handle FROM checkpoints WHERE org_id = ? AND workspace_id = ? \
+                 ORDER BY created_at, rowid",
+                &[org_id.into(), workspace_id.into()],
+            )
+            .await
+            .map_err(db_failure)?;
+        if rows.is_empty() && round > 0 {
+            break;
+        }
+        let mut found: Vec<(String, Option<BackupHandle>)> = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let Ok(id) = text(row, "id") else { continue };
+            // A row whose handle cannot be read has no backup to delete.
+            found.push((id, handle_of(row).ok()));
+        }
+        let handles: Vec<BackupHandle> = found.iter().filter_map(|(_, h)| h.clone()).collect();
+        let mut batches: Vec<&[BackupHandle]> = handles.chunks(FORGET_BATCH).collect();
+        if batches.is_empty() {
+            batches.push(&[]);
+        }
+        for batch in batches {
+            let done = workspace
+                .forget(ForgetRequest {
+                    also: batch.to_vec(),
+                })
+                .await
+                .map_err(workspace_failure)?;
+            total.deleted += done.deleted;
+            // The DO's queue holds every backup still waiting, so its last answer counts them.
+            total.waiting = done.waiting;
+        }
+        for (id, _) in &found {
+            db.execute(
+                "DELETE FROM checkpoints WHERE org_id = ? AND workspace_id = ? AND id = ?",
+                &[org_id.into(), workspace_id.into(), id.as_str().into()],
+            )
+            .await
+            .map_err(db_failure)?;
+        }
+        if rows.is_empty() {
+            break;
+        }
+    }
+    Ok(total)
+}
+
 async fn load(
     db: &impl Db,
     org_id: &str,
@@ -486,6 +548,27 @@ async fn load(
         .map_err(db_failure)?
         .into_iter()
         .next())
+}
+
+/// The newest checkpoint of `workspace_id`'s /workspace, named or not (Dec 29): what a wake of a
+/// container that stopped on its own restores. `None` when there is none, or it cannot be read.
+pub async fn newest(
+    db: &impl Db,
+    org_id: &str,
+    workspace_id: &str,
+) -> Option<crate::workspace_do::NewestCheckpoint> {
+    let rows = db
+        .query(
+            "SELECT handle, created_at FROM checkpoints WHERE org_id = ? AND workspace_id = ? \
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            &[org_id.into(), workspace_id.into()],
+        )
+        .await
+        .ok()?;
+    let row = rows.first()?;
+    let handle = handle_of(row).ok()?;
+    let at = text(row, "created_at").ok()?;
+    (handle.dir == WORKSPACE_DIR).then_some(crate::workspace_do::NewestCheckpoint { handle, at })
 }
 
 fn handle_of(row: &Row) -> Result<BackupHandle, ApiError> {

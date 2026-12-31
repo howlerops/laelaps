@@ -13,11 +13,13 @@
 // POST /photo {token, thread, text}           -> {status}   (a PNG, then a prompt with it)
 // POST /log   {token, thread}                 -> {events}
 // POST /serve {machine_id, credential}        -> {}         (`sm rc` with a scripted Teumi, IDEA-005)
+// POST /slow  {path, ms}                      -> {base}     (the hub, whose answers to a GET of `path`, a pattern, come `ms` later)
 // Loopback only, and only for the tests: never part of the app or the hub.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -144,7 +146,33 @@ async function log({ token, thread }) {
   return { events };
 }
 
-const routes = { "/start": start, "/ask": ({ line }) => ask(line), "/photo": photo, "/log": log, "/serve": serve };
+/** Everything goes to the hub and back as it is, its WebSockets too; only what `path` matches is held. */
+function slow({ path, ms }) {
+  const hub = new URL(BASE);
+  const held = new RegExp(path);
+  const proxy = createServer((req, res) => {
+    const up = request({ host: hub.hostname, port: hub.port, path: req.url, method: req.method, headers: req.headers }, (reply) => {
+      const pass = () => (res.writeHead(reply.statusCode, reply.headers), reply.pipe(res));
+      if (req.method === "GET" && held.test(req.url)) setTimeout(pass, ms);
+      else pass();
+    });
+    up.on("error", () => res.destroy());
+    req.pipe(up);
+  });
+  proxy.on("upgrade", (req, socket, head) => {
+    const up = connect(Number(hub.port), hub.hostname, () => {
+      const headers = Object.entries(req.headers).map(([name, value]) => `${name}: ${value}`);
+      up.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers.join("\r\n")}\r\n\r\n`);
+      up.write(head);
+      up.pipe(socket).pipe(up);
+    });
+    up.on("error", () => socket.destroy());
+    socket.on("error", () => up.destroy());
+  });
+  return new Promise((resolve) => proxy.listen(0, "127.0.0.1", () => resolve({ base: `http://127.0.0.1:${proxy.address().port}` })));
+}
+
+const routes = { "/start": start, "/ask": ({ line }) => ask(line), "/photo": photo, "/log": log, "/serve": serve, "/slow": slow };
 
 const server = createServer(async (req, res) => {
   // The browser run's page is on nsh's dev server, another loopback origin.

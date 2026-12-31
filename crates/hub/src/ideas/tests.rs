@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use super::*;
 use crate::auth::test_db::{Fake, T0, block_on, seed_org};
 
-fn map(value: Value) -> Map<String, Value> {
+pub(super) fn map(value: Value) -> Map<String, Value> {
     value.as_object().expect("an object").clone()
 }
 
@@ -205,7 +205,7 @@ fn a_save_answers_its_own_words_even_when_another_follows_at_once() {
     let w = World::new();
     let ann = writer(&w.db, &w.ann, T0 + 1);
     assert!(
-        block_on(ann.add(&w.idea, 1, "A factory", "Ann's words.", None))
+        block_on(ann.add(&w.idea, 1, "A factory", "Ann's words.", By::default()))
             .expect("add")
             .is_some()
     );
@@ -260,7 +260,7 @@ fn a_create_that_stopped_half_way_is_not_listed_and_its_retry_finishes_it() {
     assert_eq!(all["ideas"].as_array().map(Vec::len), Some(1));
     let ann = writer(&w.db, &w.ann, T0);
     assert!(
-        block_on(ann.add("idea_half", 0, "Half", "", None))
+        block_on(ann.add("idea_half", 0, "Half", "", By::default()))
             .expect("add")
             .is_some()
     );
@@ -462,7 +462,7 @@ fn an_idea_deleted_for_good_takes_every_wording_with_it_and_does_not_come_back()
     }
     // Nor does a save that was under way when it went.
     assert_eq!(
-        block_on(ann.add(&w.idea, 2, "A", "Back?", None)).expect("add"),
+        block_on(ann.add(&w.idea, 2, "A", "Back?", By::default())).expect("add"),
         None
     );
     block_on(ann.set_aside(&w.idea, 1, "A", "Back?")).expect_err("set aside");
@@ -525,7 +525,7 @@ fn the_lists_go_on_past_one_answer() {
     let ann = writer(&w.db, &w.ann, T0);
     for base in 1..=PAGE as i64 {
         assert!(
-            block_on(ann.add(&w.idea, base, "t", "b", None))
+            block_on(ann.add(&w.idea, base, "t", "b", By::default()))
                 .expect("add")
                 .is_some()
         );
@@ -763,7 +763,7 @@ fn a_talks_row_never_changes_but_to_lose_its_words() {
 }
 
 /// A task of `by`'s about the world's idea.
-fn task(w: &World, by: &Principal, thread_id: &str) {
+pub(super) fn task(w: &World, by: &Principal, thread_id: &str) {
     w.db.exec(&format!(
         "INSERT INTO idea_threads (thread_id, idea_id, user_id, created_at_ms) \
          VALUES ('{thread_id}', '{}', '{}', {T0});",
@@ -772,7 +772,12 @@ fn task(w: &World, by: &Principal, thread_id: &str) {
 }
 
 /// What a tool of a task answers the agent.
-fn tool(w: &World, thread_id: &str, name: &str, args: Value) -> Result<String, ApiError> {
+pub(super) fn tool(
+    w: &World,
+    thread_id: &str,
+    name: &str,
+    args: Value,
+) -> Result<String, ApiError> {
     let grant = block_on(agent::grant(&w.db, "org_1", thread_id))?;
     let call = agent::Call {
         name,
@@ -1007,6 +1012,70 @@ fn an_agent_saves_over_the_newest_page_only_and_the_page_says_it_did() {
     assert_eq!(w.now()["by"].get("agent"), None);
 }
 
+/// IDEA-044: somebody writes on while the agent is at work. Its words go in beside theirs.
+#[test]
+fn what_an_agent_wrote_goes_in_beside_what_people_wrote_meanwhile() {
+    let w = World::new();
+    let page = "# Inbox\n\nIt reads mail.\n\n## Who\n\nMy sister.\n";
+    kept(w.save(&w.ann, T0 + 1, over(1, "Inbox", page)));
+    task(&w, &w.ann, "th_1");
+    let save = |args: Value| tool(&w, "th_1", "idea_save_page", args);
+    tool(&w, "th_1", "idea_read", json!({})).expect("read");
+
+    let bens = page.replace("My sister.", "My sister, and her shop.");
+    kept(w.save(&w.ben, T0 + 2, over(2, "Mail, sorted", &bens)));
+    let its = page.replace("It reads mail.", "It reads mail every hour.");
+    let said = save(json!({ "base": 2, "title": "Inbox, hourly", "body": its })).expect("beside");
+    assert!(said.contains("version 4"), "{said}");
+    let now = w.now();
+    let both = bens.replace("It reads mail.", "It reads mail every hour.");
+    assert_eq!(now["body"], both);
+    assert_eq!(
+        now["title"], "Mail, sorted",
+        "who changed the title keeps it"
+    );
+    assert_eq!(now["by"]["agent"], "teumi");
+    assert_eq!(
+        w.words_of(&w.versions()[1]["id"]),
+        bens,
+        "and Ben's version stays"
+    );
+
+    // It has not read that page, so it can't write over it by its number.
+    let blind = save(json!({ "base": 4, "body": "Mine." })).expect_err("not read");
+    assert_eq!(blind.status, 409);
+    // The same line, reworded by both: it is told to read again, and nothing of its is kept.
+    let again = page.replace("My sister.", "Nobody yet.");
+    let refused = save(json!({ "base": 2, "body": again })).expect_err("the same line");
+    assert_eq!((refused.status, refused.code), (409, "conflict"));
+    assert_eq!(w.now()["body"], both);
+    assert_eq!(w.versions().len(), 4);
+
+    // Words that somebody deleted don't come back through it.
+    let second = w.versions()[2]["id"].as_str().expect("id").to_owned();
+    block_on(writer(&w.db, &w.ann, T0 + 3).delete_version(&w.idea, &second)).expect("delete");
+    let from_gone = page.replace("It reads mail.", "It reads all mail.");
+    assert!(save(json!({ "base": 2, "body": from_gone })).is_err());
+}
+
+#[test]
+fn a_version_says_who_wrote_it_together() {
+    let w = World::new();
+    let with = json!([{ "id": "usr_ben", "name": "Name usr_ben" }]);
+    let body = over(1, "A factory", "Ann's words, and Ben's.");
+    let saved = kept(
+        block_on(writer(&w.db, &w.ann, T0 + 1).save_with(&w.idea, Some(&with.to_string()), &body))
+            .expect("save"),
+    );
+    assert_eq!(saved["by"]["id"], "usr_ann");
+    assert_eq!(saved["by"]["with"], with);
+    assert_eq!(w.versions()[0]["by"]["with"], with);
+    assert_eq!(w.versions()[1]["by"].get("with"), None);
+    let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.save' \
+         AND detail_json LIKE '%usr_ben%' AND detail_json NOT LIKE '%Name%'";
+    assert_eq!(w.db.count(audited), 1);
+}
+
 #[test]
 fn an_agent_never_empties_a_page_or_names_another() {
     let w = World::new();
@@ -1036,7 +1105,7 @@ fn an_agent_never_empties_a_page_or_names_another() {
 
 /// The Thread DOs of the asks: what they were sent, and the tasks there are.
 #[derive(Default)]
-struct Tasks {
+pub(super) struct Tasks {
     sent: std::cell::RefCell<Vec<(&'static str, String, Value)>>,
     /// Threads that exist, with the keys they have seen.
     live: std::cell::RefCell<std::collections::BTreeMap<String, Vec<String>>>,
@@ -1044,7 +1113,7 @@ struct Tasks {
 }
 
 impl Tasks {
-    fn take(&self) -> Vec<(&'static str, String, Value)> {
+    pub(super) fn take(&self) -> Vec<(&'static str, String, Value)> {
         std::mem::take(&mut self.sent.borrow_mut())
     }
 }
@@ -1107,7 +1176,7 @@ impl crate::a2a::Threads for Tasks {
 }
 
 /// A computer of `owner`'s that runs `agents`.
-fn computer(w: &World, owner: &Principal, id: &str, presence: &str, agents: &str) {
+pub(super) fn computer(w: &World, owner: &Principal, id: &str, presence: &str, agents: &str) {
     w.db.exec(&format!(
         "INSERT INTO machines (id, org_id, name, kind, credential_hash, presence, capabilities, \
          origin, approved_by_user_id) VALUES ('{id}', '{}', 'Mac {id}', 'local', '{}', \
@@ -1118,7 +1187,16 @@ fn computer(w: &World, owner: &Principal, id: &str, presence: &str, agents: &str
     ));
 }
 
-fn links() -> Result<files::Links, ApiError> {
+/// No question of these tests goes to the cloud ([`super::cloud_tests`] has those).
+struct NoCloud;
+
+impl cloud::Clouds for NoCloud {
+    async fn up(&self, _: &cloud::Wants) -> Result<String, ApiError> {
+        unreachable!("nobody asked for the cloud")
+    }
+}
+
+pub(super) fn links() -> Result<files::Links, ApiError> {
     let key = files::link_key(b"an attachment key of 32 bytes or more");
     files::Links::new(&key, "https://hub.test".to_owned(), T0)
 }
@@ -1130,11 +1208,11 @@ fn ask(
     key: &str,
     body: Value,
 ) -> Result<Value, ApiError> {
-    block_on(writer(&w.db, by, T0 + 5).ask(tasks, links, &w.idea, Some(key), &map(body)))
+    block_on(writer(&w.db, by, T0 + 5).ask(tasks, &NoCloud, links, &w.idea, Some(key), &map(body)))
 }
 
 /// The two parts of what was sent: the question, and what the hub added.
-fn parts(sent: &(&'static str, String, Value)) -> (String, String) {
+pub(super) fn parts(sent: &(&'static str, String, Value)) -> (String, String) {
     let prompt = if sent.0 == "create" {
         &sent.2["prompt"]
     } else {
@@ -1152,28 +1230,31 @@ fn parts(sent: &(&'static str, String, Value)) -> (String, String) {
     (part(0), part(1))
 }
 
+/// A file on the idea, by its name; answers its id.
+fn add_file(
+    w: &World,
+    blobs: &crate::attachments::store::MemoryBlobs,
+    name: &str,
+    mime: &str,
+) -> String {
+    let file = files::Upload {
+        name,
+        mime_type: mime,
+        bytes: b"bytes".to_vec(),
+    };
+    let writer = writer(&w.db, &w.ann, T0);
+    let links = links().expect("links");
+    let key = crate::auth::token::hash_token(name);
+    let made = block_on(writer.add_file(blobs, &links, &w.idea, Some(&key), file));
+    made.expect("add")["id"].as_str().expect("id").to_owned()
+}
+
 #[test]
 fn a_question_takes_the_files_that_were_picked_and_no_others() {
     let w = World::new();
     let tasks = Tasks::default();
     let blobs = crate::attachments::store::MemoryBlobs::new();
-    let add = |name: &str, mime: &str| {
-        let file = files::Upload {
-            name,
-            mime_type: mime,
-            bytes: b"bytes".to_vec(),
-        };
-        let writer = writer(&w.db, &w.ann, T0);
-        let links = links().expect("links");
-        let made = block_on(writer.add_file(
-            &blobs,
-            &links,
-            &w.idea,
-            Some(&crate::auth::token::hash_token(name)),
-            file,
-        ));
-        made.expect("add")["id"].as_str().expect("id").to_owned()
-    };
+    let add = |name: &str, mime: &str| add_file(&w, &blobs, name, mime);
     let (plan, memo) = (
         add("plan.pdf", "application/pdf"),
         add("memo.m4a", "audio/mp4"),
@@ -1207,9 +1288,13 @@ fn a_question_takes_the_files_that_were_picked_and_no_others() {
     serde_json::from_value::<Vec<protocol::tunnel::ContentPart>>(sent_parts.clone())
         .expect("parts");
     let (_, added) = parts(&sent[0]);
-    assert!(added.contains(
-        "Files on the idea, the newest first: \"Our \\\"shed\\\".jpg\", \"memo.m4a\", \"plan.pdf\"."
-    ));
+    assert!(
+        added.contains(
+            "Files on the idea, the newest first: \"Our \\\"shed\\\".jpg\", \"plan.pdf\"."
+        )
+    );
+    // It asks for none that nobody can give it.
+    assert!(added.contains("that you can't open, and nobody can give you: \"memo.m4a\"."));
     assert!(added.contains("with this question: \"Our \\\"shed\\\".jpg\", \"plan.pdf\"."));
 
     // The next question goes without them, and the agent knows how to ask for one.
@@ -1238,6 +1323,79 @@ fn a_question_takes_the_files_that_were_picked_and_no_others() {
     let old = ask(&w, &tasks, &w.ann, "idk_4", read).expect_err("old");
     assert_eq!(old.code, "old_runner");
     assert!(tasks.take().is_empty());
+}
+
+#[test]
+fn a_page_to_be_drafted_comes_with_the_files_that_are_there() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let blobs = crate::attachments::store::MemoryBlobs::new();
+    for (name, mime) in [
+        ("old.pdf", "application/pdf"),
+        ("a.txt", "text/plain"),
+        ("b.png", "image/png"),
+        ("memo.m4a", "audio/mp4"),
+        ("c.csv", "text/csv"),
+    ] {
+        add_file(&w, &blobs, name, mime);
+    }
+    for (key, body, names) in [
+        (
+            "idk_1",
+            json!({ "text": "Draft the page for me", "start": true }),
+            vec!["c.csv", "b.png", "a.txt"],
+        ),
+        (
+            "idk_2",
+            json!({ "text": "Write the rest for me", "draft": "page" }),
+            vec!["c.csv", "b.png", "a.txt"],
+        ),
+        ("idk_3", json!({ "text": "Who is it for?" }), vec![]),
+        (
+            "idk_4",
+            json!({ "text": "Interview me", "draft": "interview" }),
+            vec![],
+        ),
+    ] {
+        ask(&w, &tasks, &w.ann, key, body).expect("ask");
+        let sent = tasks.take();
+        let prompt = match sent[0].0 {
+            "create" => &sent[0].2["prompt"],
+            _ => &sent[0].2,
+        };
+        let given = prompt["parts"].as_array().expect("parts").iter();
+        let given: Vec<&str> = given.filter_map(|part| part["name"].as_str()).collect();
+        assert_eq!(given, names, "{key}");
+    }
+}
+
+#[test]
+fn after_a_question_that_failed_the_agent_hears_the_beginning_again() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let next = |key: &str| {
+        ask(&w, &tasks, &w.ann, key, json!({ "text": "And now?" })).expect("ask");
+        let sent = tasks.take();
+        (sent[0].1.clone(), parts(&sent[0]).1)
+    };
+    let (thread, first) = next("idk_1");
+    let beginning = "You are helping";
+    assert!(first.contains(beginning) && first.contains("It makes apps."));
+    w.db.exec(&format!(
+        "INSERT INTO tasks (id, org_id, thread_id, status) \
+         SELECT 'tsk_1', org_id, '{thread}', 'done' FROM ideas LIMIT 1"
+    ));
+    let (same, later) = next("idk_2");
+    assert_eq!(same, thread);
+    assert!(!later.contains(beginning) && later.contains("has not changed"));
+    for status in ["failed", "cancelled"] {
+        w.db.exec(&format!("UPDATE tasks SET status = '{status}'"));
+        let (same, again) = next(&format!("idk_{status}"));
+        assert_eq!(same, thread, "it stays one conversation");
+        assert!(again.contains(beginning) && again.contains("It makes apps."));
+    }
 }
 
 #[test]
@@ -1692,13 +1850,54 @@ fn pressing_split_asks_for_the_thoughts_of_that_talk() {
     let talk = split(&w, SAID);
     ask(&w, &tasks, &w.ann, "idk_1", json!({ "split": talk })).expect("ask");
     let (question, along) = parts(&tasks.take()[0]);
-    assert_eq!(question, "Split this talk into thoughts");
+    assert_eq!(question, "Pick out what matters in these notes");
     assert!(
         along.contains(&format!("on the talk {talk}, \"Call\".")),
         "{along}"
     );
     let none = ask(&w, &tasks, &w.ann, "idk_2", json!({ "split": "idt_no" }));
     assert_eq!(none.expect_err("no such talk").status, 404);
+}
+
+/// IDEA-019: what was said out loud is the question, and Teumi hears that it was said.
+#[test]
+fn what_was_said_out_loud_is_the_question_itself() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let short = split(&w, "Make it for two. No, for three.");
+    let sent = ask(&w, &tasks, &w.ann, "idk_1", json!({ "talk": short })).expect("ask");
+    let (question, along) = parts(&tasks.take()[0]);
+    assert_eq!(question, "Make it for two. No, for three.");
+    // The app has not seen the words: it hears them from here.
+    assert_eq!(sent["text"], question);
+    for said in ["Talk button", &short, "the question above", ask::ASKING] {
+        assert!(along.contains(said), "{said}: {along}");
+    }
+    // One that is too long to stand in the conversation is named there, and read.
+    let long = said("Call", &"We could do that too. ".repeat(500));
+    let long = block_on(writer(&w.db, &w.ann, T0).add_talk(&w.idea, Some("idk_long"), &long));
+    let long = long.expect("talk")["id"].clone();
+    ask(&w, &tasks, &w.ann, "idk_2", json!({ "talk": long })).expect("ask");
+    let (question, along) = parts(&tasks.take()[0]);
+    assert_eq!(question, "What I just said, in \"Call\"");
+    assert!(
+        along.contains("read all of it with idea_read_talk before"),
+        "{along}"
+    );
+    let none = ask(&w, &tasks, &w.ann, "idk_3", json!({ "talk": "idt_no" }));
+    assert_eq!(none.expect_err("no such talk").status, 404);
+    // A typed question says nothing of it.
+    let typed = ask(
+        &w,
+        &tasks,
+        &w.ann,
+        "idk_4",
+        json!({ "text": "Who is it for?" }),
+    )
+    .expect("ask");
+    assert!(typed.get("text").is_none());
+    assert!(!parts(&tasks.take()[0]).1.contains("Talk button"));
 }
 
 // ---- sketches (IDEA-026, IDEA-027) ------------------------------------------------------------------
@@ -1823,6 +2022,139 @@ fn a_long_sketch_is_read_in_parts_that_miss_nothing() {
         json!({ "sketch": id, "part": 2 }),
     );
     assert_eq!(loose.expect_err("no version").status, 400);
+}
+
+/// One sketch with two versions and no link, and Ann and Ben signed in, each on a device of theirs.
+fn shown_to_who_is_signed_in() -> (World, String) {
+    let mut w = World::new();
+    task(&w, &w.ann, "th_1");
+    let save = |args: Value| saved(&tool(&w, "th_1", "idea_save_sketch", args).expect("save"));
+    let (id, _) = save(json!({ "title": "The bell", "html": DRAWN }));
+    let next = DRAWN.replace("Ring", "Ring again");
+    save(json!({ "sketch": id, "base": 1, "title": "The bell", "html": next }));
+    for (n, who) in [&mut w.ann, &mut w.ben].into_iter().enumerate() {
+        let (user, org) = (&who.user_id, &who.org_id);
+        w.db.exec(&format!(
+            "INSERT OR IGNORE INTO devices (id, user_id) VALUES ('dev_{user}', '{user}');
+             INSERT INTO sessions (id, token_hash, user_id, device_id, org_id, expires_at) VALUES \
+             ('ses_{user}', '{}', '{user}', 'dev_{user}', '{org}', '2099-01-01T00:00:00.000Z');",
+            n.to_string().repeat(64)
+        ));
+        who.session_id = Some(format!("ses_{user}"));
+    }
+    (w, id)
+}
+
+/// Where a press of `who` sends the browser: the ticket, and the version it names.
+fn pressed(w: &World, who: &Principal, id: &str, version: Option<i64>) -> (String, Option<String>) {
+    let at = (w.idea.as_str(), id);
+    let url = block_on(sketch_passes::open(&w.db, who, at, version, AT, T0)).expect("open");
+    let url = url["url"].as_str().expect("url").to_owned();
+    let path = url.strip_prefix(&format!("{AT}open/")).expect("a ticket");
+    match path.split_once('/') {
+        Some((ticket, number)) => (ticket.to_owned(), Some(number.to_owned())),
+        None => (path.to_owned(), None),
+    }
+}
+
+fn entered(w: &World, ticket: &str, now: i64) -> Option<String> {
+    let entered = block_on(sketch_passes::enter(&w.db, ticket, now)).expect("enter")?;
+    Some(entered["visit"].as_str().expect("visit").to_owned())
+}
+
+fn seen(w: &World, id: &str, visit: &str, number: i64, now: i64) -> Option<Value> {
+    block_on(sketch_passes::visit(&w.db, id, visit, number, now)).expect("visit")
+}
+
+#[test]
+fn a_press_opens_a_sketch_in_one_browser_and_turns_no_link_on() {
+    let (w, id) = shown_to_who_is_signed_in();
+    let (ticket, version) = pressed(&w, &w.ann, &id, None);
+    assert_eq!(version, None);
+    let visit = entered(&w, &ticket, T0 + 1).expect("in");
+    let page = seen(&w, &id, &visit, 0, T0 + 2).expect("the newest");
+    assert_eq!((&page["number"], &page["newest"]), (&json!(2), &json!(2)));
+    assert!(page["html"].as_str().expect("html").contains("Ring again"));
+    assert_eq!(
+        seen(&w, &id, &visit, 1, T0 + 2).expect("the first")["html"],
+        DRAWN
+    );
+    assert_eq!(seen(&w, &id, &visit, 3, T0 + 2), None);
+    assert_eq!(drawn(&w, &w.ann)[0]["link"], Value::Null);
+
+    // Whoever is sent the same address comes too late, and no secret does the work of another.
+    assert_eq!(entered(&w, &ticket, T0 + 2), None);
+    let (other, version) = pressed(&w, &w.ben, &id, Some(1));
+    assert_eq!(version.as_deref(), Some("1"));
+    assert_eq!(seen(&w, &id, &other, 0, T0 + 2), None);
+    assert_eq!(entered(&w, &visit, T0 + 2), None);
+    assert_eq!(
+        block_on(sketches::opened(&w.db, &visit, None)),
+        Ok(None),
+        "it is no link either"
+    );
+    // It is for that sketch alone.
+    let more = json!({ "title": "Another", "html": DRAWN.replace("Ring", "Other") });
+    let (second, _) = saved(&tool(&w, "th_1", "idea_save_sketch", more).expect("save"));
+    assert_eq!(seen(&w, &second, &visit, 0, T0 + 2), None);
+    // Neither secret is in the database.
+    for secret in [&visit, &other] {
+        let sql = "SELECT 1 AS n FROM sketch_passes WHERE hash = ? OR instr(hash, ?) > 0";
+        let rows = block_on(w.db.query(sql, &[secret.as_str().into(), secret.as_str().into()]));
+        assert!(rows.expect("rows").is_empty());
+    }
+    // A ticket is over after two minutes, and a visit after half a day.
+    assert_eq!(entered(&w, &other, T0 + 121_000), None);
+    assert!(seen(&w, &id, &visit, 0, T0 + sketch_passes::VISIT_MS).is_some());
+    assert_eq!(
+        seen(&w, &id, &visit, 0, T0 + sketch_passes::VISIT_MS + 2),
+        None
+    );
+}
+
+#[test]
+fn a_sketch_closes_when_its_person_signs_out_or_leaves_and_when_it_is_deleted() {
+    let (w, id) = shown_to_who_is_signed_in();
+    let enter = |who: &Principal| entered(&w, &pressed(&w, who, &id, None).0, T0).expect("in");
+    let (ann, ben) = (enter(&w.ann), enter(&w.ben));
+    let open = |visit: &str| seen(&w, &id, visit, 0, T0 + 1).is_some();
+    let of_ann = "user_id = 'usr_ann'";
+    // Signed out, over by itself, or on a device that was taken away: a ticket stops there too.
+    let (ticket, _) = pressed(&w, &w.ann, &id, None);
+    for (table, is, was) in [
+        ("sessions", "revoked_at = 'now'", "revoked_at = NULL"),
+        (
+            "sessions",
+            "expires_at = '2020-01-01T00:00:00.000Z'",
+            "expires_at = '2099-01-01T00:00:00.000Z'",
+        ),
+        ("devices", "revoked_at = 'now'", "revoked_at = NULL"),
+    ] {
+        w.db.exec(&format!("UPDATE {table} SET {is} WHERE {of_ann}"));
+        assert_eq!((open(&ann), open(&ben)), (false, true), "{table}: {is}");
+        assert_eq!(entered(&w, &ticket, T0), None, "{table}: {is}");
+        w.db.exec(&format!("UPDATE {table} SET {was} WHERE {of_ann}"));
+        assert!(open(&ann));
+    }
+    w.db.exec("DELETE FROM members WHERE user_id = 'usr_ann'");
+    assert_eq!((open(&ann), open(&ben)), (false, true));
+
+    // Somebody of another org gets no ticket, and nobody gets one where there is no address.
+    let at = (w.idea.as_str(), id.as_str());
+    let mut eve = w.ben.clone();
+    eve.org_id = "org_else".to_owned();
+    let refused = |who: &Principal, at: (&str, &str), version, address: &str| {
+        let open = sketch_passes::open(&w.db, who, at, version, address, T0);
+        block_on(open).expect_err("refused").code
+    };
+    assert_eq!(refused(&eve, at, None, AT), "not_found");
+    assert_eq!(refused(&w.ben, (at.0, "ids_none"), None, AT), "not_found");
+    assert_eq!(refused(&w.ben, at, Some(9), AT), "not_found");
+    assert_eq!(refused(&w.ben, at, None, ""), "no_sketch_address");
+
+    block_on(writer(&w.db, &w.ben, T0).delete_sketch(&w.idea, &id)).expect("delete");
+    assert!(!open(&ben));
+    assert_eq!(refused(&w.ben, at, None, AT), "not_found");
 }
 
 #[test]
@@ -1957,6 +2289,78 @@ fn a_deleted_sketch_is_gone_for_good() {
     block_on(ann.delete_for_good(&w.idea)).expect("for good");
     assert_eq!(holds(), 0);
     let _ = two;
+}
+
+#[test]
+fn the_words_an_idea_starts_with_tell_the_agent_to_get_going() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let told = |key: &str, body: Value| {
+        ask(&w, &tasks, &w.ann, key, body).expect("ask");
+        let (question, along) = parts(&tasks.take()[0]);
+        assert_eq!(question, "It keeps your words.");
+        along.ends_with(ask::START)
+    };
+    let text = "It keeps your words.";
+    assert!(told("idk_1", json!({ "text": text, "start": true })));
+    // Only when the app says that these are the first words, and in any conversation that they come in.
+    assert!(!told("idk_2", json!({ "text": text })));
+    assert!(!told("idk_3", json!({ "text": text, "start": "yes" })));
+    assert!(told("idk_4", json!({ "text": text, "start": true })));
+}
+
+#[test]
+fn every_question_says_where_the_ideas_tools_are_and_what_to_say_without_them() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    // The later one too: an older conversation may have gone without them so far.
+    for key in ["idk_1", "idk_2"] {
+        let body = json!({ "text": "Show me a sketch" });
+        ask(&w, &tasks, &w.ann, key, body).expect("ask");
+        let along = parts(&tasks.take()[0]).1;
+        assert!(along.contains("\"fleet idea\""), "{key}: {along}");
+        assert!(along.contains(ask::NO_TOOLS), "{key}: {along}");
+    }
+    // The app knows the sentence by its beginning.
+    let app = include_str!("../../../../ui/screens/Ask.tsx");
+    assert!(app.contains(ask::NO_TOOLS.trim_end_matches('.')));
+}
+
+#[test]
+fn an_empty_part_that_is_to_be_drafted_says_which_and_how() {
+    let w = World::new();
+    let tasks = Tasks::default();
+    computer(&w, &w.ann, "mch_1", "online", "\"teumi\"");
+    let told = |key: &str, draft: Value| {
+        ask(
+            &w,
+            &tasks,
+            &w.ann,
+            key,
+            json!({ "text": "Go", "draft": draft }),
+        )
+        .expect("ask");
+        parts(&tasks.take()[0]).1
+    };
+    for (key, part, says) in [
+        ("idk_1", "detours", "Start each with idea_detour"),
+        ("idk_2", "interview", "They pressed Interview me"),
+        ("idk_3", "files", "Only what is in the files"),
+        ("idk_6", "page", "Keep everything it says"),
+    ] {
+        let along = told(key, json!(part));
+        assert!(
+            along.contains(says) && along.contains(ask::ASKING),
+            "{part}"
+        );
+    }
+    // How to ask comes at the start of a conversation, and with what is drafted, not with every word.
+    assert!(!told("idk_4", Value::Null).contains(ask::ASKING));
+    let body = json!({ "text": "Go", "draft": "talks" });
+    let error = ask(&w, &tasks, &w.ann, "idk_5", body).expect_err("a talk is never made up");
+    assert_eq!(error.status, 400);
 }
 
 #[test]

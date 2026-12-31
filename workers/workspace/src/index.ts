@@ -7,17 +7,20 @@ import type { DirectoryBackupGatewayBinding } from "@cloudflare/sandbox";
 import { askBorrow } from "./borrow";
 import { WorkspaceCore } from "./core";
 import { FakeSandbox } from "./fake";
-import { askForFresh, FreshTokens, handleEgress, readStoreSecret, type EgressProps } from "./outbound";
+import { askForFresh, askForPush, FreshTokens, handleEgress, readStoreSecret, type EgressProps } from "./outbound";
 import type { SandboxPort } from "./port";
 import { CloudflareSandbox } from "./sandbox";
 import { pumpTerminal } from "./terminal";
 import {
+  KEEP_CHECK_MS,
   RPC_METHODS,
   type BackupRequest,
   type BackupResponse,
   type ErrorCode,
   type ExecRequest,
   type ExecResponse,
+  type ForgetRequest,
+  type ForgetResponse,
   type PreviewRequest,
   type PreviewResponse,
   type Result,
@@ -41,6 +44,7 @@ import {
   type WakeRequest,
   type WakeResponse,
   type ExportLoginRequest,
+  type ExportFilesResponse,
   type ExportLoginResponse,
   type LoginStatusRequest,
   type LoginStatusResponse,
@@ -75,6 +79,7 @@ export class Egress extends WorkerEntrypoint<Env, EgressProps> {
       log: (entry) => console.warn(JSON.stringify(entry)),
       refresh: (grant) => askForFresh(this.env.A2A, grant),
       fresh: freshTokens,
+      pushToken: (grant, repo) => askForPush(this.env.A2A, grant, repo),
       now: Date.now,
       // A borrowing copy's ChatGPT refresh goes to its source's DO (M4-009b): DO to DO, in this Worker.
       borrow: (source, req) => this.env.WORKSPACE.getByName(source).borrowRefresh(req),
@@ -153,12 +158,16 @@ export class WorkspaceDO extends DurableObject<Env> {
         put: <T>(k: string, v: T) => ctx.storage.put(k, v),
       },
       Date.now,
-      { setAlarm: (at: number) => ctx.storage.setAlarm(at) },
+      // While a container runs the alarm comes at least every KEEP_CHECK_MS, so this DO runs again
+      // soon after a deploy restarts it and sets the container's inactivity timeout (Dec 29).
+      { setAlarm: (at: number) => ctx.storage.setAlarm(this.port.running ? Math.min(at, Date.now() + KEEP_CHECK_MS) : at) },
       {
         // This DO's name (`<org>:<workspace>`, as the hub names it) and the way to ask another
         // workspace's DO in this Worker for its login (M4-008c). Only a backup handle comes back.
         self: ctx.id.name,
         exportFrom: (name: string, req?: ExportLoginRequest) => env.WORKSPACE.getByName(name).exportLogin(req ?? {}),
+        // A fork's files (M4-013a): the source's DO makes backups or names its sleep backups.
+        filesFrom: (name: string) => env.WORKSPACE.getByName(name).exportFiles(),
       },
       {
         // Lending this workspace's ChatGPT session to copies (M4-009b): the hub checks each copy
@@ -168,6 +177,9 @@ export class WorkspaceDO extends DurableObject<Env> {
         fetch: (request: Request) => fetch(request, { redirect: "manual" }),
       },
     );
+    // A DO restarted (by a deploy, say) has no inactivity timeout for the container it finds
+    // running, and Cloudflare would stop that container shortly with no sleep backup (Dec 29).
+    if (this.port.running) void ctx.blockConcurrencyWhile(() => this.core.resumed());
   }
 
   private makePort(): SandboxPort {
@@ -199,6 +211,10 @@ export class WorkspaceDO extends DurableObject<Env> {
   }
   stop(req?: StopRequest): Promise<Result<StopResponse>> {
     return this.core.stop(req);
+  }
+  /** Dec 30: the workspace is deleted, with its backups. */
+  forget(req?: ForgetRequest): Promise<Result<ForgetResponse>> {
+    return this.core.forget(req);
   }
   status(req?: StatusRequest): Promise<Result<StatusResponse>> {
     return this.core.status(req);
@@ -235,6 +251,13 @@ export class WorkspaceDO extends DurableObject<Env> {
   }
   exportLogin(req?: ExportLoginRequest): Promise<Result<ExportLoginResponse>> {
     return this.core.exportLogin(req);
+  }
+  /**
+   * A fork's copy of this workspace's files (M4-013a): only another workspace's DO of this Worker
+   * calls it, DO to DO. Not on the HTTP surface.
+   */
+  exportFiles(): Promise<Result<ExportFilesResponse>> {
+    return this.core.exportFiles();
   }
   /**
    * A borrowing copy's ChatGPT refresh (M4-009b): only this Worker's outbound handler calls it,
@@ -314,6 +337,8 @@ export class WorkspaceDO extends DurableObject<Env> {
         return this.core.start(body);
       case "stop":
         return this.core.stop(body);
+      case "forget":
+        return this.core.forget(body);
       case "status":
         return this.core.status(body);
       case "snapshot":
@@ -349,7 +374,8 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (!authorized(request, env)) return fail("not_found", "no such route");
     const url = new URL(request.url);
-    const m = /^\/w\/([A-Za-z0-9_.-]{1,128})(\/.*)$/.exec(url.pathname);
+    // A name may be `org:workspace`, as the hub names them, so a full copy (forkFrom) can be tried.
+    const m = /^\/w\/([A-Za-z0-9_.-]{1,128}(?::[A-Za-z0-9_.-]{1,128})?)(\/.*)$/.exec(url.pathname);
     if (!m) return fail("not_found", "use /w/<workspaceId>/rpc/<method>");
     const stub = env.WORKSPACE.getByName(m[1] as string);
     url.pathname = m[2] as string;

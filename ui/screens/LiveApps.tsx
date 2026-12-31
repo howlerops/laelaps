@@ -1,0 +1,75 @@
+// The apps on the internet (APP-004), in Settings: each with its address and the way off, also those whose
+// task was deleted. Everything else about one is in the task that built it (LiveApp.tsx).
+
+import { cleanup, openUrl, signal, Text, View } from "nsh";
+import { isThere, type LiveApp, liveFailure, listLive, takeOff } from "../apps";
+import { Button, isWide, SectionLabel } from "../components";
+import { ago } from "../ideas";
+
+export function LiveApps() {
+  const apps = signal<LiveApp[]>([]);
+  const asking = signal("");
+  const busy = signal(false);
+  const note = signal<{ id: string; words: string }>({ id: "", words: "" });
+  let alive = true;
+  cleanup(() => (alive = false));
+  // A Laelaps without them, or one that can't be reached now, shows none.
+  const look = () => void listLive().then((found) => alive && apps.set(found.filter(isThere)), () => {});
+  look();
+  const off = async (app: LiveApp) => {
+    if (busy()) return;
+    busy.set(true);
+    note.set({ id: "", words: "" });
+    try {
+      const after = await takeOff(app);
+      if (!alive) return;
+      apps.set(isThere(after) ? apps().map((a) => (a.id === app.id ? after : a)) : apps().filter((a) => a.id !== app.id));
+      if (after.failed) note.set({ id: app.id, words: after.failed });
+    } catch (error) {
+      if (!alive) return;
+      note.set({ id: app.id, words: liveFailure(error) });
+      look();
+    }
+    asking.set("");
+    busy.set(false);
+  };
+  const open = (app: LiveApp) => void openUrl(app.url).catch(() => note.set({ id: app.id, words: "Couldn't open it. Its address is above." }));
+  const size = () => (isWide() ? "sm" : "md");
+  return (
+    <If when={apps().length > 0}>
+      <View testID="settings-live-apps" class="gap-2">
+        <SectionLabel class="px-4">Apps on the internet</SectionLabel>
+        <View class="overflow-hidden rounded-lg bg-card">
+          <Each of={apps()} key={(app) => app.id}>
+            {(app) => (
+              <View testID={`live-${app().id}`} class="ml-4 gap-2 border-t border-border py-3 pr-4 first:border-t-0">
+                <View class="gap-0.5">
+                  <Text class="text-body font-medium text-foreground max-wide:text-input">{app().title}</Text>
+                  <Text class="text-meta text-muted-foreground">{`${app().url.replace(/^https:\/\//, "")} · ${ago(app().at_ms ?? 0)}${app().by ? ` by ${app().by}` : ""}`}</Text>
+                </View>
+                <If
+                  when={asking() === app().id}
+                  else={
+                    <View class="flex-row flex-wrap items-center gap-2">
+                      <Button testID={`live-${app().id}-open`} size={size()} label="Open" accessibilityLabel={`Open ${app().title}`} onPress={() => open(app())} />
+                      <Button testID={`live-${app().id}-off`} variant="ghost" size={size()} label="Take it off" accessibilityLabel={`Take ${app().title} off the internet`} disabled={busy()} onPress={() => asking.set(app().id)} />
+                    </View>
+                  }
+                >
+                  <Text class="text-row leading-[1.45] text-foreground">Take it off the internet? Its address stops working for everyone. The task that built it can put it back.</Text>
+                  <View class="flex-row flex-wrap items-center gap-2">
+                    <Button testID={`live-${app().id}-yes`} variant="primary" size={size()} label="Take it off" busy={busy()} disabled={busy()} onPress={() => void off(app())} />
+                    <Button testID={`live-${app().id}-no`} variant="ghost" size={size()} label="Not now" disabled={busy()} onPress={() => asking.set("")} />
+                  </View>
+                </If>
+                <If when={note().id === app().id}>
+                  <Text class="text-row leading-[1.45] text-destructive">{note().words}</Text>
+                </If>
+              </View>
+            )}
+          </Each>
+        </View>
+      </View>
+    </If>
+  );
+}

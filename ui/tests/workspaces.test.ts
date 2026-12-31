@@ -2,7 +2,7 @@
 // sign-in offered first, what a create or start came to, and the terminal's text (escape
 // sequences applied and dropped, URLs found, what a typed line sends).
 import { expect, test } from "nsh/test";
-import { misplacedCommand, nameFrom } from "../screens/draft";
+import { freeName, misplacedCommand, nameFrom } from "../screens/draft";
 import { blockedWrite } from "../transcript";
 import {
   AGENT_SIGN_INS,
@@ -11,7 +11,7 @@ import {
   agentSignins,
   ApiError,
   CLAUDE_KEY_AGENTS,
-  CLAUDE_KEY_BINDING,
+  claudeKeyBinding,
   CLAUDE_KEY_NAME,
   claudeKeyLine,
   claudeKeyProblem,
@@ -171,6 +171,21 @@ test("the form kept for a GitHub trip comes back once, and only while fresh", ()
   expect(readDraft(odd, now)).toEqual({ name: "", repos: [{ repo: "", branch: "", issue: "" }, { repo: "a/b", branch: "", issue: "" }], prompt: "p", loginFrom: "", agent: "" });
 });
 
+test("a full copy names the copy it starts from, on a plan or on a key, and is kept for a GitHub trip", () => {
+  const both = ["@claude-code", "@openai"];
+  expect(workspaceBody(form({ loginFrom: "ws_home", forkFrom: "ws_a" }))).toEqual({ body: { name: "footer", egress: both, login_from: "ws_home", fork_from: "ws_a" } });
+  const onKey = workspaceBody(form({ prompt: "go", agent: "teumi", claudeKey: true, loginFrom: "ws_home", forkFrom: "ws_a" }));
+  expect("body" in onKey && [onKey.body.login_from, onKey.body.fork_from]).toEqual([undefined, "ws_a"]);
+  const kept = { name: "footer", repos: [], prompt: "Fix it", loginFrom: "", agent: "teumi" as const, forkFrom: "ws_a" };
+  expect(readDraft(writeDraft(kept, 1_800_000_000_000), 1_800_000_000_001)).toEqual(kept);
+});
+
+test("a name of its own: the next free one, whatever the case", () => {
+  expect(freeName("footer", [])).toBe("footer");
+  expect(freeName("footer", [{ name: "Footer" }])).toBe("footer-2");
+  expect(freeName("footer", [{ name: "footer" }, { name: "footer-2" }, { name: "footer-4" }])).toBe("footer-3");
+});
+
 test("what to fix first, before any request", () => {
   expect(workspaceBody(form({ name: "  " }))).toEqual({ error: "Give it a name." });
   const bad = workspaceBody(form({ repos: [{ repo: "not a repo", branch: "", issue: "" }] }));
@@ -208,11 +223,23 @@ test("a refusal is shown in the hub's own words", () => {
   expect(workspaceFailure(new Error("offline"))).toBe("Can't reach Laelaps right now. Try again.");
 });
 
-test("a workspace's run state in the status words", () => {
-  expect(workspacePresence({ run_state: "running" })).toEqual({ status: "online", label: "Awake", online: true });
-  expect(workspacePresence({ run_state: "queued" }).label).toBe("Waiting for room");
-  expect(workspacePresence({ run_state: "stopped" }).status).toBe("offline");
-  expect(workspacePresence(undefined).label).toBe("Unknown");
+test("a workspace says what is known of it: its machine's word, not that it was started once", () => {
+  const now = Date.parse("2026-12-29T12:00:00Z");
+  const started = { run_state: "running" };
+  const machine = (state: string, since = "2026-12-29T11:00:00Z") => ({ presence: { state, since }, capabilities: { harnesses: ["teumi"] } });
+  expect(workspacePresence(started, machine("online"), now)).toEqual({ status: "online", label: "Running", online: true });
+  expect(workspacePresence(started, machine("asleep"), now)).toMatchObject({ label: "Asleep", online: false });
+  // Started days ago and not heard since: `run_state` still says running.
+  expect(workspacePresence(started, machine("offline", "2026-12-26T11:00:00Z"), now)).toEqual({ status: "offline", label: "Last seen 3d ago", online: false });
+  expect(workspacePresence(started, machine("offline", "2026-12-29T11:59:40Z"), now).label).toBe("Last seen just now");
+  // It has never connected: its `since` is only when it was made.
+  expect(workspacePresence(started, { presence: { state: "offline", since: "2026-12-29T11:59:40Z" }, capabilities: null }, now).label).toBe("Not connected yet");
+  expect(workspacePresence(started, undefined, now)).toMatchObject({ label: "Unknown", online: false });
+  // The hub has no machine for it any more.
+  expect(workspacePresence(started, null, now)).toMatchObject({ label: "Not connected", online: false });
+  expect(workspacePresence({ run_state: "queued" }, undefined, now).label).toBe("Waiting for room");
+  expect(workspacePresence({ run_state: "stopped" }, machine("online"), now).label).toBe("Asleep");
+  expect(workspacePresence(undefined, undefined, now).label).toBe("Unknown");
 });
 
 // ---- the terminal's text ----------------------------------------------------------------------
@@ -275,7 +302,7 @@ test("oh-my-pi and Teumi on the Claude API key: the key's binding, and no sign-i
   const both = ["@claude-code", "@openai"];
   const binding = { host: "api.anthropic.com", paths: ["/v1/*"], header: "x-api-key", source: "org_credential:anthropic-key" };
   expect(CLAUDE_KEY_NAME).toBe("anthropic-key");
-  expect(CLAUDE_KEY_BINDING).toEqual(binding);
+  expect(claudeKeyBinding()).toEqual(binding);
   expect(CLAUDE_KEY_AGENTS).toEqual(["omp", "teumi"]);
   for (const agent of ["omp", "teumi"] as const) {
     // The sign-in workspace given is dropped: the plan or the key, never both.
@@ -328,6 +355,10 @@ test("a form on the Claude API key is kept across a GitHub trip; anything else i
   expect(readDraft(writeDraft(kept, now), now + 1000)).toEqual(kept);
   const odd = JSON.stringify({ v: 1, at: now, form: { name: "x", agent: "omp", claudeKey: "yes" } });
   expect(readDraft(odd, now)?.claudeKey).toBe(undefined);
+  // The files uploaded for it come back too (M7-019); anything that is not a file part does not.
+  const file = { type: "file" as const, name: "photo.png", mime_type: "image/png", size: 8, url: "https://hub.test/a" };
+  expect(readDraft(writeDraft({ ...kept, files: [file] }, now), now)?.files).toEqual([file]);
+  expect(readDraft(JSON.stringify({ v: 1, at: now, form: { prompt: "p", files: [{ type: "text", text: "x" }, 3, null] } }), now)?.files).toBe(undefined);
 });
 
 test("a task's name comes from its words, short enough for the hub", () => {

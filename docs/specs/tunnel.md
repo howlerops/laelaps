@@ -101,6 +101,18 @@ Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `int
   its words page by page, and a picture too large for an agent is made smaller (IDEA-021).
 - `capabilities.features` carries `steers` when the runner knows the `steer` command (§3.5). Whether
   the agent of a task can take one is only known when it is asked.
+- `capabilities.features` carries `picks` when `session_config` (§3.5) decides whether the runner
+  still answers permission questions itself, and what it sets holds after a restart. A client offers
+  the mode, model and effort of a running session only then: an older runner in `bypassPermissions`
+  shows the agent's `default` and goes on answering.
+- `capabilities.features` carries `child_dispatch` when the runner takes `dispatch.parent_thread_id`,
+  the thread that delegated this one. The hub leaves the field out for any other runner, which would
+  refuse it. A sandbox runner opens no pull request for a child's run: the parent's task does.
+- `capabilities.features` carries `dispatch_again` when the runner takes `dispatch.again`: `true` on
+  the dispatch the hub sends for a thread's next message after the runner process changed. A runner
+  with no record of the thread (a computer brought back with only its files) refuses it with
+  `unknown_thread` and starts no agent, and the hub sends the message once more with the earlier
+  turns as a marked note. The hub leaves the field out for any other runner.
 - `capabilities.features` carries `permission_mode:<mode>` (`plan`, `default`, `acceptEdits` or
   `bypassPermissions`): the machine's **local** permission mode (`sm rc --permission-mode`),
   the loosest mode a remote request can get (see `dispatch`). Absent means the runner did not say.
@@ -337,6 +349,19 @@ the runner applies it immediately and the change shows up as `StateDelta{session
 ```
 
 An unknown `mode_id` or option id → `command_result{ok:false, code:"invalid"}`.
+
+With the feature `picks`:
+
+- `bypassPermissions` is the runner's own mode: the agent is put in `default`, so it asks, and the
+  runner answers all but a write to an instruction file. The session state says `bypassPermissions`
+  for as long as that holds. Any other mode ends it at once: the next question goes to the person.
+- The permission mode cap of `dispatch` holds here too. The state lists only the modes the machine
+  allows, and a looser one is refused with `invalid`. An agent's mode told as a config option (ACP
+  category `mode`) is the same change under the same rules, and is not listed twice.
+  An agent with none called `default` may always go back to the mode its session began in, which is
+  also where `bypassPermissions` puts it.
+- What was picked is kept with the session and set again on each session the runner attaches later
+  (a restart, a wake). An option the agent no longer takes is left at the agent's own.
 
 **`steer`**: one more message for the agent while `task_id` runs, instead of after it. `parts` are
 text only.

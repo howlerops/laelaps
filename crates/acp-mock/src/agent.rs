@@ -264,6 +264,9 @@ where
         match method {
             "initialize" => {
                 let _: InitializeRequest = parse(params)?;
+                if let Some(refusal) = self.script.refuse_initialize() {
+                    return Err(RpcError::new(INTERNAL_ERROR, refusal));
+                }
                 let mut capabilities = AgentCapabilities::new()
                     .load_session(true)
                     .mcp_capabilities(self.script.mcp_capabilities());
@@ -281,6 +284,9 @@ where
             }
             "session/new" => {
                 let _: NewSessionRequest = parse(params)?;
+                if let Some(refusal) = self.script.refuse_new() {
+                    return Err(RpcError::new(INTERNAL_ERROR, refusal));
+                }
                 let number = self.next_session.fetch_add(1, Ordering::Relaxed);
                 let id = format!("sess_mock_{number}");
                 self.sessions

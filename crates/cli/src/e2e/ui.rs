@@ -1,5 +1,5 @@
 //! `cli e2e ui`: `sm ui` against a real hub (UX-004, docs/ux/customizing.md) under `wrangler dev
-//! --local`, with the A2A Worker that serves `/v1/ui/profile` (client-api.md §5.17). The same code
+//! --local`, with the A2A Worker, and the desk Worker that serves `/v1/ui/profile` (client-api.md §5.17). The same code
 //! as `sm ui <subcommand>` (`runner::uiconfig::cli::run`), with the folders and the session store
 //! in a temp dir:
 //!
@@ -41,9 +41,12 @@ pub async fn run() -> Result<()> {
 
 async fn stack(work: &TempDir) -> Result<()> {
     let vars = [format!("SIGNIN_EMAIL:{EMAIL}")];
-    super::stack::local_hub_with(work, &vars, &["a2a-worker"], |base| async move {
-        exercise(&base, &work.path).await
-    })
+    super::stack::local_hub_with(
+        work,
+        &vars,
+        &["a2a-worker", "desk-worker"],
+        |base| async move { exercise(&base, &work.path).await },
+    )
     .await
 }
 

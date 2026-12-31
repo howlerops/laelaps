@@ -12,7 +12,7 @@ use axum::{
 use serde_json::{Value, json};
 use worker::{Env, Headers, Method, RequestInit};
 
-use super::{SWITCH_VAR, agent, enabled};
+use super::{SWITCH_VAR, agent, enabled, live};
 use crate::a2a::forward::{A2A_BINDING, DEV_FIXTURES_HEADER, FLEET_HEADER};
 use crate::auth::dev_fixtures_enabled;
 use crate::db::d1::D1;
@@ -38,6 +38,16 @@ pub async fn ask(env: &Env, ask: &Value) -> worker::Result<Option<Value>> {
     if !has.map_err(failed)? {
         return Ok(None);
     }
+    tools_of(env, A2A_BINDING, PATH, ask).await
+}
+
+/// Asks the Worker behind `binding`, which has the tools the hub's own server lacks.
+pub(crate) async fn tools_of(
+    env: &Env,
+    binding: &str,
+    path: &str,
+    ask: &Value,
+) -> worker::Result<Option<Value>> {
     let headers = Headers::new();
     headers.set("content-type", "application/json")?;
     headers.set(FLEET_HEADER, "1")?;
@@ -49,8 +59,8 @@ pub async fn ask(env: &Env, ask: &Value) -> worker::Result<Option<Value>> {
         .with_headers(headers)
         .with_body(Some(ask.to_string().into()));
     let response = env
-        .service(A2A_BINDING)?
-        .fetch(format!("https://a2a.internal{PATH}"), Some(init))
+        .service(binding)?
+        .fetch(format!("https://worker.internal{path}"), Some(init))
         .await?;
     let status = response.status();
     if status == StatusCode::NOT_FOUND {
@@ -106,7 +116,16 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                     agent: field("agent"),
                     now_ms: i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX),
                 };
-                agent::call(&db, grant, call).await
+                // What people are typing there is part of the page an agent reads and writes over.
+                let live = live::needs_the_page(name);
+                if live {
+                    live::ask_room(&env, &grant.idea_id, live::FLUSH).await;
+                }
+                let answer = agent::call(&db, grant, call).await;
+                if live && name != "idea_read" && answer.is_ok() {
+                    live::ask_room(&env, &grant.idea_id, live::LOOK).await;
+                }
+                answer
             }
             Err(error) => Err(error.clone()),
         };

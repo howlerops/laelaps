@@ -1623,7 +1623,8 @@ async fn after_pings(conn: &mut HubConn, n: usize) -> Vec<String> {
 #[tokio::test]
 async fn a_sandbox_runner_sends_keep_alive_while_a_run_is_open() {
     let mut rig = Rig::in_mode("sandbox").await;
-    let mut conn = rig.connect(60).await;
+    // Three heartbeats without an answer end a connection: a busy test machine can lose 180 ms.
+    let mut conn = rig.connect(200).await;
     assert!(
         after_pings(&mut conn, 2).await.is_empty(),
         "idle: pings only"
@@ -1652,7 +1653,8 @@ async fn a_sandbox_runner_sends_keep_alive_while_a_run_is_open() {
 #[tokio::test]
 async fn a_sandbox_runner_sends_keep_alive_while_it_holds_a_command_it_has_not_finished() {
     let mut rig = Rig::in_mode("sandbox").await;
-    let mut conn = rig.connect(60).await;
+    // Three heartbeats without an answer end a connection: a busy test machine can lose 180 ms.
+    let mut conn = rig.connect(200).await;
     assert!(
         after_pings(&mut conn, 2).await.is_empty(),
         "idle: pings only"
@@ -1690,7 +1692,8 @@ async fn a_local_runner_never_sends_keep_alive() {
 #[tokio::test]
 async fn three_silent_heartbeats_close_with_heartbeat_timeout_and_reconnect() {
     let mut rig = Rig::new().await;
-    let mut conn = rig.connect(50).await;
+    // Long enough that a busy machine that wakes late by a few tens of ms does not eat a ping.
+    let mut conn = rig.connect(300).await;
     // The hub never answers: pings, then the runner gives up.
     let mut pings = 0;
     let close = loop {

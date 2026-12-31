@@ -6436,6 +6436,97 @@ items:
       - 'cargo run -p cli -- e2e exfil --env preview'
       - 'test -s docs/security/threat-model.md'
 
+  - id: M4-012a
+    title: 'Tools installed for the harness user outside the project (npm -g, bun -g, cargo install, ~/.local/bin) are kept across sleep and wake: one kept tools folder, first on the harness PATH'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-008b, M4-009a]
+    paths:
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/src/terminal.ts'
+      - 'workers/workspace/test/sleep.test.ts'
+      - 'workers/workspace/test/terminal.test.ts'
+      - 'crates/runner/src/harness/mod.rs'
+      - 'crates/runner/tests/discovery.rs'
+      - 'images/workspace/Dockerfile'
+      - 'docs/ops/agents-in-workspaces.md'
+    acceptance:
+      - 'HARNESS_KEPT_TOOLS_DIR (/home/harness/.local) is in SLEEP_DIRS and SLEEP_PREPARE_SCRIPT (made as harness 0700 where an older image lacks it); the image makes it'
+      - 'The terminal (terminalEnv, agentEnv) and every agent the runner starts in a sandbox get HARNESS_PATH (kept bin first, then the image''s PATH) and HARNESS_TOOLS_ENV (NPM_CONFIG_PREFIX, BUN_INSTALL, CARGO_INSTALL_ROOT to the kept folder; BUN_INSTALL_CACHE_DIR and CARGO_HOME outside it); the runner passes PATH through /usr/bin/env after sudo'
+      - 'The runner''s own PATH and a person''s own machine are unchanged'
+    verify:
+      - 'cd workers/workspace && npm run typecheck && npx vitest run'
+      - 'cargo test -p runner'
+    evidence: 'Unit tests: the kept folder is backed up at sleep and made where missing; terminal and agent environments carry HARNESS_PATH and the installer variables, no cache under the kept folder; the sandbox spawn has /usr/bin/env PATH=<HARNESS_PATH> after sudo''s arguments and the installer variables, the local spawn has none. Not run in a live workspace: whether an `npm i -g` in the terminal, a sleep and a wake bring the tool back is the live check.'
+
+  - id: M4-013a
+    title: 'Fork a workspace (backend): fork_from on POST /v1/workspaces; each start restores the source''s /workspace and kept tools folder before the runner goes on'
+    milestone: M4
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-008c, M4-012a]
+    paths:
+      - 'crates/hub/migrations/0072_workspace_fork_from.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspaces/login.rs'
+      - 'crates/hub/src/workspace_do/mod.rs'
+      - 'crates/hub/src/workspace_do/credential.rs'
+      - 'crates/hub/src/workspace_do/fake.rs'
+      - 'crates/hub/tests/workspace_launch.rs'
+      - 'workers/workspace/src/core.ts'
+      - 'workers/workspace/src/index.ts'
+      - 'workers/workspace/src/types.ts'
+      - 'workers/workspace/test/fork.test.ts'
+      - 'docs/specs/client-api.md'
+      - 'docs/ops/harness-login.md'
+    acceptance:
+      - 'fork_from is the id of a live cloud workspace the caller owns (404 unknown or archived, 403 someone else''s, 400 not an id), stored in workspaces.fork_from, shown in the workspace JSON, passed to the DO as forkFrom (a DO name) at every start; only the owner starts a fork'
+      - 'The Workspace DO asks the source''s DO for its files (exportFiles): FORK_DIRS (/workspace, /home/harness/.local); running, fresh backups the fork deletes after restoring; asleep, its own sleep backups, left alone; stopped, invalid_state before anything runs'
+      - 'The fork starts in runner mode with the wake marker, restores the files, then the login if any, then touches the marker; a failed restore stops it and still deletes its temporary backups'
+      - 'Never the runner state (~/.sm) or a sign-in dir; the answer has runner.forked {dirs}; audited workspace.forked {from, dirs}'
+    verify:
+      - 'cargo test -p hub --test workspace_launch'
+      - 'cd workers/workspace && npx vitest run test/fork.test.ts'
+    evidence: 'Hub tests: a fork passes forkFrom (and no login), records and shows fork_from, answers runner.forked, audits ids and a count, forks again at a second start; with login_from too it copies login and setup as before; Bob (an admin, not the owner) gets 403, an unknown or archived source 404, a non-id 400, and nothing is written. Workspace Worker tests: the fork dirs; a running source''s fresh backups restored before the marker and deleted; an asleep source''s sleep backups used and kept; a stopped source refused; a failed restore stops the fork and cleans up; forkFrom''s form and org. The screens are the design thread''s; not run live.'
+
+  - id: M4-013b
+    title: 'Fork a workspace (screens): a new task from a copy, a task or Your computer; the fork''s clones go on a work branch of its own'
+    milestone: M4
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M4-013a]
+    paths:
+      - 'crates/sidecar/src/repo/mod.rs'
+      - 'crates/sidecar/src/repo/pr.rs'
+      - 'ui/hub.ts'
+      - 'ui/screens/draft.ts'
+      - 'ui/screens/NewTask.tsx'
+      - 'ui/screens/Workspaces.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'ui/screens/Setup.tsx'
+      - 'ui/tests/workspace-screens.test.tsx'
+      - 'docs/ux/standard.md'
+      - 'docs/ops/harness-login.md'
+    acceptance:
+      - 'New task opens as a full copy from a copy''s page, a task''s menu and Your computer: Copy of names it, its repos are fixed (Your computer has none, so the repo is chosen), Start clean instead drops it'
+      - 'The body has fork_from, the source''s repos without issues, and login_from where the source got its sign-ins; the task''s name is one no copy here has'
+      - 'A clone that came with a fork''s files goes on the fork''s work branch with its uncommitted changes; a wake moves nothing; commits already pushed by the source open no pull request'
+    verify:
+      - 'cargo test -p sidecar --lib repo'
+      - 'cd ui && nsh test tests/workspace-screens.test.tsx tests/workspaces.test.ts'
+    evidence: 'Sidecar tests, one with git itself; app tests of the three ways in, the request, a stopped source and Start clean. Not run live.'
+
   - id: M4-011a
     title: 'client: checkpoint timeline UI'
     milestone: M4
@@ -9566,6 +9657,27 @@ items:
       - 'cargo test -p runner --test server_mode steer'
     evidence: 'CI of the pull request'
 
+  - id: TALK-004
+    title: 'The reader on Fly.io: asleep between talks, put live by one workflow'
+    milestone: M7
+    phase: P4
+    lane: ops
+    owner: worker
+    status: review
+    blocked_on: null
+    deps: [TALK-003]
+    paths:
+      - 'deploy/fly/talks/**'
+      - '.github/workflows/talks-deploy.yml'
+      - 'crates/a2a-worker/wrangler.toml'
+    acceptance:
+      - 'The image that goes live is the one that heard a real recording and went to sleep by itself'
+      - 'The reader and the A2A Worker share one key that nobody sees, and the app offers talks only once the reader has answered a job signed with it'
+      - 'One real 45-minute talk: its time, its cost and how many names are wrong'
+    verify:
+      - 'the talks-deploy workflow'
+    evidence: ''
+
   - id: UX-005
     title: 'UI mods on the local hosts: mods/<slot>/<name>.js in a QuickJS sandbox of their own (an nshm in ui/ext), five slots, local only'
     milestone: M7
@@ -10495,6 +10607,326 @@ items:
       - 'cd ui && nsh test tests/ask.test.tsx'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-035
+    title: 'Ask Teumi about an idea in the cloud, with your own computer off'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-005, M4-007b, M1A-010b]
+    paths:
+      - 'crates/hub/src/ideas/cloud.rs'
+      - 'crates/hub/src/ideas/ask.rs'
+      - 'crates/hub/migrations/0069_idea_clouds.sql'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/CloudSetup.tsx'
+    acceptance:
+      - 'A person has one cloud workspace for all their ideas, with no repository, no settings of another workspace, and no way out but to Teumi''s models and this hub'
+      - 'The next question goes to the same conversation, and wakes it after a sleep'
+      - 'Nobody asks on another person''s sign-in or in their workspace'
+      - 'Two first questions at once make one workspace, and one that was archived, stopped or failed to start does not stay in the way'
+      - 'Without a sign-in the page asks for one in place, and comes back to the idea with the words that were typed'
+    verify:
+      - 'cargo test -p hub --lib ideas::cloud'
+      - 'cd ui && nsh test tests/ask.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-036
+    title: 'One list of actions: a button, a key and the palette do the same thing on the pages of an idea'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-004, IDEA-005]
+    paths:
+      - 'ui/actionList.ts'
+      - 'ui/actions.ts'
+      - 'ui/actions.test.mjs'
+      - 'ui/components/Button.tsx'
+    acceptance:
+      - 'The palette offers what the buttons on the screen do, and nothing that cannot be done now'
+      - 'keys.json gives any of them other keys, and the default gives way to a command the person gave the same keys'
+      - 'A test fails when a button names no action, when an action has no button, and when Teumi has a tool that is not on the list'
+    verify:
+      - 'node --test ui/actions.test.mjs'
+      - 'cd ui && nsh test tests/ideas.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-037
+    title: 'Detours: a side thought gets a page of its own, and any part of it comes back, or none'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-001, IDEA-036]
+    paths:
+      - 'crates/hub/src/ideas/detours.rs'
+      - 'crates/hub/migrations/0066_idea_detours.sql'
+      - 'ui/detours.ts'
+      - 'ui/screens/Detours.tsx'
+    acceptance:
+      - 'A detour starts from the page or from a thought, and is on the page of its idea instead of in the list'
+      - 'All, some or none of it is brought back, and the page links to where it came from'
+      - 'It can be left, taken up again, swapped with the main idea or made an idea of its own, and no word of it is lost'
+      - 'Somebody who saves the page at the same moment loses nothing'
+      - 'Finished ones fold away'
+    verify:
+      - 'cargo test -p hub --lib detours'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'cd ui && nsh test tests/detours.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-038
+    title: 'Detours by speech: Teumi starts one, brings any part of it back or settles it, however it is said'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-005, IDEA-037]
+    paths:
+      - 'crates/hub/src/ideas/agent.rs'
+      - 'crates/hub/src/ideas/ask.rs'
+      - 'crates/hub/src/ideas/detour_phrases.json'
+      - 'ui/screens/Ask.tsx'
+    acceptance:
+      - 'Two tools with free wording: a detour starts, comes back in part or whole, is left, swapped or made one of its own'
+      - 'A list of 20 phrases, and the tools can do what each of them means'
+      - 'What Teumi brought back shows what changed on the page, with Undo'
+      - 'A task reaches the detours of its own idea and what it went off from, and no other idea'
+    verify:
+      - 'cargo test -p hub --lib detours'
+      - 'cd ui && nsh test tests/ask.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-039
+    title: 'Asking about an idea in the cloud never asks for a sign-in the person already has'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-035]
+    paths:
+      - 'ui/screens/signins.tsx'
+      - 'ui/screens/CloudSetup.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/tests/ask.test.tsx'
+    acceptance:
+      - 'A sign-in in any workspace of the person is found, and with the first workspace gone the copy a task holds counts too'
+      - 'Nothing is asked while a workspace is still being read'
+      - 'The copy in the cloud computer made for ideas is never the one to copy'
+    verify:
+      - 'cd ui && nsh test tests/ask.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-040
+    title: 'Starting an idea or a cloud task just goes: the words typed are the first message, and what is missing is asked on the way'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-039, M7-019]
+    paths:
+      - 'ui/screens/Ideas.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/CloudSetup.tsx'
+      - 'ui/screens/TaskBox.tsx'
+      - 'ui/screens/Starting.tsx'
+      - 'ui/ideas.ts'
+      - 'crates/hub/src/ideas/ask.rs'
+    acceptance:
+      - 'A new idea opens on the conversation with the words sent once, on the connected computer, the one picked last, or else in the cloud'
+      - 'A missing sign-in is the only thing asked before it goes, and the message then goes by itself'
+      - 'The hub tells Teumi it is the start of the idea: it writes a title and the page, and asks one question at most'
+      - 'An empty page has Draft it for me; opening a page sends nothing and starts no cloud computer'
+      - 'A task started with no repo or sign-in asks for it on its own page and goes on; New task opens the box'
+    verify:
+      - 'cd ui && nsh test tests/ask.test.tsx tests/ideas.test.tsx tests/workspace-screens.test.tsx'
+      - 'cargo test -p hub --lib ideas::'
+    evidence: 'Jacob, Dec 28 21:45Z (relayed): "When I start a session I expect it to just go or ask follow up questions". CI of the pull request'
+
+  - id: IDEA-041
+    title: 'Every empty part of an idea offers to be drafted, and what an agent asks is answered with a press'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-040]
+    paths:
+      - 'ui/answers.ts'
+      - 'ui/screens/Answers.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'crates/hub/src/ideas/ask.rs'
+    acceptance:
+      - 'Sketches and Detours with nothing in them have Draft it for me; Talks offer an interview and are never made up; files Teumi can read offer Pull out what matters'
+      - 'Each sends one message when it is pressed, and opening a page sends none'
+      - 'A question that ends in a numbered list has its answers as buttons, with Just decide, in ideas and in tasks'
+      - 'The hub says how to draft each part, and refuses a part it does not know'
+    verify:
+      - 'cd ui && nsh test tests/answers.test.ts tests/ask.test.tsx'
+      - 'cargo test -p hub --lib ideas::'
+    evidence: 'Jacob, Dec 28 21:46Z (relayed): "EVERYTHING here should be AI driven if it is empty". CI of the pull request'
+
+  - id: IDEA-042
+    title: 'The page of an idea shows what it has and one next step: empty sections are gone, and one Add starts the rest'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-041]
+    paths:
+      - 'ui/next.ts'
+      - 'ui/screens/NextStep.tsx'
+      - 'ui/screens/AddTo.tsx'
+      - 'ui/screens/Underway.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'crates/hub/src/ideas/ask.rs'
+    acceptance:
+      - 'An idea with a line on it and nothing else shows that line, one next step and Add, on a phone and in a wide window, and no empty section'
+      - 'The conversation leads in a wide window, with the page beside it'
+      - 'What is offered next comes from what is on the page, at most three buttons, and nothing is sent before a press'
+      - 'Record, upload, paste, a file and a side thought all start from Add, and from the palette'
+      - 'Side thoughts, and notes and recordings, are called that everywhere a person reads them, by Teumi too'
+    verify:
+      - 'cd ui && nsh test tests/next.test.ts tests/ideas.test.tsx tests/ask.test.tsx'
+      - 'node --test ui/actions.test.mjs'
+      - 'cargo test -p hub --lib ideas::'
+    evidence: 'Jacob, Dec 28 23:39Z (relayed): "This page is still super confusing and hard to follow". CI of the pull request'
+
+  - id: IDEA-019
+    title: 'The Talk button: press, talk, and what was said goes to Teumi as if it had been typed'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-018, IDEA-042, TALK-003]
+    paths:
+      - 'ui/talking.ts'
+      - 'ui/screens/Talk.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/recorder.ts'
+      - 'crates/hub/src/ideas/ask.rs'
+    acceptance:
+      - 'Talk stands beside the question box, and at the foot of the page on a phone, only where the browser records and the hub reads recordings'
+      - 'After Done the words go to Teumi once, however many windows wait, and read in the conversation as they were said'
+      - 'A page closed meanwhile goes on with it within an hour, and what cannot be written down or sent says so with a way on'
+      - 'The recording and its text stay with the idea, and Don''t send it keeps them there'
+    verify:
+      - 'cd ui && nsh test tests/talk.test.tsx tests/recorder.test.tsx'
+      - 'cargo test -p hub --lib ideas::'
+    evidence: 'CI of the pull request. A real iPhone, and an hour of talk, need a person'
+
+  - id: IDEA-028
+    title: 'Focused or Full: each person picks how much shows, and can do the same in both'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-042, UX-006, M7-019]
+    paths:
+      - 'ui/schema/settings.json'
+      - 'ui/config/profile.ts'
+      - 'ui/screens/Home.tsx'
+      - 'ui/screens/Ideas.tsx'
+      - 'ui/screens/NewTask.tsx'
+      - 'ui/screens/Approval.tsx'
+      - 'crates/hub/src/uiprofile/validate.rs'
+    acceptance:
+      - 'Focused opens on the ideas, and what it leaves out of the way is one press or one command away'
+      - 'The palette lists the same in Focused and in Full'
+      - 'The choice is in the person''s UI profile, beside what else is there, and the same on every device'
+      - 'A question that can delete things, or is about a computer of the person''s own, shows its command at once in both'
+      - 'Somebody with nothing yet is asked once, and nobody else is'
+    verify:
+      - 'cd ui && nsh test tests/focused.test.tsx tests/ideas.test.tsx tests/profile.test.tsx'
+      - 'cargo test -p hub --lib uiprofile::'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-043
+    title: 'A sketch opens for whoever is signed in, and its public link is a choice of its own'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-026, IDEA-027]
+    paths:
+      - 'crates/hub/migrations/0077_sketch_passes.sql'
+      - 'crates/hub/src/ideas/sketch_passes.rs'
+      - 'crates/hub/src/ideas/sketch_routes.rs'
+      - 'crates/sketch-worker/src/lib.rs'
+      - 'ui/screens/Sketches.tsx'
+    acceptance:
+      - 'Open works with the link off, turns nothing on, and its address opens nothing for a second person or a second time'
+      - 'It closes when the person signs out, leaves the org or loses the device, and when the sketch or the idea is deleted'
+      - 'The cookie is for one sketch, and only the hash of a secret is kept'
+    verify:
+      - 'cargo test -p hub --lib ideas::'
+      - 'cargo test -p sketch-worker'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'cd ui && nsh test tests/ideas.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: IDEA-044
+    title: 'Several people write on an idea''s page at once, and what an agent writes goes in beside it'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-001, IDEA-004]
+    paths:
+      - 'crates/shared-text/**'
+      - 'crates/page-worker/**'
+      - 'crates/hub/migrations/0080_written_together.sql'
+      - 'crates/hub/src/ideas/live.rs'
+      - 'crates/hub/src/ideas/mod.rs'
+      - 'ui/together.ts'
+      - 'ui/sharedPage.ts'
+      - 'ui/box.ts'
+      - 'ui/live.ts'
+      - 'ui/screens/Together.tsx'
+      - 'ui/e2e/together.test.tsx'
+    acceptance:
+      - 'Two windows that type at the same moment end with the same words, and none of either is lost, also after a dropped line'
+      - 'Each sees who is there and where they write, and Undo takes back only one''s own'
+      - 'What an agent saves goes in beside what people wrote since it read the page; the same lines reworded by both are refused, as before'
+      - 'Every version stays, says everybody who wrote it, and reads and goes back as before'
+      - 'Whoever may only look reads along; whoever signs out or is removed is out within a minute'
+      - 'Without the page Worker the page is written as before'
+    verify:
+      - 'cargo test -p shared-text -p page-worker'
+      - 'cargo test -p hub --lib ideas::'
+      - 'cd ui && nsh test tests/shared-page.test.ts'
+      - 'bash ui/e2e/run.sh with SM_UI_TESTS=together'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4
@@ -10720,6 +11152,167 @@ items:
       - 'cargo test -p runner --test tunnel_client -- keep_alive'
       - 'cargo test -p sidecar --test bridge -- never_answers_initialize'
     evidence: 'Live wake check on Dec 27 05:06Z (Jacob''s Mac, test model): after the wake the hub resumed the stream and sent the message (seq 2); the runner never acked it, never started a run and sent no refusal; the workspace slept again 66 s after the wake. The same command went down again on a second wake at 05:17Z with the same result. Tests show that a session ending before it reads a message dropped it with no answer, and that only an open run kept a workspace awake.'
+  - id: M1A-017c
+    title: 'Photos and files reach the agent in a cloud workspace: the hub''s own attachment links are fetched through hub.internal'
+    milestone: M1A
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: null
+    deps: [M1A-016, M1A-017a]
+    paths:
+      - 'crates/sidecar/src/bridge/files.rs'
+      - 'crates/sidecar/tests/files.rs'
+      - 'crates/runner/src/server/mod.rs'
+    acceptance:
+      - 'In a sandbox whose hub is http://hub.internal, a file part whose URL is the hub''s own attachment link (/v1/attachments/{org}/{id}?exp&sig, https) is fetched from hub.internal with the same size, type and SHA-256 checks; the hub still checks the signature'
+      - 'Every other link, in a sandbox or not, keeps the https and public-address rules'
+      - 'Live: a photo and a file sent in a cloud task, first message and follow-up, reach the agent'
+    verify:
+      - 'cargo test -p sidecar --test files -- sandbox hubs_own'
+      - 'cargo test -p runner --lib -- file_policy'
+    evidence: 'Jacob''s own test on Dec 27 16:49Z: the follow-up with IMG_6002.png ended at once with RunError attachment "host resolves to a non-public address". A cloud workspace has no open internet and its names resolve to a private address (fd00::), so the hub''s public link could never be fetched there; the attachment tests ran only on a computer with a loopback hub.'
+  - id: M1A-017d
+    title: 'A refused push is plain: GitHub''s reason (a CI file in words), the task shown as Not pushed, and two agent messages not run together'
+    milestone: M1A
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: null
+    deps: [M1A-017a]
+    paths:
+      - 'crates/sidecar/src/repo/mod.rs'
+      - 'crates/sidecar/src/repo/pr.rs'
+      - 'crates/runner/src/pulls.rs'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/push-refused.test.ts'
+    acceptance:
+      - 'A failed git push keeps the remote''s refusal line, not only "failed to push some refs"'
+      - 'A push GitHub refuses for a CI file gives pr_failed code ci_files and the branch; the page says GitHub didn''t let Laelaps change CI files, that nothing was pushed, where the work is saved and what to ask the agent'
+      - 'A task whose last run could not push shows "Not pushed", not Done'
+      - 'A message streamed right after another one''s last stop, with a capital and no space, starts a new paragraph'
+    verify:
+      - 'cargo test -p runner --lib -- pulls'
+      - 'ui/tests/push-refused.test.ts'
+    evidence: 'Jacob''s test on Dec 27 ~16:58Z: Teumi added a CI workflow, GitHub refused the push (the App has no workflows permission); the page showed "error: failed to push some refs to ''https://github.com", the task as Done, and "Actions page.Not finished".'
+
+  - id: M1A-017e
+    title: 'A switch per repository, on by default, that lets agents change CI files (.github/workflows): tokens with workflows only where it is on'
+    milestone: M1a
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-017a, M6-001]
+    paths:
+      - 'crates/hub/migrations/0067_repo_ci_files.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/github/ci_files.rs'
+      - 'crates/hub/src/github/mod.rs'
+      - 'crates/hub/src/github/app.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/tests/github_app.rs'
+      - 'ui/screens/Repos.tsx'
+      - 'ui/screens/Settings.tsx'
+      - 'ui/App.tsx'
+      - 'ui/store.ts'
+      - 'ui/address.ts'
+      - 'ui/tests/ci-files.test.tsx'
+      - 'docs/ops/github-app.md'
+    acceptance:
+      - 'Every repository may have its CI files changed unless a row in repo_settings turns it off; only Laelaps owners and admins who are also admins of the repository on GitHub (one of their connected accounts) change it (PUT /v1/github/repo-settings/{owner}/{name}, audited repo.ci_files); viewers read it (GET /v1/github/repo-settings)'
+      - 'A GitHub App token asks for workflows: write only for repositories that are on; repositories turned off get their own token without it, so they never share one'
+      - 'An installation without the Workflows permission still gives a token (asked again without it after GitHub''s 422), the workspace still starts, and the settings name the owner (github_app_gaps) until a token with it is given'
+      - 'Settings > Repositories shows each repository''s switch, says beside it that a CI file can read that repository''s saved keys, and names the owners whose app lacks the permission'
+    verify:
+      - 'cargo test -p hub --test github_app'
+      - 'cargo test -p hub --lib github::ci_files'
+      - 'ui/tests/ci-files.test.tsx (CI)'
+    evidence: 'Jacob 2026-12-27: "Yes, build the switch", then "On by default please". Chosen: Laelaps owners and admins may change it (as the workspace image and credential bindings), and only for a repository they are an admin of on GitHub (Jacob 2026-12-27: "As long as we follow repo admin rules it should be fine"). Not in this item: with the switch off, a CI change the person''s own prompt asked for or approves on a card (next item); the App''s Workflows permission is Jacob''s step (docs/ops/github-app.md#ci-files). Checks: cargo fmt, clippy -D warnings; hub lib 576 and github_app 17 passed; a2a-worker wasm32 check clean.'
+
+  - id: M6-001d
+    title: 'Follow the repos'' own GitHub rules after creation: only a cloud workspace''s owner steers its tasks, and the owner''s push access is checked again at every start, wake and token refresh'
+    milestone: M6
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M6-001c, M4-008c]
+    paths:
+      - 'crates/hub/src/workspaces/login.rs'
+      - 'crates/hub/src/auth/service.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/tests/github_app.rs'
+    acceptance:
+      - 'A prompt, run, approval, cancel, session, queued-task removal or rename on a thread whose host is a cloud workspace is refused (403) for anyone but the workspace''s owner, an org admin included; reading, export and an admin''s delete are not refused; threads on a person''s own computer keep the checks they had'
+      - 'At every start, wake (by hand or for a message) and token refresh of a workspace with github_app bindings, the owner''s push access to each repo is checked again with their connected GitHub accounts: a clear no refuses (403) naming the repo; an answer GitHub could not give lets the work go on'
+    verify:
+      - 'cargo test -p hub --test github_app'
+    evidence: 'Jacob 2026-12-27: "As long as we follow repo admin rules it should be fine. E.g. another person not in the laelaps repo won''t be able to edit it right? Only admins and repo editors?" Before: creation checked the creator''s push access (github::accounts::push_check) and guard_thread kept new threads on a signed-in workspace to its owner, but authorize_thread checked only the role and the org on an existing thread, and push access was never checked again. Checks: cargo fmt, clippy -D warnings; hub lib 574 and every non-live hub test passed; hub and a2a-worker wasm32 check clean.'
+
+  - id: M1A-017f
+    title: 'Where a repository''s CI-file switch is off, the workspace''s owner can allow one CI change from the task page: one workspace, one repository, one hour, that push alone'
+    milestone: M1a
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-017d, M1A-017e]
+    paths:
+      - 'crates/hub/migrations/0068_ci_file_grants.sql'
+      - 'crates/hub/src/db/mod.rs'
+      - 'crates/hub/src/github/ci_files.rs'
+      - 'crates/hub/src/credentials/mod.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'crates/hub/tests/github_app.rs'
+      - 'workers/workspace/src/outbound.ts'
+      - 'workers/workspace/src/index.ts'
+      - 'workers/workspace/test/ci-push.test.ts'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/ci-allow.test.ts'
+      - 'docs/ops/github-app.md'
+    acceptance:
+      - 'A task whose last push GitHub refused for a CI file (pr_failed code ci_files) shows Allow and push; nothing is pushed until it is pressed'
+      - 'POST /v1/workspaces/{id}/ci-files {repo}: only the workspace''s owner, only one of its repos; where the switch is on it answers needed false (the App lacks the permission) and records nothing; otherwise it records a yes for that workspace and repository for an hour (ci_file_grants, source card), audited repo.ci_files_allow'
+      - 'Before a push to github.com the outbound handler asks the hub (/internal/workspaces/{id}/credentials/push, the refresh grant''s check) for a token that may change CI files; the hub gives one, for that one repository, only while such a yes holds; it is used for that push and never kept; with none the push goes with the usual token'
+      - 'After the yes the page runs the task once more with a fixed message, and the pull request step pushes the commit the refusal left in the workspace'
+    verify:
+      - 'cargo test -p hub --test github_app'
+      - 'cd workers/workspace && npx vitest run test/ci-push.test.ts'
+      - 'ui/tests/ci-allow.test.ts (CI)'
+    evidence: 'Jacob 2026-12-27 17:04Z: "I think too if we ask it too or it gets permission we should allow it". The button is the first source of a yes (ci_file_grants.source = card); a second, the person''s own message asking for it, can be added beside it once Jacob says whether the button alone is enough (telling a clear ask from a mention of CI in the text is not reliable).'
+
+  - id: M1A-017g
+    title: 'Agents can read their pull request''s CI results: every GitHub App token asks for read on checks, actions and statuses, each only where the installation has it'
+    milestone: M1a
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M1A-017e]
+    paths:
+      - 'crates/hub/src/github/app.rs'
+      - 'crates/hub/tests/github_app.rs'
+      - 'docs/ops/github-app.md'
+    acceptance:
+      - 'A token request adds checks, actions and statuses: read, and workflows: write where wanted, each only where the installation''s permissions (GET /repos/{o}/{r}/installation) list it'
+      - 'One missing permission never takes the others: an installation with workflows but without checks still gives workflows, and the other way round'
+      - 'Where the installation answer lists no permissions, a 422 is retried without the CI reads, then without workflows (keeping the reads), then with neither'
+    verify:
+      - 'cargo test -p hub --test github_app'
+    evidence: 'Coordinator relay 2026-12-28 01:07Z, after Jacob''s step list promised Checks, Actions and Commit statuses read: build the CI reading so Jacob changes the App once with all four.'
+
   - id: M4-014e
     title: 'No questions, but a write to AGENTS.md or CLAUDE.md is the person''s to allow, and an unapproved change stays out of the task''s commit'
     milestone: M4
@@ -10947,6 +11540,41 @@ items:
     verify:
       - 'nsh test ui/tests/progress.test.ts'
     evidence: 'Jacob 2026-12-25 21:47Z: "Still seems like it''s slow. Can we do deterministic rendering or something so it''s never stick ?" Measured that day (hub audit log): Start to task 4.5-5.2 s warm, 17.6-27 s cold (container boot); a follow-up to a sleeping task 25 s, with the page saying Done and nothing named because the starting steps showed only before a task''s first run.'
+  - id: M7-019
+    title: 'The home''s box starts a task by itself, with photos and files; the full form is a button away'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: in_progress
+    blocked_on: 'Live after the runner can fetch attachments in cloud workspaces (the build thread''s fix)'
+    deps: [M7-012e, M4-007b, M2-009]
+    paths:
+      - 'crates/hub/src/workspaces/launch.rs'
+      - 'docs/specs/client-api.md'
+      - 'docs/ux/standard.md'
+      - 'ui/attachments.ts'
+      - 'ui/hub.ts'
+      - 'ui/store.ts'
+      - 'ui/screens/TaskBox.tsx'
+      - 'ui/screens/Files.tsx'
+      - 'ui/screens/Home.tsx'
+      - 'ui/screens/NewTask.tsx'
+      - 'ui/screens/Starting.tsx'
+      - 'ui/screens/draft.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/workspace-screens.test.tsx'
+    acceptance:
+      - 'Start in the home''s box starts the task with the repo, branch, agent and sign-in the box shows, and opens the task''s page at once; New task is not shown on the way'
+      - 'The box and New task take photos and files; Start may be pressed while they upload, and the task waits for them on its page; one that failed stops the start and says so'
+      - 'The box''s repo and agent change in place, from the repos used before and those the GitHub accounts reach, or No repo'
+      - 'A button opens New task with everything in the box, and going back keeps it; both are one form'
+      - 'With a repo never chosen, or no sign-in for the agent, Start opens New task on it and sends nothing; a refused start opens it with the words and why'
+      - 'POST /v1/workspaces takes task.files, at most 10 file parts from POST /v1/attachments, sent after the prompt''s text; anything else is 400'
+    verify:
+      - 'cargo test -p hub --lib workspaces::launch'
+      - 'ui tests (CI ui job): workspace-screens'
+    evidence: 'Jacob 2026-12-27 16:48Z: "The mini start input doesn''t have image, etc and it should. Also, the secondary screen it goes to is redundant. If we send a chat from there it should just start. Maybe have a button to open the full thing too". New task had no photos or files either: task took a prompt alone.'
   - id: M4-014f
     title: 'The credential check''s off switch: on by default, the workspace creator can turn it off'
     milestone: M4
@@ -11003,3 +11631,462 @@ items:
     verify:
       - 'cargo run -p cli -- e2e tracer'
     evidence: 'CI of the pull request'
+
+  - id: UX-009
+    title: 'What is connecting, waking or starting moves: the hound''s trail after its words, one on a page'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M7-018, UX-006e]
+    paths:
+      - 'ui/components/Status.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'ui/screens/Terminal.tsx'
+      - 'ui/screens/Ask.tsx'
+      - 'ui/screens/SignIn.tsx'
+      - 'ui/screens/signins.tsx'
+      - 'ui/screens/Home.tsx'
+      - 'ui/tests/trail.test.tsx'
+      - 'docs/ux/standard.md'
+    acceptance:
+      - 'One component, Trail, runs after the words of every connecting, waking or starting state, and is gone when it ends'
+      - 'A step past its limit has no trail and keeps its words, what is wrong and what to do (M7-018)'
+      - 'Still under reduced motion; nothing but the words in a terminal'
+    verify:
+      - 'cd ui && nsh test tests/trail.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: APP-001
+    title: 'From an idea to code: Build saves a numbered brief, and a cloud task starts from it'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-026, M7-019]
+    paths:
+      - 'crates/hub/migrations/0073_idea_builds.sql'
+      - 'crates/hub/src/ideas/builds.rs'
+      - 'crates/hub/src/ideas/builds_tests.rs'
+      - 'crates/hub/src/ideas/routes.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'A brief is one version of the page and one of a sketch, under a number of its own; it never changes, and its task is set once'
+      - 'POST /v1/ideas/{id}/builds answers with the words and the files the task starts from; an empty page is 409 nothing_to_build'
+      - 'POST /v1/workspaces takes build {idea, number}: only the person whose brief it is starts it, once; a start that failed leaves the brief as it was'
+      - 'GET /v1/ideas/{id}/builds lists those that started, with the pull requests their tasks opened'
+    verify:
+      - 'cargo test -p hub --lib ideas::builds'
+      - 'bash scripts/hub-test.sh ideas'
+    evidence: 'CI of the pull request. The button on the idea page is APP-002.'
+
+  - id: APP-004
+    title: 'Put it live and Undo: an app a task built goes on the internet with one press, and comes back with one'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [APP-003]
+    paths:
+      - 'crates/hub/migrations/0075_live_apps.sql'
+      - 'crates/hub/src/apps/cloudflare.rs'
+      - 'crates/hub/src/apps/cloudflare_net.rs'
+      - 'crates/hub/src/apps/live.rs'
+      - 'crates/hub/src/apps/live_tests.rs'
+      - 'crates/hub/src/apps/routes.rs'
+      - 'crates/hub/tests/apps.rs'
+      - 'scripts/hub-test.sh'
+      - 'ui/apps.ts'
+      - 'ui/screens/LiveApp.tsx'
+      - 'ui/tests/app-card.test.tsx'
+      - 'docs/specs/client-api.md'
+      - 'docs/ops/hub.md'
+    acceptance:
+      - 'A person''s press alone puts an app live, after a question that says anybody with the address can open it; no tool of an agent does'
+      - 'The very files people tried go live, each with its type, and it counts as live only once the public address answers with them'
+      - 'A later task on the same folder of the same repo updates the same address; a name another Worker has is never taken'
+      - 'Undo puts back what was live before and says what it can''t change; Take it off stops the address, and it can come back'
+      - 'What goes wrong on the way leaves what was live, and is said in words'
+      - 'It is off until the desk has the secrets of an account that has apps alone'
+    verify:
+      - 'cargo test -p hub --lib apps::'
+      - 'bash scripts/hub-test.sh apps'
+      - 'cd ui && nsh test tests/app-card.test.tsx'
+    evidence: 'CI of the pull request, against a stand-in for Cloudflare. The first real one waits for the apps'' account.'
+
+  - id: APP-005
+    title: 'Merge it: a task''s pull request is merged from the task, so nobody has to go to GitHub'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M6-001c]
+    paths:
+      - 'crates/hub/src/github/pulls.rs'
+      - 'crates/hub/src/github/pulls_tests.rs'
+      - 'crates/hub/src/github/accounts.rs'
+      - 'crates/hub/src/github/accounts_routes.rs'
+      - 'crates/hub/src/a2a/forward.rs'
+      - 'ui/pulls.ts'
+      - 'ui/screens/PullCards.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/pull-cards.test.tsx'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'A task''s pull request says how it stands: its checks, conflicts, or the repo''s own rules, in words'
+      - 'One press and a yes merge it with the person''s own GitHub account, at the commit they saw; the draft mark is taken off first'
+      - 'What GitHub would not let that person merge is not merged here, and only pull requests the task opened are'
+      - 'Without an answer from GitHub it is its name and the way there, as before'
+    verify:
+      - 'cargo test -p hub --lib github::pulls'
+      - 'cd ui && nsh test tests/pull-cards.test.tsx'
+    evidence: 'CI of the pull request, against a stand-in for GitHub.'
+
+  - id: APP-006
+    title: 'Build it makes the app''s private repo, where the GitHub App may'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [APP-002, APP-005]
+    paths:
+      - 'crates/hub/src/github/new_repo.rs'
+      - 'crates/hub/src/github/app.rs'
+      - 'crates/hub/src/github/accounts.rs'
+      - 'crates/hub/src/github/accounts_routes.rs'
+      - 'ui/repos.ts'
+      - 'ui/screens/Starting.tsx'
+      - 'ui/screens/TaskBox.tsx'
+      - 'docs/ops/github-app.md'
+    acceptance:
+      - 'The question where an app''s code goes offers a new private repo first, in each organization the app may make one in'
+      - 'It is made with a token that can do that alone, always private, under a name that is free'
+      - 'Without the permission, or for somebody whose GitHub account doesn''t see the app there, nothing is offered and nothing is made'
+    verify:
+      - 'cargo test -p hub --lib github::new_repo'
+      - 'cargo test -p hub --test github_app'
+      - 'cd ui && nsh test tests/build.test.tsx'
+    evidence: 'CI of the pull request, against a stand-in for GitHub. The first real one waits for the permission.'
+
+  - id: APP-007
+    title: 'An app is made public for the first time by two people, where there are two'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [APP-004]
+    paths:
+      - 'crates/hub/migrations/0076_live_asks.sql'
+      - 'crates/hub/src/apps/live.rs'
+      - 'crates/hub/src/apps/live_tests.rs'
+      - 'crates/hub/src/apps/routes.rs'
+      - 'ui/apps.ts'
+      - 'ui/screens/LiveApp.tsx'
+      - 'ui/tests/app-card.test.tsx'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'With two people or more who can, the first press asks, and only the yes of another person to that same version puts it live'
+      - 'Any of them can be the second person; whoever asked can take it back, and the others can say no'
+      - 'With one person, and for updates, Undo and Take it off, one press is enough'
+    verify:
+      - 'cargo test -p hub --lib apps::live_tests'
+      - 'cd ui && nsh test tests/app-card.test.tsx'
+    evidence: 'CI of the pull request.'
+
+  - id: APP-002
+    title: 'Build it: one press on an idea starts the task that makes the app'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [APP-001, IDEA-042]
+    paths:
+      - 'ui/builds.ts'
+      - 'ui/next.ts'
+      - 'ui/screens/Build.tsx'
+      - 'ui/screens/Idea.tsx'
+      - 'ui/screens/Starting.tsx'
+      - 'ui/screens/draft.ts'
+      - 'ui/tests/build.test.tsx'
+      - 'docs/ux/standard.md'
+    acceptance:
+      - 'With a page that says enough and a sketch, "Build it" is what comes next; with one of the two it stands behind what comes first'
+      - 'One press saves the brief, sends the page and the sketch along as files and starts the task; the first time its page asks which repo, and after that it goes to the same one'
+      - 'One that did not start says why on the idea, starts nothing later, and leaves what was typed for another task as it was'
+      - 'The idea lists its builds, each with its task and its pull requests'
+    verify:
+      - 'cd ui && nsh test tests/build.test.tsx'
+      - 'cd ui && nsh test tests/next.test.ts'
+      - 'node --test ui/actions.test.mjs'
+    evidence: 'CI of the pull request'
+
+  - id: APP-003
+    title: 'Open the app: a cloud task shows what it built, privately, before anything goes live'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [APP-002, IDEA-026]
+    paths:
+      - 'crates/desk-worker/**'
+      - 'crates/app-worker/**'
+      - 'crates/hub/migrations/0074_app_views.sql'
+      - 'crates/hub/src/apps/**'
+      - 'crates/hub/src/fleet/routes.rs'
+      - 'crates/hub/tests/apps.rs'
+      - 'scripts/hub-test.sh'
+      - '.github/workflows/deploy-hub.yml'
+      - 'ui/apps.ts'
+      - 'ui/screens/AppCard.tsx'
+      - 'docs/specs/client-api.md'
+      - 'docs/ops/hub.md'
+    acceptance:
+      - 'The tool app_show copies the files of a built app out of the workspace, byte for byte, as the agent''s own user; a folder that is no built app, or has a key in it, is refused with what to do'
+      - 'A person who is signed in opens it with one press, from the task and from the idea; its address opens nothing for anybody else, nor twice, and it closes when they sign out or leave'
+      - 'The app runs without an origin and reaches its own files alone; each file is served as the type it is'
+      - 'A task keeps its ten newest versions, and deleting it deletes them'
+      - 'The desk is a Worker of its own, without a public URL, and no key is in it yet'
+    verify:
+      - 'cargo test -p hub --lib apps::'
+      - 'cargo test -p app-worker'
+      - 'bash scripts/hub-test.sh apps'
+      - 'cd ui && nsh test tests/build.test.tsx'
+    evidence: 'CI of the pull request. Reading a folder out of a real workspace is tried live after the deploy.'
+
+  - id: TASK-001
+    title: 'The agent''s plan is a live checklist on its task, and a step keeps its name when it is updated'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M7-018]
+    paths:
+      - 'ui/transcript.ts'
+      - 'ui/components/Transcript.tsx'
+      - 'ui/tests/plan.test.tsx'
+      - 'ui/tests/PlanAlone.tsx'
+      - 'docs/ux/standard.md'
+    acceptance:
+      - 'An Activity plan is one item per task that each change replaces; while the run goes on it is a checklist above the current step, and a long one shows the part it is at'
+      - 'After the run it is one line, how many points are done, that opens to them; it does not split the fold of the steps around it'
+      - 'A ToolCallStart that comes again with some fields leaves the others: title, kind, status and paths'
+      - 'A helper of Teumi keeps its name while its step tells how far it is'
+    verify:
+      - 'cd ui && nsh test tests/plan.test.tsx'
+    evidence: 'CI of the pull request'
+
+  - id: TASK-002
+    title: 'The mode, model and effort of a task change while it works, and leaving "no questions" brings the questions back'
+    milestone: M7
+    phase: P4
+    lane: runner
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-001]
+    paths:
+      - 'crates/sidecar/src/bridge/picks.rs'
+      - 'crates/sidecar/src/bridge/session_config.rs'
+      - 'crates/runner/src/server/router.rs'
+      - 'crates/hub/src/machines/admin.rs'
+      - 'crates/hub/src/threads/picked.rs'
+      - 'crates/hub/tests/cloud_tools.rs'
+      - 'ui/picks.ts'
+      - 'ui/screens/Picks.tsx'
+      - 'docs/specs/tunnel.md'
+    acceptance:
+      - 'A session that began in bypassPermissions asks the person from the next step on after another mode is picked, in the middle of a run and while a question is open, and after a restart'
+      - 'So it does after its cloud container was lost with the runner''s record: the hub remembers the pick'
+      - 'A mode looser than the machine allows is not listed and is refused'
+      - 'What was picked is set again on a session attached later; an option the agent no longer has is left alone'
+      - 'The task offers it only where the computer says it holds (capabilities.features picks), and shows a change as made only when the agent has taken it'
+    verify:
+      - 'cargo test -p sidecar --test permission'
+      - 'cargo test -p runner --test server_mode'
+      - 'TEUMI_BIN=<teumi newer than 0.1.20> cargo test -p sidecar --test teumi_picks'
+      - 'TEUMI_BIN=<teumi newer than 0.1.20> bash scripts/cloud-tools-test.sh'
+      - 'cd ui && nsh test tests/picks.test.tsx'
+    evidence: 'CI of the pull request; teumi_picks run against Teumi main at 5b611cf on Dec 29'
+
+  - id: TASK-003
+    title: 'A message sent while the agent works reaches it at its next step, once'
+    milestone: M7
+    phase: P4
+    lane: hub
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-002]
+    paths:
+      - 'crates/hub/src/threads/steer.rs'
+      - 'crates/hub/src/threads/steer_tests.rs'
+      - 'crates/hub/src/threads/core.rs'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'docs/specs/client-api.md'
+      - 'docs/specs/turn-event.md'
+    acceptance:
+      - 'A prompt with now, or POST /pending/{task}/now, hands a waiting message to the agent that works; it leaves the queue only when the agent has it'
+      - 'Refused, expired or too late, it starts a turn of its own as before: never lost, never read twice'
+      - 'In the conversation it stands where the agent read it, and the turn, its plan and its current step go on around it'
+      - '"Queued (1 ahead)." goes when the message it is about shows; "Wake it again" says that it wakes, or that it could not'
+    verify:
+      - 'cargo test -p hub --lib threads::'
+      - 'TEUMI_BIN=<teumi newer than 0.1.20> cargo test -p sidecar --test teumi_picks'
+      - 'cd ui && nsh test tests/send-now.test.ts'
+      - 'bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request; teumi_picks run against Teumi main at 5b611cf on Dec 29'
+
+  - id: TASK-004
+    title: 'A task says when the agent lost the conversation and its files came back from a backup'
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-003]
+    paths:
+      - 'ui/transcript.ts'
+      - 'ui/components/Transcript.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/lost.test.ts'
+    acceptance:
+      - 'message_resent is one line per message: how much of the conversation the agent has back, and what the person can do'
+      - 'The files are named only in a cloud copy with a repo whose computer started anew and has ended no turn since'
+    verify:
+      - 'cd ui && nsh test tests/lost.test.ts'
+    evidence: 'CI of the pull request'
+
+  - id: TASK-005
+    title: 'A task whose agent stopped itself for the person waits for them, and is not done'
+    milestone: M7
+    phase: P4
+    lane: hub
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-003]
+    paths:
+      - 'crates/protocol/src/turn_event/event.rs'
+      - 'crates/protocol/src/mapping/acp_turn.rs'
+      - 'crates/sidecar/tests/teumi_picks.rs'
+      - 'crates/hub/src/threads/core.rs'
+      - 'crates/hub/src/notify/job.rs'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/tests/asks.test.ts'
+    acceptance:
+      - 'A turn that Teumi 0.1.21 ends because its model went round in circles ends with stop_reason needs_person'
+      - 'Until the next message its row is needs_you, the push says "Waiting for you", and the page says "Paused, waiting for you"'
+      - 'teumi_picks fails when a newer Teumi says it in other words'
+    verify:
+      - 'cargo test -p protocol --test golden_acp_turn'
+      - 'cargo test -p hub --lib'
+      - 'TEUMI_BIN=<teumi 0.1.21 or newer> cargo test -p sidecar --test teumi_picks'
+      - 'cd ui && nsh test tests/asks.test.ts'
+    evidence: 'CI of the pull request; teumi_picks run against the released Teumi 0.1.21 on Dec 29'
+  - id: TASK-006
+    title: "The page says what is known: a copy's real state, the hosts it may reach, why an agent didn't start, and Stopped at once"
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-005]
+    paths:
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'ui/status.ts'
+      - 'ui/progress.ts'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/screens/Setup.tsx'
+      - 'ui/screens/Workspaces.tsx'
+    acceptance:
+      - "A copy says Running only while its machine is connected; one nobody has heard from says since when"
+      - "A copy's page shows the hosts every cloud task may download from, marked as defaults, and a test holds the list to the outbound handler's"
+      - "An agent that doesn't start says so with its reason and offers a look at the sign-in; a new task's page does too after three minutes"
+      - "Each way the runner ends a session reads in plain words, with Sign in again or Send it again; the message is one press away"
+      - 'After Stop the page says Stopped as soon as the task has ended, and Stopping goes with it'
+    verify:
+      - 'cargo test -p hub --lib workspaces::'
+      - 'cd ui && nsh test tests/workspaces.test.ts tests/workspace-screens.test.tsx tests/progress.test.ts tests/screens.test.tsx tests/trail.test.tsx tests/failures.test.tsx'
+      - 'SM_UI_TESTS=e2e/composer.test.tsx bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request; the Stop test fails on the page before this change'
+  - id: TASK-007
+    title: "A task whose cloud copy is gone says so, and shows no machine id"
+    milestone: M7
+    phase: P4
+    lane: ui
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [TASK-006]
+    paths:
+      - 'ui/store.ts'
+      - 'ui/status.ts'
+      - 'ui/progress.ts'
+      - 'ui/transcript.ts'
+      - 'ui/screens/Session.tsx'
+      - 'ui/screens/Setup.tsx'
+      - 'ui/screens/Workspaces.tsx'
+    acceptance:
+      - "A task whose copy was archived says that it is gone, offers Stop for a message that waits, and a start in a new copy"
+      - 'No page shows the id of a cloud machine; a quiet copy is not said to be up'
+    verify:
+      - 'cd ui && nsh test tests/progress.test.ts tests/workspaces.test.ts tests/failures.test.tsx'
+      - 'SM_UI_TESTS=e2e/composer.test.tsx bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request; seen on the live site on Dec 30 before the change'
+  - id: AUTH-010
+    title: "The others can sign in: an invite for a GitHub account, and what is a person's stays theirs alone"
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [M2-003i]
+    paths:
+      - 'crates/hub/migrations/0079_invite_github_id.sql'
+      - 'crates/hub/src/machines/owner.rs'
+      - 'crates/hub/src/members/accept.rs'
+      - 'crates/hub/src/members/mod.rs'
+      - 'crates/hub/src/auth/github.rs'
+      - 'crates/hub/src/secrets/mod.rs'
+      - 'crates/hub/src/notify/service.rs'
+      - 'ui/invites.ts'
+      - 'ui/screens/Members.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'ui/transcript.ts'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'An invited GitHub account joins by signing in with GitHub; no other account does, and the hub sends nobody anything'
+      - "Only the person whose computer it is runs, writes to, answers or stops a task there, whatever anybody's role"
+      - "A saved key and a cloud workspace serve only who added them, and a push about a task goes to its person"
+      - "Another person's task is there to read, says whose it is, and shows who wrote each message and gave each answer once more than one person has"
+    verify:
+      - 'cargo test -p hub --lib'
+      - 'cargo test -p hub --test github_signin --test github_app'
+      - 'cd ui && nsh test tests/people.test.tsx tests/screens.test.tsx'
+      - 'SM_UI_TESTS=e2e/members.test.tsx bash ui/e2e/run.sh'
+    evidence: 'CI of the pull request, with stand-in accounts. The first real invite is its owner''s to send.'

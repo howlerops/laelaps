@@ -40,7 +40,9 @@ const FILES = new Set([
   "id_ecdsa",
   "id_ed25519",
 ]);
-const DIRS = new Set([".teumi"]);
+// `.sm` is where the runner writes files someone attached to a task (sidecar::bridge::files):
+// never pushed, whoever committed them.
+const DIRS = new Set([".teumi", ".sm"]);
 
 /** The first credential pattern in `text`, or null. */
 export function credentialIn(text: string, where: string): Finding | null {
@@ -183,4 +185,72 @@ export function refusalText(f: Finding | null, error?: string): string {
     `(for a file, also add it to .gitignore), then push again. Sign-ins, keys and private ` +
     `dotfiles like .env are never pushed from a Laelaps workspace.\n`
   );
+}
+
+/** One pkt-line (git's protocol framing): four hex digits of length, then the payload. */
+function pkt(payload: Uint8Array): Uint8Array {
+  const out = new Uint8Array(payload.length + 4);
+  out.set(new TextEncoder().encode((payload.length + 4).toString(16).padStart(4, "0")));
+  out.set(payload, 4);
+  return out;
+}
+
+function concat(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+/** The longest reason a refusal carries, on one line. A side-band packet is 1000 bytes at most (header and band byte included), and a longer report is split across packets. */
+const REASON_MAX = 600;
+
+/**
+ * git's own answer to a receive-pack that Laelaps refuses (Dec 29): `unpack ok`, then `ng <ref>
+ * <reason>` for each ref, so git prints `! [remote rejected] … (reason)` and the runner's page
+ * says why. A 403's text is never shown by git, only "the remote end hung up". `null` when the
+ * push's commands cannot be read or it did not ask for a report: the caller answers 403 then.
+ * `reason` must never hold a credential: it names only the kind of thing found and where.
+ */
+export function refusedPushAnswer(body: Uint8Array, reason: string): Response | null {
+  const refs: string[] = [];
+  let caps: string[] = [];
+  let at = 0;
+  for (;;) {
+    if (at + 4 > body.length) return null;
+    const len = Number.parseInt(latin1.decode(body.subarray(at, at + 4)), 16);
+    if (!Number.isFinite(len) || (len !== 0 && len < 4) || at + len > body.length) return null;
+    if (len === 0) break;
+    const [line, extra] = latin1.decode(body.subarray(at + 4, at + len)).replace(/\n$/, "").split("\0");
+    if (refs.length === 0) caps = (extra ?? "").split(" ");
+    const ref = line!.split(" ")[2];
+    if (!ref || /[\s\0]/.test(ref)) return null;
+    refs.push(ref);
+    at += len;
+  }
+  if (refs.length === 0 || !caps.some((c) => c === "report-status" || c === "report-status-v2")) return null;
+  let why = reason.replace(/\s+/g, " ").trim();
+  if (why.length > REASON_MAX) why = `${why.slice(0, REASON_MAX - 1)}…`;
+  const enc = new TextEncoder();
+  const report = concat([
+    pkt(enc.encode("unpack ok\n")),
+    ...refs.map((ref) => pkt(enc.encode(`ng ${ref} ${why}\n`))),
+    enc.encode("0000"),
+  ]);
+  const band = caps.includes("side-band-64k") ? 65515 : caps.includes("side-band") ? 995 : 0;
+  let out = report;
+  if (band > 0) {
+    const chunks: Uint8Array[] = [];
+    for (let i = 0; i < report.length; i += band) {
+      chunks.push(pkt(concat([new Uint8Array([1]), report.subarray(i, i + band)])));
+    }
+    out = concat([...chunks, enc.encode("0000")]);
+  }
+  return new Response(out, {
+    status: 200,
+    headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" },
+  });
 }

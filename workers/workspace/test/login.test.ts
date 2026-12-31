@@ -14,6 +14,8 @@ import {
   HARNESS_TOKEN_FILE,
   LOGIN_EXPORT_DIR,
   LOGIN_IMPORT_DIR,
+  LOGIN_MISSING_CLEAR_SCRIPT,
+  LOGIN_MISSING_SET_SCRIPT,
   type BackupHandle,
   type Result,
 } from "../src/types";
@@ -54,6 +56,7 @@ function pair(sourceName = "org_a:ws_src", targetName = "org_a:ws_new") {
   const asked: string[] = [];
   const logins: LoginSource = {
     self: targetName,
+    filesFrom: async () => ({ ok: false, error: { code: "invalid_state", message: "no files" } }),
     exportFrom: async (name) => {
       asked.push(name);
       return source.exportLogin({});
@@ -211,6 +214,87 @@ describe("start with loginFrom", () => {
   });
 });
 
+// Dec 29, sorting-visualizer: a lost container comes back with /workspace only, so the sign-in
+// it was given at its start was gone and its agent could not start. Each wake now copies it
+// again where it is missing, and leaves one that is there alone.
+describe("wake with loginFrom", () => {
+  async function asleep(lost: boolean) {
+    const t = pair();
+    ok(await t.source.start({ image: IMG }));
+    t.sourcePort.files.add(HARNESS_TOKEN_FILE);
+    ok(await t.target.start({ image: IMG, loginFrom: t.sourceName, sleepAfterMs: 30_000 }));
+    t.targetPort.files.add(HARNESS_TOKEN_FILE);
+    if (lost) {
+      t.targetPort.vanish();
+      t.targetPort.files.delete(HARNESS_TOKEN_FILE);
+      expect(ok(await t.target.status()).asleep).toBe(true);
+    } else {
+      t.clock.now += 30_000;
+      await t.target.onAlarm();
+    }
+    t.asked.length = 0;
+    t.targetPort.scripts.length = 0;
+    t.targetPort.restoredTo.clear();
+    return t;
+  }
+
+  it("after a lost container, copies the sign-in again before the runner goes on", async () => {
+    const { target, targetPort, asked, sourceName, bucket } = await asleep(true);
+    const w = ok(await target.wake({ loginFrom: sourceName }));
+    expect(w.login).toBe("copied");
+    expect(asked).toEqual([sourceName]);
+    expect([...targetPort.restoredTo.values()]).toContain(LOGIN_IMPORT_DIR);
+    expect(targetPort.scripts).toContain(IMPORT_SCRIPT);
+    expect(targetPort.scripts).toContain(LOGIN_MISSING_CLEAR_SCRIPT);
+    expect(targetPort.scripts).not.toContain(LOGIN_MISSING_SET_SCRIPT);
+    // The copy's temporary backup is gone; the sleep's own backups stay for the next sleep.
+    expect([...bucket.values()].some((h) => h.dir === "/run/laelaps-login-export")).toBe(false);
+    expect(ok(await target.status()).sleepLog.at(-2)).toMatchObject({ event: "wake_login", login: "copied" });
+  });
+
+  it("leaves a sign-in that is there alone", async () => {
+    const { target, targetPort, asked, sourceName } = await asleep(false);
+    targetPort.files.add(HARNESS_TOKEN_FILE);
+    const w = ok(await target.wake({ loginFrom: sourceName }));
+    expect(w.login).toBe("kept");
+    expect(asked).toEqual([]);
+    expect(targetPort.scripts).not.toContain(IMPORT_SCRIPT);
+  });
+
+  it("when it cannot be copied, still wakes and leaves the runner its note; the next wake copies it", async () => {
+    const t = await asleep(true);
+    // The source lost its own sign-in meanwhile.
+    t.sourcePort.files.delete(HARNESS_TOKEN_FILE);
+    const w = ok(await t.target.wake({ loginFrom: t.sourceName }));
+    expect(w).toMatchObject({ state: "running", login: "missing" });
+    expect(t.targetPort.scripts).toContain(LOGIN_MISSING_SET_SCRIPT);
+    // A sleep, the source signed in again, a wake: the sign-in comes back and the note goes.
+    t.clock.now += 30_000;
+    await t.target.onAlarm();
+    t.sourcePort.files.add(HARNESS_TOKEN_FILE);
+    t.targetPort.scripts.length = 0;
+    const again = ok(await t.target.wake({ loginFrom: t.sourceName }));
+    expect(again.login).toBe("copied");
+    expect(t.targetPort.scripts).toContain(LOGIN_MISSING_CLEAR_SCRIPT);
+  });
+
+  it("a source the hub found gone gives the note, and asks no one", async () => {
+    const { target, targetPort, asked } = await asleep(true);
+    const w = ok(await target.wake({ loginLost: true }));
+    expect(w.login).toBe("missing");
+    expect(asked).toEqual([]);
+    expect(targetPort.scripts).toContain(LOGIN_MISSING_SET_SCRIPT);
+  });
+
+  it("a workspace given no sign-in wakes as before", async () => {
+    const { target, targetPort } = await asleep(true);
+    const w = ok(await target.wake({}));
+    expect(w.login).toBeUndefined();
+    expect(targetPort.scripts).not.toContain(LOGIN_MISSING_SET_SCRIPT);
+    expect(err(await new WorkspaceCore(new FakeSandbox(), store()).wake({ loginLost: 1 })).code).toBe("invalid_argument");
+  });
+});
+
 describe("loginStatus", () => {
   it("looks in the container while it runs and remembers it for while it sleeps", async () => {
     const { source, sourcePort } = pair();
@@ -251,6 +335,7 @@ describe("between Workspace DOs", () => {
   it("a DO that does not know its own name still checks the source's form", async () => {
     const plain = new WorkspaceCore(new FakeSandbox(), store(), Date.now, undefined, {
       self: undefined,
+      filesFrom: async () => ({ ok: false, error: { code: "invalid_state", message: "no files" } }),
       exportFrom: async () => ({ ok: false, error: { code: "invalid_state", message: "no login" } }),
     });
     expect(err(await plain.start({ image: IMG, loginFrom: "not a name" })).code).toBe("invalid_argument");

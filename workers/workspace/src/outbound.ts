@@ -22,7 +22,7 @@
 import { gunzipSync } from "node:zlib";
 import { placeholderOf, readTokenBody, refusal } from "./borrow";
 import { checkInstructionPush, instructionApiWrite } from "./instructionguard";
-import { checkApiBody, checkReceivePack, needsCheck, refusalText, type Finding } from "./pushguard";
+import { checkApiBody, checkReceivePack, needsCheck, refusalText, refusedPushAnswer, type Finding } from "./pushguard";
 import {
   BORROW_BODY_LIMIT,
   BORROW_PREFIX,
@@ -58,7 +58,7 @@ export interface EgressProps extends Outbound {
   workspace: string;
 }
 
-export type EgressEvent = "egress_denied" | "egress_credential" | "egress_refresh" | "egress_borrow";
+export type EgressEvent = "egress_denied" | "egress_credential" | "egress_refresh" | "egress_borrow" | "egress_ci_push";
 
 /** One log line. It never holds a credential, a header value or a query string. */
 export interface EgressLog {
@@ -78,7 +78,8 @@ export interface EgressLog {
     | "borrowed_elsewhere"
     | "credential_in_push"
     | "instruction_unapproved"
-    | "push_unreadable";
+    | "push_unreadable"
+    | "read_only";
   /** For `credential_in_push`: what kind of credential or file (never its value). */
   found?: string;
   /** For `egress_borrow`: the status the source answered (never its body). */
@@ -104,12 +105,47 @@ export interface EgressDeps {
   refresh?(grant: RefreshGrant): Promise<FreshRule[] | null>;
   /** The fresh tokens this isolate holds (one `FreshTokens` per Worker isolate). */
   fresh?: FreshTokens;
+  /**
+   * Asks the hub, before a push to `repo` (owner/name) on github.com, for a token that may change
+   * CI files (`askForPush`, M1A-017f): a value only when the repo's switch is off and the
+   * workspace's owner said yes to a CI change there within the hour. Used for that push alone,
+   * never kept. Null: the push goes with the usual token.
+   */
+  pushToken?(grant: RefreshGrant, repo: string): Promise<string | null>;
   now?(): number;
   /**
    * Hands a copy's ChatGPT refresh to its source's DO (M4-009b, `borrowRefresh` on the DO named
    * `source`). Without it a borrowing copy's refresh gets 503.
    */
   borrow?(source: string, request: BorrowRefreshRequest): Promise<BorrowRefreshResponse>;
+}
+
+/** The repo (owner/name) of a git push to github.com, from `/owner/name(.git)/git-receive-pack`. */
+export function pushRepo(host: string, path: string): string | null {
+  if (host !== "github.com") return null;
+  const m = /^\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/git-receive-pack$/.exec(path);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+/**
+ * Asks the hub for a push token (M1A-017f): `POST /internal/workspaces/{id}/credentials/push` with
+ * the grant and the repo. Null on any failure or when the hub gives none; nothing is logged.
+ */
+export async function askForPush(a2a: Pick<Fetcher, "fetch"> | undefined, grant: RefreshGrant, repo: string): Promise<string | null> {
+  if (!a2a) return null;
+  try {
+    const url = `https://a2a.internal/internal/workspaces/${encodeURIComponent(grant.workspaceId)}/credentials/push`;
+    const response = await a2a.fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...grant, repo }),
+    });
+    if (!response.ok) return null;
+    const value = ((await response.json()) as { value?: unknown } | null)?.value;
+    return typeof value === "string" && FRESH_VALUE.test(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Ask for fresh tokens this long before a token expires. */
@@ -344,6 +380,10 @@ export function isAdminPath(host: string, method: string, path: string): boolean
     const under = REPO_ADMIN_UNDER[fourth];
     if (under && segs[4] !== undefined && under.has(segs[4])) return true;
     if (fourth === "branches" && segs[5] === "protection") return true;
+    // An agent opens pull requests for a person to review; it never merges one, or a branch, into
+    // another (Dec 27): a merge to main would land its CI files there, where the deploy key is.
+    if (method === "PUT" && fourth === "pulls" && segs[5] === "merge") return true;
+    if (method === "POST" && fourth === "merges" && segs.length === 4) return true;
   }
   return false;
 }
@@ -363,6 +403,10 @@ export function renderHeader(format: string, value: string): string {
 // Paths whose meaning the upstream may decode differently from the prefix check.
 const AMBIGUOUS_PATH = /%2f|%5c|\\/i;
 
+/**
+ * Every refusal of a host or a send says "egress policy": Teumi's fetch tool looks for those
+ * words to tell a workspace's refusal from the site's own answer (Dec 29).
+ */
 function deny(): Response {
   return new Response("Forbidden by the workspace's egress policy\n", { status: 403 });
 }
@@ -472,7 +516,7 @@ async function checkBody(
   } catch (error) {
     return { request: again, refuse: refusalText(null, error instanceof Error ? error.message : String(error)) };
   }
-  return found ? { request: again, refuse: refusalText(found), found } : { request: again, plain };
+  return found ? { request: again, refuse: refusalText(found), found, plain } : { request: again, plain };
 }
 
 /** A GitHub API GET with the workspace's own credential rules (M4-014e): JSON, or null on 404. */
@@ -492,6 +536,17 @@ function instructionUnchecked(error: unknown): string {
   return `Laelaps refused this push to GitHub: it could not check its AGENTS.md and CLAUDE.md files (${why}). Try the push again.\n`;
 }
 
+/**
+ * Hosts every cloud task may download from, though its allowlist does not name them (Jacob,
+ * Dec 29 17:35Z: "Yes, allow those three", npm, crates.io and nsh.dev): npm's registry (package
+ * documents and tarballs), crates.io's sparse index and its download host, and nsh.dev. Reads
+ * only (GET and HEAD): `npm publish` is a PUT to the registry and is refused; `cargo publish`
+ * goes to crates.io's API host, which is not here. No credential is added for them. A workspace
+ * whose allowlist names one of them keeps it as it is.
+ */
+export const READ_ONLY_HOSTS: readonly string[] = ["registry.npmjs.org", "index.crates.io", "static.crates.io", "nsh.dev"];
+const READ_METHODS = new Set(["GET", "HEAD"]);
+
 /** Handles one request from the sandbox. */
 export async function handleEgress(request: Request, props: EgressProps, deps: EgressDeps): Promise<Response> {
   let url = new URL(request.url);
@@ -507,8 +562,18 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
     return deny();
   }
   if (!props.allow.includes(host)) {
-    deps.log({ event: "egress_denied", ...base, reason: "host" });
-    return deny();
+    if (!READ_ONLY_HOSTS.includes(host)) {
+      deps.log({ event: "egress_denied", ...base, reason: "host" });
+      return deny();
+    }
+    if (!READ_METHODS.has(request.method)) {
+      deps.log({ event: "egress_denied", ...base, reason: "read_only" });
+      return new Response(`Forbidden by the workspace's egress policy: cloud tasks may only download from ${host}, not send to it.\n`, {
+        status: 403,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+    return deps.fetch(new Request(request, { redirect: "manual" }));
   }
   if (props.borrow) {
     const handled = await borrowed(request, url, host, { ...props, borrow: props.borrow }, deps, base);
@@ -523,7 +588,9 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
     const checked = await checkBody(request, kind, credentials);
     const refused = (text: string, reason: EgressLog["reason"], found?: string) => {
       deps.log({ event: "egress_denied", ...base, reason, ...(found ? { found } : {}) });
-      return new Response(text, { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+      // Dec 29: git shows a refusal only in its own words, so a push gets them.
+      const answer = kind === "pack" && checked.plain ? refusedPushAnswer(checked.plain, text) : null;
+      return answer ?? new Response(text, { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
     };
     if (checked.refuse !== undefined) return refused(checked.refuse, checked.found ? "credential_in_push" : "push_unreadable", checked.found?.kind);
     if (kind === "pack" && deps.instructionTree !== undefined && checked.plain) {
@@ -560,10 +627,20 @@ export async function handleEgress(request: Request, props: EgressProps, deps: E
         deps.log({ event: "egress_denied", ...base, reason: "path", binding: rule.id });
         return deny();
       }
-      const value =
+      let value =
         rule.expiresMs !== undefined
           ? await expiringValue(rule, props, deps, base)
           : (rule.value ?? (rule.secret !== undefined ? await deps.secret(rule.secret) : null));
+      // M1A-017f: a push the workspace's owner allowed a CI change for goes with a token that may
+      // change CI files, for this push alone.
+      const repo = rule.expiresMs !== undefined && request.method === "POST" ? pushRepo(host, path) : null;
+      if (repo && props.refresh && deps.pushToken) {
+        const widened = await deps.pushToken(props.refresh, repo);
+        if (widened) {
+          value = widened;
+          deps.log({ event: "egress_ci_push", ...base, binding: rule.id });
+        }
+      }
       if (value === null || value === "") {
         const reason = rule.expiresMs !== undefined ? "credential_expired" : "credential_unavailable";
         deps.log({ event: "egress_denied", ...base, reason, binding: rule.id });

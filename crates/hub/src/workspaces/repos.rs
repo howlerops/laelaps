@@ -55,6 +55,10 @@ pub struct RepoPlan {
     pub dir: String,
     /// The branch the runner checks out after the clone (`sm/<slug>`).
     pub work_branch: String,
+    /// The number of the brief this task builds (APP-001): an idea is private to the people who have
+    /// it, so nothing in a public repo names it or quotes the answer about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<i64>,
 }
 
 /// A GitHub login: 1 to 39 letters, digits and single hyphens, no hyphen at either end.
@@ -202,14 +206,26 @@ pub fn work_branch(name: &str, workspace_id: &str) -> String {
     format!("sm/{slug}")
 }
 
+/// The work branch of a workspace that builds an idea's brief (APP-001): its number and a piece of the
+/// workspace's id. A branch can be read by everybody in a public repo, and an idea's title is private.
+pub fn build_branch(brief: i64, workspace_id: &str) -> String {
+    let id = workspace_id.rsplit('_').next().unwrap_or_default();
+    let short: String = slugify(id).chars().take(8).collect();
+    format!("sm/build-{brief}-{short}")
+}
+
 /// Where each chosen repo goes: its name, or `owner-name` when another chosen repo has the same
 /// name. Two repos that would still share a directory are refused.
 pub fn plan(
     choices: &[RepoChoice],
     name: &str,
     workspace_id: &str,
+    brief: Option<i64>,
 ) -> Result<Vec<RepoPlan>, ApiError> {
-    let branch = work_branch(name, workspace_id);
+    let branch = brief.map_or_else(
+        || work_branch(name, workspace_id),
+        |brief| build_branch(brief, workspace_id),
+    );
     let mut out: Vec<RepoPlan> = Vec::with_capacity(choices.len());
     for choice in choices {
         let shared = choices
@@ -235,6 +251,7 @@ pub fn plan(
             issue: choice.issue,
             dir,
             work_branch: branch.clone(),
+            brief,
         });
     }
     Ok(out)

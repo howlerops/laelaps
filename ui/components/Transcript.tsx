@@ -1,8 +1,10 @@
 // The transcript (standard §6 Transcript): one conversation, in the reading typeface. Your message
 // stands on a soft band with the gold bar; the agent's words are plain text; the steps between them
 // fold into one line that opens; the step going on now is spelled out at the end; the files a turn
-// changed come after its answer. Commands, files and output are Geist Mono. A question is asked where
-// a message is typed (the screen's), not here.
+// changed come after its answer. While a run goes on its plan is a checklist above the step it is at;
+// after it, one line that opens. Commands, files and output are Geist Mono. A question is asked where
+// a message is typed (the screen's), not here. On a task's own page (`work`) the steps and the files are the
+// panel's (Work.tsx): here a finished step is one line that opens there, and the files another.
 
 import type { JSX } from "nsh";
 import { computed, signal, Text, View } from "nsh";
@@ -11,9 +13,11 @@ import {
   askedFor,
   type Block,
   blocks,
+  byLine,
   type Changed,
   commandOf,
   countLines,
+  currentPlan,
   currentStep,
   type Diff,
   diffLines,
@@ -21,12 +25,21 @@ import {
   footerOf,
   type Item,
   lineOf,
+  lostWords,
   outcomeOf,
-  isGoing, stepsLine,
+  isGoing,
+  planLine,
+  type PlanPoint,
+  planWindow,
+  severalWrote,
+  stepsLine,
   stepWords,
 } from "../transcript";
-import { Icon } from "./Button";
+import { withoutSuggestions } from "../context";
+import { Button, Icon } from "./Button";
 import { StatusDot } from "./Status";
+import { ChangedLine, StepDone } from "./Work";
+import type { StepAt, WorkView } from "../workview";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
 
@@ -48,13 +61,21 @@ const stepGlyph = (status: string | undefined) => (status === "failed" || status
 const stepTone = (status: string | undefined) =>
   status === "failed" || status === "error" ? "text-destructive" : status === "completed" || status === "finished" ? "text-done" : "text-muted-foreground";
 
-function UserLine(props: { item: Item }) {
+/** A message a person may keep as an entry of the project's context. */
+function KeepButton(props: { item: Item; onKeep: (item: Item) => void }) {
+  return <Button testID={`keep-${props.item.key}`} size="sm" variant="ghost" class="-ml-3 self-start" label="Keep" accessibilityLabel="Keep this for later tasks" onPress={() => props.onKeep(props.item)} />;
+}
+
+function UserLine(props: { item: Item; by: string }) {
   return (
     <View
       testID={`msg-${props.item.key}`}
-      accessibilityLabel={lineOf(props.item) ?? undefined}
+      accessibilityLabel={lineOf(props.item, props.by) ?? undefined}
       class="gap-1.5 border-l-4 border-attention bg-raised py-3 pl-3 pr-4 max-wide:-mx-4"
     >
+      <If when={props.by}>
+        <Text testID={`by-${props.item.key}`} class="text-meta font-medium text-muted-foreground">{props.by}</Text>
+      </If>
       <If when={props.item.text}>
         <Text class={join(PROSE, "font-medium")}>{props.item.text}</Text>
       </If>
@@ -77,7 +98,7 @@ function AgentText(props: { item: Item }) {
   return (
     <View testID={`msg-${props.item.key}`} accessibilityLabel={lineOf(props.item) ?? undefined}>
       <TextView
-        markdown={props.item.text ?? ""}
+        markdown={withoutSuggestions(props.item.text ?? "")}
         class={join(PROSE, "gap-3")}
         classes={{
           paragraph: PROSE,
@@ -129,7 +150,7 @@ export function DiffBlock(props: { diff: Diff; max?: number }) {
 }
 
 /** The last lines of a text, with "… N more lines" above them when cut. */
-function Tail(props: { text: string; max?: number }) {
+export function Tail(props: { text: string; max?: number }) {
   const all = () => props.text.replace(/\n+$/, "").split("\n");
   const max = () => props.max ?? MAX_OUTPUT;
   return (
@@ -227,6 +248,29 @@ function Steps(props: { id: string; items: Item[]; live: boolean; open: boolean;
   );
 }
 
+const pointMark = { completed: "✓", in_progress: "•", pending: "○" } as const;
+const pointWords = { completed: "done", in_progress: "now", pending: "to do" } as const;
+
+/** The points of a plan, each with its mark. A long one shows the part it is at. */
+function PlanPoints(props: { points: PlanPoint[]; live: boolean }) {
+  const part = () => (props.live ? planWindow(props.points) : { before: 0, shown: props.points, after: 0 });
+  const more = (text: string) => <Text class="pl-5 text-meta text-muted-foreground">{text}</Text>;
+  return (
+    <View class="gap-1">
+      <If when={part().before > 0}>{more(`${part().before} more before`)}</If>
+      <Each of={part().shown}>
+        {(point) => (
+          <View class="flex-row" accessibilityLabel={`${point().text}: ${pointWords[point().status]}`}>
+            <Mark glyph={pointMark[point().status]} tone={point().status === "completed" ? "text-done" : point().status === "in_progress" ? "text-attention" : undefined} />
+            <Text class={join("flex-1 text-row leading-[1.5]", point().status === "in_progress" ? "font-medium text-foreground" : "text-muted-foreground")}>{point().text}</Text>
+          </View>
+        )}
+      </Each>
+      <If when={part().after > 0}>{more(`${part().after} more after`)}</If>
+    </View>
+  );
+}
+
 /** The files a turn changed: one line each, opening to its diff. */
 function ChangedFiles(props: { files: Changed[]; isOpen: (id: string) => boolean; onPress: (id: string) => void; id: string }) {
   return (
@@ -259,12 +303,12 @@ function ChangedFiles(props: { files: Changed[]; isOpen: (id: string) => boolean
 }
 
 /** A question that was answered: what was said, and to what. */
-function Answered(props: { item: Item }) {
+function Answered(props: { item: Item; by: string }) {
   return (
     <View testID={`answered-${props.item.key}`} class="flex-row">
       <Mark glyph="❯" tone="text-attention" />
       <Text class="flex-1 text-body leading-[1.5] text-muted-foreground">
-        {`${outcomeOf(props.item)}: `}
+        {props.by ? `${outcomeOf(props.item)} (${props.by}): ` : `${outcomeOf(props.item)}: `}
         <Text class={askedFor(props.item) ? undefined : "font-mono text-row"}>{askedFor(props.item) ?? props.item.title ?? "a question"}</Text>
       </Text>
     </View>
@@ -282,23 +326,54 @@ function RunEnd(props: { item: Item; agent: string }) {
         <Text class={join(PROSE, "flex-1 font-semibold")}>{failure().title}</Text>
       </View>
       <Text class={join(PROSE, "pl-5")}>{failure().meaning}</Text>
-      <If when={props.item.message}>
-        <Text class={join(MONO, "pl-5 pt-1 text-muted-foreground")}>{props.item.message}</Text>
+      <If when={props.item.message && !failure().told}>
+        <Text class={join(MONO, "pl-5 pt-1 text-muted-foreground")}>{props.item.message?.replace(/^harness_missing: /, "")}</Text>
       </If>
     </View>
   );
 }
 
 /** The conversation, in order. `agent` is the agent's name ("Claude Code"), for what went wrong. */
-export function Transcript(props: { items: Item[]; running: boolean; agent: string; testID?: string }) {
+export function Transcript(props: { items: Item[]; running: boolean; agent: string; /** The person reading: the others are named beside what they wrote. */ me?: string; /** Its files are kept by backups (a cloud copy with a repo). */ backups?: boolean; testID?: string; /** Offers Keep on what a person wrote and on each turn's last answer. */ onKeep?: (item: Item) => void; /** The task's steps and files: a step is then one line that opens there, and so is what an answer changed. */ work?: WorkView }) {
   /** The folds that are open, by block id. */
   const open = signal<Record<string, boolean>>({});
   const isOpen = (id: string) => open()[id] === true;
   const toggle = (id: string) => open.set({ ...open(), [id]: !open()[id] });
-  const drawn = computed<Block[]>(() => blocks(props.items, props.running));
+  const several = computed(() => props.me !== undefined && severalWrote(props.items, props.me));
+  const by = (item: Item) => byLine(item, props.me, several());
+  const drawn = computed<Block[]>(() => {
+    const all = blocks(props.items, props.running);
+    if (!props.work) return all;
+    // The steps are the plan, and what a run has changed so far is in them.
+    const last = all.at(-1);
+    return all.filter((b) => b.kind !== "plan" && !(props.running && b === last && b.kind === "changed"));
+  });
+  /** The messages that offer Keep: the person's own, and the last text of each finished turn. */
+  const keepable = computed<Set<string>>(() => {
+    const out = new Set<string>();
+    if (!props.onKeep) return out;
+    let over = !props.running;
+    for (const b of [...drawn()].reverse()) {
+      if (b.kind !== "item") continue;
+      if (b.item.kind === "user") {
+        if (b.item.text) out.add(b.id);
+        over = true;
+      } else if (b.item.kind === "text" && over) {
+        out.add(b.id);
+        over = false;
+      }
+    }
+    return out;
+  });
+  const keep = (id: string, item: () => Item) => (
+    <If when={keepable().has(id)}>
+      <KeepButton item={item()} onKeep={(i) => props.onKeep?.(i)} />
+    </If>
+  );
   const now = () => (props.running ? currentStep(props.items) : null);
+  const plan = () => (props.running && !props.work ? currentPlan(props.items) : null);
   /** Steps still to come may join the last fold, so it has no ✓ yet. */
-  const isLive = (id: string) => props.running && drawn().filter((b) => b.kind !== "changed").at(-1)?.id === id;
+  const isLive = (id: string) => props.running && drawn().filter((b) => b.kind !== "changed" && b.kind !== "plan").at(-1)?.id === id;
   return (
     <View testID={props.testID} class="gap-4">
       <Each of={drawn()} key={(b) => b.id}>
@@ -306,26 +381,69 @@ export function Transcript(props: { items: Item[]; running: boolean; agent: stri
           const b = block();
           if (b.kind === "steps") {
             const items = () => (block() as Extract<Block, { kind: "steps" }>).items;
+            const work = props.work;
+            if (work)
+              return (
+                <>
+                  <Each of={work.linesOf(items()) ?? []} key={(at: StepAt) => `${at.turn.id}/${at.step.id}`}>
+                    {(at) => <StepDone view={work} at={at()} />}
+                  </Each>
+                  <If when={work.linesOf(items()) === null}>
+                    <Steps id={b.id} items={items()} live={isLive(b.id)} open={isOpen(b.id)} onPress={() => toggle(b.id)} />
+                  </If>
+                </>
+              );
             return <Steps id={b.id} items={items()} live={isLive(b.id)} open={isOpen(b.id)} onPress={() => toggle(b.id)} />;
+          }
+          if (b.kind === "plan") {
+            const points = () => (block() as Extract<Block, { kind: "plan" }>).points;
+            const done = () => points().every((point) => point.status === "completed");
+            return (
+              <Fold
+                testID={b.id}
+                label={planLine(points())}
+                open={isOpen(b.id)}
+                onPress={() => toggle(b.id)}
+                line={
+                  <>
+                    <Mark glyph={done() ? "✓" : "○"} tone={done() ? "text-done" : undefined} />
+                    <Text class="flex-1 text-body leading-[1.5] text-muted-foreground">{planLine(points())}</Text>
+                  </>
+                }
+              >
+                <PlanPoints points={points()} live={false} />
+              </Fold>
+            );
           }
           if (b.kind === "changed") {
             const files = () => (block() as Extract<Block, { kind: "changed" }>).files;
+            if (props.work) return <ChangedLine view={props.work} turn={b.id.slice("changed:".length)} files={files()} />;
             return <ChangedFiles id={b.id} files={files()} isOpen={isOpen} onPress={toggle} />;
           }
           const item = () => (block() as Extract<Block, { kind: "item" }>).item;
           switch (b.item.kind) {
             case "user":
-              return <UserLine item={item()} />;
+              return (
+                <View class="gap-1">
+                  <UserLine item={item()} by={by(item())} />
+                  {keep(b.id, item)}
+                </View>
+              );
             case "text":
-              return <AgentText item={item()} />;
+              return (
+                <View class="gap-1">
+                  <AgentText item={item()} />
+                  {keep(b.id, item)}
+                </View>
+              );
             case "interrupt":
-              return <Answered item={item()} />;
+              return <Answered item={item()} by={by(item())} />;
             case "run":
               return <RunEnd item={item()} agent={props.agent} />;
             case "note":
               return (
                 <Text testID={`note-${item().key}`} class={join("text-meta", item().status === "error" ? "text-destructive" : "text-muted-foreground")}>
-                  {item().text ?? ""}
+                  {item().lost ? lostWords(item().lost!, props.agent, props.backups === true) : (item().text ?? "")}
                 </Text>
               );
             default:
@@ -333,6 +451,12 @@ export function Transcript(props: { items: Item[]; running: boolean; agent: stri
           }
         }}
       </Each>
+      <If when={!!plan()}>
+        <View testID="plan" accessibilityLabel={planLine(plan()!)} class="gap-1.5">
+          <Text class="text-meta text-muted-foreground">{planLine(plan()!)}</Text>
+          <PlanPoints points={plan()!} live />
+        </View>
+      </If>
       <If when={props.running}>
         <View testID="working" class="flex-row items-start">
           <View class="h-5 w-5 justify-center">

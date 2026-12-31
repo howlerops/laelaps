@@ -18,7 +18,7 @@ pub const CRATE: &str = env!("CARGO_PKG_NAME");
 const USAGE: &str = "usage: laelaps [--rc [name]] [--permission-mode <mode>] [--agent <harness>] | laelaps login --hub <url> | laelaps logout | laelaps status | laelaps rc [flags] | \
 laelaps rc close <thread id> | laelaps trust <dir> | laelaps untrust <dir> | laelaps relay add|remove|list | laelaps mobile [--hub <url>] | laelaps doctor | \
 laelaps setup [provider] | laelaps ui [--hub <url>] [--target <t>] [--safe] | laelaps ui init|check|push|pull|reset|path|migrate|login|logout | laelaps connect <machine> <command> | \
-laelaps omp-bridge --listen <socket> | laelaps --host sandbox | laelaps claude-acp|claude-approve|claude-setup-token|claude-exec|claude-plan|openai-borrow|setup-copy (cloud workspace)\n\
+laelaps omp-bridge --listen <socket> | laelaps --host sandbox | laelaps claude-acp|claude-approve|claude-setup-token|claude-exec|claude-plan|openai-borrow|setup-copy|teumi-limit (cloud workspace)\n\
 `sm` is the same command, its short name: scripts and sandboxes keep calling `sm`.";
 const CONNECT_USAGE: &str = "usage: laelaps connect <machine> <command...>";
 const DOCTOR_USAGE: &str = "usage: laelaps doctor";
@@ -86,6 +86,7 @@ async fn dispatch(args: Vec<String>) -> Result<()> {
         }
         Some("openai-borrow") => std::process::exit(runner::openai_borrow::run(&args[1..])),
         Some("setup-copy") => std::process::exit(runner::setup_copy::run(&args[1..])),
+        Some("teumi-limit") => runner::teumi_limit::run(&args[1..]),
         Some("doctor") => run_doctor(&args[1..]),
         Some("setup") => run_setup(&args[1..]),
         Some("connect") => run_connect_cmd(&args[1..]).await,
@@ -381,6 +382,7 @@ async fn run_sandbox(login: runner::login::Login) -> Result<()> {
     runner::host::set_mode(runner::host::HostMode::Sandbox);
     // The harness user owns /workspace: the per-turn shadow commits run as it (M1A-012).
     runner::checkpoint::set_run_as(runner::host::HARNESS_USER);
+    let woke = runner::host::wake_marker(|name| std::env::var(name).ok()).is_some();
     if let Some(marker) = runner::host::wake_marker(|name| std::env::var(name).ok()) {
         // A wake: the Workspace DO is restoring our state; resume only once it is back.
         if runner::host::wait_for_wake(&marker, runner::host::WAKE_WAIT).await {
@@ -390,6 +392,10 @@ async fn run_sandbox(login: runner::login::Login) -> Result<()> {
         }
     }
     let state_dir = state_dir()?;
+    if woke {
+        // Each thread hears with its next prompt what the sleep stopped (Dec 29).
+        runner::wake_note::arm(&state_dir);
+    }
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();

@@ -28,6 +28,10 @@ pub struct Script {
     config_options: Option<Vec<SessionConfigOption>>,
     mcp_capabilities: Option<McpCapabilities>,
     steer: bool,
+    /// The error `session/new` answers with, for an agent that refuses to open a session (Dec 29).
+    refuse_new: Option<String>,
+    /// The error `initialize` answers with, for an agent that refuses to start at all (Dec 29).
+    refuse_initialize: Option<String>,
 }
 
 /// One prompt turn: steps executed in order.
@@ -109,6 +113,8 @@ impl Script {
                 "config_options",
                 "mcp_capabilities",
                 "steer",
+                "refuse_new",
+                "refuse_initialize",
             ],
             "script",
         )?;
@@ -147,12 +153,27 @@ impl Script {
                 .as_bool()
                 .ok_or_else(|| anyhow!("\"steer\" must be true or false"))?,
         };
+        let refusal = |key: &str| -> Result<Option<String>> {
+            match object.get(key) {
+                None => Ok(None),
+                Some(message) => Ok(Some(
+                    message
+                        .as_str()
+                        .ok_or_else(|| anyhow!("\"{key}\" must be the error's message"))?
+                        .to_owned(),
+                )),
+            }
+        };
+        let refuse_new = refusal("refuse_new")?;
+        let refuse_initialize = refusal("refuse_initialize")?;
         Ok(Self {
             turns,
             modes,
             config_options,
             mcp_capabilities,
             steer,
+            refuse_new,
+            refuse_initialize,
         })
     }
 
@@ -177,6 +198,16 @@ impl Script {
     /// the script says none.
     pub fn mcp_capabilities(&self) -> McpCapabilities {
         self.mcp_capabilities.clone().unwrap_or_default()
+    }
+
+    /// The error `session/new` answers with, if the script refuses new sessions.
+    pub fn refuse_new(&self) -> Option<&str> {
+        self.refuse_new.as_deref()
+    }
+
+    /// The error `initialize` answers with, if the script refuses to start.
+    pub fn refuse_initialize(&self) -> Option<&str> {
+        self.refuse_initialize.as_deref()
     }
 
     /// Whether the agent takes a message while a prompt runs, and says so in `initialize`.

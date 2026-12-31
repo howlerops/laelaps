@@ -15,8 +15,12 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 HUB_DIR=$REPO/crates/hub
-# The A2A Worker (crates/a2a-worker) runs in the same session.
+# The A2A Worker (crates/a2a-worker) and the desk Worker (crates/desk-worker: the UI profile, the apps)
+# run in the same session.
 A2A_DIR=$REPO/crates/a2a-worker
+DESK_DIR=$REPO/crates/desk-worker
+# And the page Worker (crates/page-worker), where several people write on an idea at once.
+PAGE_DIR=$REPO/crates/page-worker
 
 # CI-002: the wasm32 build goes to a target dir keyed by this worktree's root, like
 # scripts/hub-test.sh, so another worktree's build never replaces the hub this run serves.
@@ -47,6 +51,10 @@ scratch_created=0
 [[ -e $HUB_DIR/.wrangler ]] || scratch_created=1
 a2a_scratch_created=0
 [[ -e $A2A_DIR/.wrangler ]] || a2a_scratch_created=1
+desk_scratch_created=0
+[[ -e $DESK_DIR/.wrangler ]] || desk_scratch_created=1
+page_scratch_created=0
+[[ -e $PAGE_DIR/.wrangler ]] || page_scratch_created=1
 
 cleanup() {
   trap - EXIT INT TERM
@@ -61,6 +69,8 @@ cleanup() {
   fi
   if (( scratch_created )); then rm -rf "$HUB_DIR/.wrangler"; fi
   if (( a2a_scratch_created )); then rm -rf "$A2A_DIR/.wrangler"; fi
+  if (( desk_scratch_created )); then rm -rf "$DESK_DIR/.wrangler"; fi
+  if (( page_scratch_created )); then rm -rf "$PAGE_DIR/.wrangler"; fi
   rm -rf "$STATE"
 }
 trap 'cleanup; exit 0' TERM INT
@@ -75,7 +85,7 @@ trap cleanup EXIT
 STRIP_BIN=$STATE/cli-strip
 cp "${CARGO_TARGET_DIR:-$REPO/target}/debug/cli" "$STRIP_BIN" || { echo "FAIL: copy the cli binary" >&2; exit 1; }
 
-(cd "$HUB_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev -c wrangler.toml -c ../a2a-worker/wrangler.toml --local --ip 127.0.0.1 --port "$SM_PORT" \
+(cd "$HUB_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev -c wrangler.toml -c ../a2a-worker/wrangler.toml -c ../desk-worker/wrangler.toml -c ../page-worker/wrangler.toml --local --ip 127.0.0.1 --port "$SM_PORT" \
   --persist-to "$STATE/persist" \
   --var "BOOTSTRAP_OWNER_TOKEN:$BOOTSTRAP_OWNER_TOKEN" \
   --var "ATTACHMENT_SIGNING_KEY:$ATTACHMENT_SIGNING_KEY" \

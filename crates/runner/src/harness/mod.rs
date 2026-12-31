@@ -55,10 +55,11 @@ pub struct Harness {
 ///   checked 2026-12-15 (M7-001): `protocolVersion: 1`, loadSession, session list/fork/resume/
 ///   close, MCP http+sse. It is first in the table, so `sm` picks it by default where it is
 ///   installed and Teumi is not (plan rev 7, D1; Teumi first since M4-009f, [`default_found`]).
-/// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.20, the `teumi` binary of the release's
+/// - teumi (M4-009a): native `teumi acp` (Teumi 0.1.21, the `teumi` binary of the release's
 ///   `teumi-x86_64-unknown-linux-gnu.tar.gz`; howlerops/teumi crates/teumi-cli `Command::Acp`,
-///   "Agent Client Protocol server for editors: JSON-RPC over stdio"). Found from its source, not
-///   yet checked against a running binary.
+///   "Agent Client Protocol server for editors: JSON-RPC over stdio"), checked against the hub by
+///   crates/hub/tests/context_teumi.rs. It takes the session's MCP servers since 0.1.16, and
+///   `--allow` spares the person a question for each read-only search ([`CONTEXT_SEARCH_TOOL`]).
 /// - claude-code (M4-008c): the unmodified `claude` binary itself, which has no ACP mode; the
 ///   runner drives it through `sm claude-acp` ([`crate::claude_code`]) on the cloud workspace
 ///   owner's own Claude sign-in. Offered in a sandbox only ([`discover_in`]): on a person's own
@@ -129,14 +130,18 @@ pub const HARNESSES: &[Harness] = &[
         name: "teumi",
         acp: &[Entry {
             program: "teumi",
-            // Its rules otherwise ask before every tool of an MCP server. These two only read the
-            // idea its own task is about, and the hub answers them for no other (IDEA-003).
+            // Its rules otherwise ask before every tool of an MCP server. The first three only read
+            // the idea its own task is about, and the hub answers them for no other (IDEA-003).
             args: &[
                 "acp",
                 "--allow",
                 "mcp__fleet__idea_read",
                 "--allow",
                 "mcp__fleet__idea_read_talk",
+                "--allow",
+                "mcp__fleet__idea_read_sketch",
+                "--allow",
+                CONTEXT_SEARCH_TOOL,
             ],
         }],
     },
@@ -148,6 +153,11 @@ pub const HARNESSES: &[Harness] = &[
         }],
     },
 ];
+
+/// The hub's read-only search of what is kept for the task's repos (CTX-004), as Claude Code and
+/// Teumi name a tool of the [`mcp::FLEET_SERVER`]. It asks nobody: it only reads what every task on
+/// the repo may.
+pub const CONTEXT_SEARCH_TOOL: &str = "mcp__fleet__context_search";
 
 /// The harness that runs the unmodified Claude Code on the workspace owner's sign-in (M4-008c).
 pub const CLAUDE_CODE: &str = "claude-code";
@@ -224,9 +234,19 @@ pub fn capabilities(found: &[Found], max_sessions: u32) -> Capabilities {
         spawn: vec!["same_dir".to_owned(), "worktree".to_owned()],
         // A task may ask for ".", the folder this runs in (IDEA-005; server/router.rs), and a PDF comes
         // to its agent with its words (IDEA-021; sidecar's bridge/readable.rs).
-        features: ["workspace_here", "reads_files", "steers"]
-            .map(str::to_owned)
-            .to_vec(),
+        // `child_dispatch`: a delegated child's dispatch names its parent (crate::pulls).
+        // `dispatch_again`: a dispatch sent again after a restart is refused for a thread this
+        // runner has no record of (server/router.rs).
+        features: [
+            "workspace_here",
+            "reads_files",
+            "steers",
+            "child_dispatch",
+            "picks",
+            "dispatch_again",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
         relays: Vec::new(),
     }
 }
@@ -312,6 +332,30 @@ pub fn sandbox_env(harness: &str) -> &'static [(&'static str, &'static str)] {
 /// with the workspace's HTTPS intercept, while curl, Node and git do; plain HTTP to the handler
 /// stays on the machine.
 pub const TEUMI_ANTHROPIC_BASE_URL: &str = "http://api.anthropic.com";
+/// Tells Teumi that the workspace's outbound filter decides what it may reach (Dec 29).
+pub const TEUMI_EGRESS_FILTERED_ENV: &str = "TEUMI_EGRESS_FILTERED";
+
+/// The harness user's kept tools folder in a cloud workspace (M4-012a; the Workspace Worker's
+/// `HARNESS_KEPT_TOOLS_DIR`, in its sleep backup): installers put what an agent or the person
+/// installs there ([`HARNESS_TOOLS_ENV`]), so it comes back after sleep and wake.
+pub const HARNESS_KEPT_TOOLS_DIR: &str = "/home/harness/.local";
+
+/// The harness user's PATH in a cloud workspace: the kept tools' `bin/` first, then the image's
+/// own (images/workspace/Dockerfile `ENV PATH`). Set through `env` after `sudo`, whose
+/// `secure_path` would otherwise replace it. Never the runner's own PATH: the folder is the
+/// harness user's to write.
+pub const HARNESS_PATH: &str = "/home/harness/.local/bin:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// Where installers put things for the harness user in a cloud workspace (M4-012a): npm's
+/// global prefix, Bun's global installs (its cache stays out), `cargo install`'s root; and a
+/// CARGO_HOME the harness user can write (the image's /opt/cargo is read-only to it), not kept.
+pub const HARNESS_TOOLS_ENV: &[(&str, &str)] = &[
+    ("NPM_CONFIG_PREFIX", HARNESS_KEPT_TOOLS_DIR),
+    ("BUN_INSTALL", HARNESS_KEPT_TOOLS_DIR),
+    ("BUN_INSTALL_CACHE_DIR", "/home/harness/.cache/bun"),
+    ("CARGO_INSTALL_ROOT", HARNESS_KEPT_TOOLS_DIR),
+    ("CARGO_HOME", "/home/harness/.cargo"),
+];
 
 /// The variable the hub names, at every start and wake of a cloud workspace, the model keys its
 /// outbound handler injects (M4-009d, `workspaces::claude_key::EDGE_KEYS_ENV` in the hub): a
@@ -398,9 +442,10 @@ pub fn sandbox_args(harness: &str, keys: EdgeKeys) -> &'static [&'static str] {
 }
 
 /// [`spawn_command`] for an explicit host mode. In [`HostMode::Sandbox`] the command is
-/// `sudo -n -E -H -u harness -- <program> <args>`: `-n` never prompts, `-E` keeps the
-/// environment (the sandbox's machine credential was removed from it at start, see
-/// [`crate::host::take_sandbox_env`]) and `-H` gives the harness its own home. The machine
+/// `sudo -n -E -H -u harness -- /usr/bin/env PATH=<HARNESS_PATH> <program> <args>`: `-n` never
+/// prompts, `-E` keeps the environment (the sandbox's machine credential was removed from it at
+/// start, see [`crate::host::take_sandbox_env`]), `-H` gives the harness its own home and `env`
+/// gives it [`HARNESS_PATH`], with the kept tools first ([`HARNESS_TOOLS_ENV`]). The machine
 /// credential's variable is removed from the child's environment as well, in case it came back,
 /// and `CLAUDE_CONFIG_DIR` is [`DRIVEN_CLAUDE_CONFIG_DIR`], away from a Claude sign-in.
 ///
@@ -460,10 +505,19 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
         HostMode::Sandbox => {
             let mut cmd = Command::new("sudo");
             cmd.args(["-n", "-E", "-H", "-u", crate::host::HARNESS_USER, "--"])
-                .arg(&program)
+                .arg("/usr/bin/env")
+                .arg(format!("PATH={HARNESS_PATH}"));
+            // Dec 29: Teumi 0.1.21 no longer ends a message at 2,000,000 tokens; `sm teumi-limit`
+            // keeps that limit for cloud tasks, or the person's own lower one (crate::teumi_limit).
+            if found.harness == "teumi" {
+                let sm = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("sm"));
+                cmd.arg(sm).args(["teumi-limit", "--"]);
+            }
+            cmd.arg(&program)
                 .args(&args)
                 .env_remove(crate::host::MACHINE_CREDENTIAL_ENV)
-                .env("CLAUDE_CONFIG_DIR", config_dir);
+                .env("CLAUDE_CONFIG_DIR", config_dir)
+                .envs(HARNESS_TOOLS_ENV.iter().copied());
             if found.harness != CLAUDE_CODE {
                 cmd.args(sandbox_args(found.harness, keys));
                 cmd.env_remove(CLAUDE_TOKEN_ENV);
@@ -476,6 +530,13 @@ pub fn spawn_command_with(mode: HostMode, found: &Found, cwd: &Path, keys: EdgeK
                 // M7-017: a test-model workspace runs Teumi on its built-in test model.
                 if keys.test_model && found.harness == "teumi" {
                     cmd.env("TEUMI_DEFAULT_PROVIDER", "mock");
+                }
+                // Dec 29: in a cloud workspace every name resolves to the outbound filter's
+                // address, which Teumi's fetch tool would take for a private one. The filter
+                // decides what Teumi may reach, so Teumi skips only that one look; addresses and
+                // names in a URL stay refused. Never on a person's own computer.
+                if found.harness == "teumi" {
+                    cmd.env(TEUMI_EGRESS_FILTERED_ENV, "1");
                 }
             }
             cmd

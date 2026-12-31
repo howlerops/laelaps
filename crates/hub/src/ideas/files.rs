@@ -43,7 +43,7 @@ pub const FILE_MAX_BYTES: i64 = 500 * 1024 * 1024;
 /// How much of a file is held in memory at once while it is sent out: a Worker has 128 MB in all.
 const READ_BYTES: u64 = 4 * 1024 * 1024;
 /// Most files that go with one question: what the agent takes in one prompt, were each a large photo.
-const ASKED_MAX: usize = 3;
+pub const ASKED_MAX: usize = 3;
 /// Most names the agent is told.
 const NAMED_MAX: i64 = 20;
 /// Most characters in a file's name.
@@ -288,14 +288,30 @@ pub async fn prompt_parts(
     Ok(parts)
 }
 
-/// The names of the newest files, for what the hub tells the agent.
-pub async fn names(db: &impl Db, id: &str) -> Result<Vec<String>, ApiError> {
+/// A file on the idea, as the hub tells the agent of it.
+pub struct Filed {
+    pub id: String,
+    pub name: String,
+    /// The agent can open it, so it can go with a question ([`prompt_parts`]).
+    pub opens: bool,
+}
+
+/// The newest files, for what the hub tells the agent.
+pub async fn filed(db: &impl Db, id: &str) -> Result<Vec<Filed>, ApiError> {
     let sql = format!(
-        "SELECT f.name FROM {TABLES} AND f.deleted_at_ms IS NULL ORDER BY f.seq DESC LIMIT {NAMED_MAX}"
+        "SELECT f.id, f.name, f.mime_type, f.size FROM {TABLES} AND f.deleted_at_ms IS NULL ORDER BY f.seq DESC LIMIT {NAMED_MAX}"
     );
     let rows = db.query(&sql, &[id.into()]).await.map_err(failed)?;
     rows.iter()
-        .map(|row| text(row, "name").map_err(failed))
+        .map(|row| {
+            let size = int(row, "size").map_err(failed)?;
+            Ok(Filed {
+                id: text(row, "id").map_err(failed)?,
+                name: text(row, "name").map_err(failed)?,
+                opens: agent_reads(&text(row, "mime_type").map_err(failed)?)
+                    && u64::try_from(size).is_ok_and(|size| size <= MAX_BYTES),
+            })
+        })
         .collect()
 }
 

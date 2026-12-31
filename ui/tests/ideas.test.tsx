@@ -21,6 +21,7 @@ const hub = (start: { title: string; body: string } | null) => {
   const thoughts: { id: string; talk_id: string; talk_title: string; words: string; by: typeof ADA; created_at_ms: number }[] = [];
   const sketches: { id: string; title: string; version: number; by: object; updated_at_ms: number; link: object | null; versions: object[] }[] = [];
   let links = 0;
+  let opens = 0;
   let exists = false;
   let down = false;
   const add = (by: typeof ADA, title: string, body: string, second = false) => {
@@ -72,6 +73,12 @@ const hub = (start: { title: string; body: string } | null) => {
       sketches.length = 0;
       return { body: {} };
     }),
+    [`POST ${HUB}/v1/ideas/id_1/sketches/ids_1/open`]: (r) =>
+      answer(() => {
+        const version = read(r).version;
+        opens += 1;
+        return { body: { url: `https://sketch.test/open/${opens}${version ? `/${version}` : ""}` } };
+      })(),
     ...Object.fromEntries(
       [true, false].map((on) => [
         `${on ? "POST" : "DELETE"} ${HUB}/v1/ideas/id_1/sketches/ids_1/link`,
@@ -128,26 +135,51 @@ const pressWhenThere = async (app: App, id: string) => {
   await app.waitFor(id);
   await app.press(id);
 };
+/** The same for a button that is off while what was pressed before it is still at work. */
+const pressOnceFree = async (app: App, id: string) => {
+  await app.waitFor(id);
+  for (const end = Date.now() + 10000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+    try {
+      return await app.press(id);
+    } catch (error) {
+      // A note at the foot of a phone lies over what is under it until it goes away by itself.
+      if (!/is disabled|is covered/.test(String(error)) || Date.now() > end) throw error;
+    }
+  }
+};
+/** From the page's one Add button. */
+const addTo = async (app: App, id: string) => {
+  await app.waitFor("id:idea-add");
+  await app.press("id:idea-add");
+  await app.waitFor(id);
+  await app.press(id);
+};
+const MAC = { id: "mc_1", name: "macbook", presence: "online" };
 const says = (app: App, words: string) => app.waitUntil(() => app.texts().some((t) => t.includes(words)));
 const draftOf = (app: App, place = "") => JSON.parse(app.storage()[`laelaps.idea.page.u.id_1${place}`] ?? "null");
 
 for (const size of ["wide", "phone"] as const) {
-  test(`${size}: an idea is started, written and saved, and a talk is pasted in`, async () => {
+  test(`${size}: an idea is started, its page written by hand and saved, and a talk is pasted in`, async () => {
     const at = hub(null);
     const app = await start(at.network, size);
     await pressWhenThere(app, "id:ideas-open");
     await app.waitFor("id:ideas-empty");
-    await app.type("id:idea-title-new", "A quieter inbox");
+    const words = "A quieter inbox.";
+    await app.type("id:idea-new", words);
     await app.press("id:idea-start");
-    // Its page opens ready to be written.
+    // Its page keeps every word, under a title of the first ones; writing it by hand is one press away.
+    await app.waitFor("id:ask-panel");
+    expect([at.wordings[0]!.title, at.wordings[0]!.body]).toEqual([words, words]);
+    await app.press(size === "wide" ? "id:idea-page-show" : "id:ask-page");
+    await pressWhenThere(app, "id:idea-write");
     await app.waitFor("id:idea-writer");
-    await app.type("id:idea-text-edit", "# Why\nToo many pings.");
+    await app.type("id:idea-text-edit", "\n# Why\nToo many pings.");
     await app.press("id:idea-save");
     await app.waitFor("id:idea-text");
     await says(app, "Too many pings.");
-    expect(at.wordings.at(-1)!.body).toBe("# Why\nToo many pings.");
+    expect(at.wordings.at(-1)!.body).toBe(`${words}\n# Why\nToo many pings.`);
     expect(draftOf(app)).toBe(null);
-    await app.press("id:talk-paste");
+    await addTo(app, "id:talk-paste");
     await app.type("id:talk-text", "Keith: what if it only rang once?\nJason: *once* a day.");
     await app.press("id:talk-add");
     // A talk reads as it was said: no word of it is taken for markup.
@@ -255,7 +287,7 @@ test("what is typed while a save or a talk is on its way is kept too", async () 
   await app.waitFor("id:idea-text");
   expect(at.wordings.map((w) => w.body)).toEqual(["One.", "Bo's.", "One. Mine", "One. Mine, and later"]);
 
-  await pressWhenThere(app, "id:talk-paste");
+  await addTo(app, "id:talk-paste");
   await app.waitFor("id:talk-text");
   await app.type("id:talk-text", "Hello.");
   await app.press("id:talk-add");
@@ -281,31 +313,39 @@ test("a save that doesn't get through keeps the words, and says so", async () =>
   expect(at.wordings.at(-1)!.body).toBe("One. Two.");
 });
 
-test("a sketch opens in the browser while its link is on, and each time it is another link", async () => {
+test("a sketch opens for whoever is signed in, and its link is a choice of its own", async () => {
   const at = hub({ title: "Inbox", body: "One." });
   const by = { ...ADA, agent: "teumi" };
-  const version = (number: number) => ({ number, title: "The bell", by, created_at_ms: number, url: `https://sketch.test/v${number}` });
+  const version = (number: number) => ({ number, title: "The bell", by, created_at_ms: number, url: null });
   at.sketches.push({ id: "ids_1", title: "The bell", version: 2, by, updated_at_ms: 2, link: null, versions: [version(2), version(1)] });
   const app = await start(at.network, "phone");
   await toIdea(app);
-  await app.waitFor("id:sketch-on-ids_1");
+  await app.waitFor("id:sketch-open-ids_1");
   await says(app, "Version 2 · by Teumi, for you");
-  // Off, there is nothing to open or to hand on.
-  expect(app.shows("id:sketch-open-ids_1")).toBe(false);
-  await app.press("id:sketch-on-ids_1");
-  await pressWhenThere(app, "id:sketch-open-ids_1");
-  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/1"));
+  await says(app, "Only people signed in to this Laelaps can open it.");
+  // Each press is an address of its own, and turns nothing on.
+  await pressOnceFree(app, "id:sketch-open-ids_1");
+  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/open/1"));
   await app.press("id:sketch-earlier-ids_1");
-  await pressWhenThere(app, "id:sketch-open-ids_1-1");
-  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/v1"));
-  await app.press("id:sketch-copy-ids_1");
+  await pressOnceFree(app, "id:sketch-open-ids_1-1");
+  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/open/2/1"));
+  expect(at.sketches[0]!.link).toBe(null);
+  expect(app.shows("id:sketch-copy-ids_1")).toBe(false);
+  await pressOnceFree(app, "id:sketch-on-ids_1");
+  await pressWhenThere(app, "id:sketch-copy-ids_1");
   await says(app, "Copied");
-  await app.press("id:sketch-off-ids_1");
-  await pressWhenThere(app, "id:sketch-on-ids_1");
-  await pressWhenThere(app, "id:sketch-open-ids_1");
-  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/2"));
+  await says(app, "Anyone with its link can open the newest version");
+  await pressOnceFree(app, "id:sketch-open-ids_1");
+  await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/open/3"));
+  await pressOnceFree(app, "id:sketch-off-ids_1");
+  await app.waitFor("id:sketch-on-ids_1");
+  expect(app.shows("id:sketch-copy-ids_1")).toBe(false);
+  at.down(true);
+  await pressOnceFree(app, "id:sketch-open-ids_1");
+  await says(app, "Couldn't open it right now.");
+  at.down(false);
   // Deleting it asks first.
-  await app.press("id:sketch-delete-ids_1");
+  await pressOnceFree(app, "id:sketch-delete-ids_1");
   await app.waitFor("id:idea-dialog");
   expect(at.sketches.length).toBe(1);
   await app.press("id:idea-dialog-yes");
@@ -341,6 +381,26 @@ test("deleting asks first: a wording, a talk, then the idea", async () => {
   await app.waitFor("id:ideas-empty");
 });
 
+test("focused: a thought shows the two ways on, and the rest behind More; Teumi's place says whether it can answer", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  at.talks.push({ id: "it_1", title: "Call", body: "Hello.", chars: 6, by: BO, created_at_ms: 5 });
+  for (const n of [1, 2]) at.thoughts.push({ id: `ih_${n}`, talk_id: "it_1", talk_title: "Call", words: `Thought ${n}.`, by: ADA, created_at_ms: 6 });
+  const app = await start(at.network, "wide", { "laelaps.view": "focused" });
+  await toIdea(app);
+  await app.waitFor("id:thought-ask-ih_1");
+  await app.waitFor("id:thought-off-ih_1");
+  expect(app.shows("id:thought-delete-ih_1")).toBe(false);
+  await app.press("id:thought-more-ih_1");
+  await app.waitFor("id:thought-open-ih_1");
+  await app.waitFor("id:thought-delete-ih_1");
+  expect(app.shows("id:thought-delete-ih_2")).toBe(false);
+  // Commands still reach what is folded.
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:palette");
+  await app.type("label:Filter commands", "delete the thought");
+  await says(app, "Delete the thought “Thought 2.”");
+});
+
 for (const size of ["wide", "phone"] as const) {
   test(`${size}: thoughts show in the words they were said in; one is asked about, one deleted, all cleared`, async () => {
     const at = hub({ title: "Inbox", body: "One." });
@@ -359,11 +419,31 @@ for (const size of ["wide", "phone"] as const) {
     await pressWhenThere(app, "id:idea-dialog-yes");
     await app.waitUntil(() => !app.shows("id:thought-ih_1"));
     await app.press("id:thought-open-ih_2");
-    await says(app, "1 thought so far");
+    await says(app, "1 picked out so far");
     await app.press("id:talk-clear");
     await pressWhenThere(app, "id:idea-dialog-yes");
     await app.waitUntil(() => !app.shows("id:talk-split-count"));
     expect(at.thoughts.length).toBe(0);
+  });
+}
+
+for (const size of ["wide", "phone"] as const) {
+  test(`${size}: an idea with a line on it shows that line, one next step and one Add, and no empty sections`, async () => {
+    const at = hub({ title: "Test idea", body: "Sample web pages turn into full apps." });
+    const app = await start({ ...at.network, [`GET ${HUB}/v1/ideas/id_1/ask`]: { body: { thread_id: null, computer: MAC, computers: [MAC] } } }, size);
+    await toIdea(app);
+    await app.waitFor("id:idea-text");
+    // Beside the page the conversation offers it, and where there is no room for one the page does.
+    await app.waitFor("id:next-interview-me");
+    for (const id of ["next-show-me", "next-draft-page", "idea-add", "idea-write"]) expect(app.shows(`id:${id}`)).toBe(true);
+    for (const id of ["idea-sketches", "idea-detours", "idea-talks", "idea-files", "idea-thoughts"]) expect(app.shows(`id:${id}`)).toBe(false);
+    await app.press("id:idea-add");
+    await app.waitFor("id:talk-paste");
+    // A side thought opens its box on the page, and Cancel takes the section away again.
+    await app.press("id:detour-start");
+    await app.waitFor("id:detour-title");
+    await app.press("id:detour-not");
+    await app.waitFor("id:idea-detours", { state: "gone" });
   });
 }
 
@@ -372,4 +452,143 @@ test("a hub without ideas shows nothing of them", async () => {
   const app = await start({ ...at.network, [`GET ${HUB}/v1/ideas`]: { status: 404, body: { error: "not_found", message: "no" } } });
   await app.waitUntil(() => (app.requests() as Req[]).some((r) => r.url === `${HUB}/v1/ideas`));
   expect(app.shows("id:ideas-open")).toBe(false);
+});
+
+// ---- the shared list of actions (IDEA-036): the palette and the keys do what the buttons do --------
+
+const palette = async (app: App) => {
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:palette");
+};
+/** What is typed goes to the search box, which has the focus. */
+const find = async (app: App, words: string) => {
+  for (const letter of words) await app.keyboard.press(letter === " " ? "space" : letter);
+};
+const shown = (app: App, words: string) => app.texts().some((t) => t === words);
+
+test("the palette offers what the page's buttons do, and does it", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  at.talks.push({ id: "it_1", title: "Interview with Ana", body: "It rings all day.", chars: 17, by: ADA, created_at_ms: 1 });
+  const app = await start(at.network);
+  await toIdea(app);
+  await app.waitFor("id:talk-it_1");
+  await palette(app);
+  await app.waitFor("text:Edit the page");
+  expect(shown(app, "Earlier wordings")).toBe(true);
+  expect(shown(app, "Save the page")).toBe(false);
+  await find(app, "ana");
+  await app.waitFor("text:Open the notes Interview with Ana");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:talk-page");
+  // The talk's own actions now, and none of the page it was opened from.
+  await app.waitFor("id:talk-split");
+  await palette(app);
+  await app.waitFor("text:Pick out what matters in these notes");
+  expect(shown(app, "Edit the page")).toBe(false);
+});
+
+test("an action's keys do what its button does, and nothing while somebody types", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const app = await start(at.network);
+  await toIdea(app);
+  await app.waitFor("id:idea-write");
+  await app.keyboard.press("e");
+  await app.waitFor("id:idea-writer");
+  await app.type("id:idea-text-edit", " Then more.");
+  await app.keyboard.press("h");
+  expect(app.shows("id:idea-wordings-page")).toBe(false);
+  await app.keyboard.press("mod+s");
+  await app.waitFor("id:idea-write");
+  expect(at.wordings.at(-1)!.body).toContain("Then more.");
+  await app.keyboard.press("h");
+  await app.waitFor("id:idea-wordings-page");
+});
+
+test("keys wait while a dialog asks something, and a dimmed button's action is not offered", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const app = await start(at.network);
+  await toIdea(app);
+  await app.waitFor("id:idea-write");
+  await palette(app);
+  // Nothing is typed, so there is no question to send.
+  await app.waitFor("text:Delete this idea");
+  expect(shown(app, "Send your question")).toBe(false);
+  await find(app, "delete this idea");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:idea-dialog");
+  await app.keyboard.press("e");
+  expect(app.shows("id:idea-writer")).toBe(false);
+  await app.press("id:idea-dialog-no");
+  await app.waitUntil(() => !app.shows("id:idea-dialog"));
+  await app.keyboard.press("e");
+  await app.waitFor("id:idea-writer");
+});
+
+test("a person's keys.json gives an action other keys", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const app = await start({ ...at.network, [`GET ${HUB}/v1/ui/profile`]: { headers: { etag: '"e1"' }, body: { version: 1, etag: "e1", updated_at_ms: 1, profile: { version: 1, keys: { palette: "mod+p", "command:edit-page": "w", "command:earlier-wordings": null, help: "e" } } } } } as never);
+  await toIdea(app);
+  await app.waitFor("id:idea-write");
+  await app.waitUntil(() => app.texts().some((t) => /^(⌘|⌃|Ctrl\+)P$/.test(t)));
+  await app.keyboard.press("e");
+  expect(app.shows("id:idea-writer")).toBe(false);
+  await app.keyboard.press("w");
+  await app.waitFor("id:idea-writer");
+});
+
+test("a person's own command with the name of an action and no keys has none, and one that can't run here leaves them", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const run = (what: object) => ({ version: 1, keys: { palette: "mod+p" }, commands: [{ id: "edit-page", title: "Mine", run: what }] });
+  const withProfile = (profile: object) => start({ ...at.network, [`GET ${HUB}/v1/ui/profile`]: { headers: { etag: '"e1"' }, body: { version: 1, etag: "e1", updated_at_ms: 1, profile } } } as never);
+  const ready = async (app: App, first?: () => Promise<void>) => {
+    await toIdea(app);
+    await app.waitFor("id:idea-write");
+    await app.waitUntil(() => app.texts().some((t) => /^(⌘|⌃|Ctrl\+)P$/.test(t)));
+    await first?.();
+    await app.keyboard.press("e");
+  };
+  const theirs = await withProfile(run({ prompt: "Edit it." }));
+  await ready(theirs);
+  expect(theirs.shows("id:idea-writer")).toBe(false);
+  expect(theirs.shows("text:Open a session first.")).toBe(false);
+  // A command of `sm` runs where the app is on the person's own computer, as in a terminal: the palette
+  // has it there, and only there it takes the action's keys.
+  const local = await withProfile(run({ sm: ["status"] }));
+  let mine = false;
+  await ready(local, async () => {
+    await local.keyboard.press("mod+p");
+    await local.waitFor("id:palette");
+    mine = shown(local, "Mine");
+    await local.keyboard.press("mod+p");
+    await local.waitUntil(() => !local.shows("id:palette"));
+  });
+  if (mine) expect(local.shows("id:idea-writer")).toBe(false);
+  else await local.waitFor("id:idea-writer");
+});
+
+test("a person's own command with the name of an action keeps its keys", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const profile = { version: 1, keys: { palette: "mod+p", "command:edit-page": "w" }, commands: [{ id: "edit-page", title: "Edit with my prompt", run: { prompt: "Edit it." } }] };
+  const app = await start({ ...at.network, [`GET ${HUB}/v1/ui/profile`]: { headers: { etag: '"e1"' }, body: { version: 1, etag: "e1", updated_at_ms: 1, profile } } } as never);
+  await toIdea(app);
+  await app.waitFor("id:idea-write");
+  await app.waitUntil(() => app.texts().some((t) => /^(⌘|⌃|Ctrl\+)P$/.test(t)));
+  await app.keyboard.press("w");
+  expect(app.shows("id:idea-writer")).toBe(false);
+  await app.keyboard.press("mod+p");
+  await app.waitFor("text:Edit with my prompt");
+  expect(shown(app, "Edit the page")).toBe(true);
+});
+
+test("See what changed is one press to the change, and one back to the page", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  at.wordings.push({ id: "iv_2", number: 2, title: "Inbox", body: "One. Two.", by: { ...ADA, agent: "teumi" }, created_at_ms: 1_002, deleted: null, ...{ base: 1 } } as Wording);
+  const app = await start(at.network);
+  await toIdea(app);
+  await pressWhenThere(app, "id:last-change-open");
+  await app.waitFor("id:changes");
+  expect(app.texts()).toContain("What changed");
+  await app.press("id:back");
+  await app.waitFor("id:idea-body");
+  expect(app.shows("id:idea-wordings-page")).toBe(false);
 });

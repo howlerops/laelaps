@@ -6,7 +6,7 @@
 import { platform, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { DiffBlock } from "../components/Transcript";
-import { bindKey, keyLabel } from "../config/ui";
+import { bindKey, focused, keyLabel } from "../config/ui";
 import { answer, type InterruptOption } from "../hub";
 import { answered, refresh } from "../store";
 import { allows, choiceOf, commandOf, type Diff, type Item, rank } from "../transcript";
@@ -17,7 +17,10 @@ const isLong = (command: string) => command.length > 300 || command.split("\n").
 
 /** What the frame shows about the request: its question, the tool call's command or diff, and what
  * a yes means. */
-export type ApprovalDetail = { ask?: string; command?: string | null; diff?: Diff | null; risk?: string; danger?: boolean; message?: string; /** The question says it all: the agent's own name for the step stays out. */ plain?: boolean };
+export type ApprovalDetail = { ask?: string; command?: string | null; diff?: Diff | null; risk?: string; danger?: boolean; message?: string; /** The question says it all: the agent's own name for the step stays out. */ plain?: boolean; /** It stays in a copy that can be thrown away: Focused shows the command on a press. */ fold?: boolean };
+
+/** Where a task in the cloud works, in words. */
+export const OWN_COPY = "in this task's own copy";
 
 /** What a yes lets the agent do, from the tool call's kind; `where` is where it works, in words
  * ("in this task's own copy", "on macbook"). */
@@ -65,7 +68,7 @@ export function detailOf(interrupt: Item, tool: Item | undefined, where: string)
     ask = "Open this web page?";
     risk = "It reaches the internet.";
   }
-  return { ask, command, diff, risk, danger, message: interrupt.message };
+  return { ask, command, diff, risk, danger, message: interrupt.message, fold: where === OWN_COPY && !danger };
 }
 
 export function Approval(props: {
@@ -82,6 +85,10 @@ export function Approval(props: {
   const busy = signal(false);
   const done = signal(false);
   const instead = signal("");
+  /** Focused (IDEA-028) says what a yes does, and shows the command or the change on a press. Only what
+   * stays in the task's own copy: on a computer of theirs, and where it can delete things, it shows. */
+  const looked = signal(false);
+  const exact = () => !focused() || looked() || !props.detail?.fold;
   const ordered = () => [...props.options].sort((a, b) => rank(a) - rank(b));
   const primary = () => ordered().find(allows);
   const deny = () => ordered().find((o) => !allows(o));
@@ -132,7 +139,16 @@ export function Approval(props: {
       <If when={props.detail?.message && props.detail.message !== props.title}>
         <Text class="text-body leading-[1.45] text-muted-foreground">{props.detail!.message}</Text>
       </If>
-      <If when={props.detail?.command}>
+      <If when={!exact()}>
+        <BaseButton
+          testID={`exact-${props.interruptId}`}
+          onPress={() => looked.set(true)}
+          class="min-h-9 self-start justify-center rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring max-wide:min-h-11"
+        >
+          <Text class="text-row text-muted-foreground underline">Show exactly what it does</Text>
+        </BaseButton>
+      </If>
+      <If when={exact() && props.detail?.command}>
         {/* A long command scrolls in its own box, so the answers stay in reach. */}
         <Scroll class={join("rounded-sm bg-card", isLong(props.detail!.command!) && "h-40")}>
           <Text testID={`command-${props.interruptId}`} class="px-3 py-2 font-mono text-row leading-[1.5] text-foreground">
@@ -140,10 +156,10 @@ export function Approval(props: {
           </Text>
         </Scroll>
       </If>
-      <If when={!!props.detail?.ask && !props.detail?.command && !props.detail?.diff && !props.detail?.plain}>
+      <If when={exact() && !!props.detail?.ask && !props.detail?.command && !props.detail?.diff && !props.detail?.plain}>
         <Text class="font-mono text-row leading-[1.5] text-foreground">{props.title}</Text>
       </If>
-      <If when={!props.detail?.command && props.detail?.diff}>
+      <If when={exact() && !props.detail?.command && props.detail?.diff}>
         <DiffBlock diff={props.detail!.diff!} max={8} />
       </If>
       <If when={props.detail?.risk}>

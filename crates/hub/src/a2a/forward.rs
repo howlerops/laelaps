@@ -26,6 +26,12 @@ use crate::worker::AppState;
 
 /// The service binding to the A2A Worker.
 pub const A2A_BINDING: &str = "A2A";
+/// The service binding to the desk Worker (crates/desk-worker, APP-003), which has the apps that tasks
+/// built. Like the A2A Worker it has no public URL, and gets its requests the same way.
+pub const DESK_BINDING: &str = "DESK";
+/// The service binding to the page Worker (crates/page-worker, IDEA-044), where people write on an idea's
+/// page at once. Without it the two routes are `404`, and the page is saved by one person at a time.
+pub const PAGE_BINDING: &str = crate::ideas::live::PAGE_BINDING;
 /// Set by the hub (to `1`) when its dev fixtures are on; read by the A2A Worker only.
 pub const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
 /// Set by the hub (to `1`) on the calls its fleet MCP server makes for a task (IDEA-003,
@@ -45,9 +51,10 @@ pub fn routes() -> Router<AppState> {
         // The registry of agents (M2-004).
         .route("/v1/agents", any(forward))
         .route("/v1/agents/{*rest}", any(forward))
-        // The UI profile (M7-016, `uiprofile`): its check is too big for the hub's bundle.
-        .route("/v1/ui/profile", any(forward))
-        .route("/v1/ui/profile/{*rest}", any(forward))
+        // The UI profile (M7-016, `uiprofile`): its check is too big for the hub's bundle and
+        // the A2A Worker's, so the desk Worker has it.
+        .route("/v1/ui/profile", any(forward_desk))
+        .route("/v1/ui/profile/{*rest}", any(forward_desk))
         // The workspace runner routes (M1A-016, M0-011, `workspace_do::routes`), for room. Named
         // one by one, not `/v1/workspaces/{*rest}`: the hub serves `/v1/workspaces/{id}/image`.
         .route("/v1/workspaces/{workspace_id}/runner", any(forward))
@@ -72,11 +79,25 @@ pub fn routes() -> Router<AppState> {
         )
         // A thread's links, its pull requests (M6-001, `github`).
         .route("/v1/threads/{thread_id}/links", any(forward))
+        // How they stand on GitHub, and merging one (APP-005, `github::pulls`).
+        .route("/v1/threads/{thread_id}/pulls", any(forward))
+        .route("/v1/threads/{thread_id}/pulls/merge", any(forward))
+        // The apps a task shows (APP-003, `apps`), from the desk Worker.
+        .route("/v1/threads/{thread_id}/apps", any(forward_desk))
+        .route("/v1/apps/{*rest}", any(forward_desk))
+        .route("/v1/live", any(forward_desk))
+        .route("/v1/live/{*rest}", any(forward_desk))
+        // Shared context (CTX-001, `context`).
+        .route("/v1/context", any(forward))
+        .route("/v1/context/{*rest}", any(forward))
+        .route("/v1/threads/{thread_id}/context", any(forward))
         // Ideas (IDEA-001, `ideas`).
         .route("/v1/ideas", any(forward))
-        .route("/v1/ideas/{*rest}", any(forward))
+        .route("/v1/ideas/{*rest}", any(forward_idea))
         // Connected GitHub accounts, their repos and branches (M6-001c, `github::accounts`).
         .route("/v1/github/{*rest}", any(forward))
+        // A yes to one CI change where a repo's switch is off (M1A-017f, `github::ci_files`).
+        .route("/v1/workspaces/{workspace_id}/ci-files", any(forward))
         // Credential bindings (M4-004, `credentials`).
         .route("/v1/workspaces/{workspace_id}/credentials", any(forward))
         .route(
@@ -93,17 +114,35 @@ pub fn routes() -> Router<AppState> {
 
 #[worker::send]
 async fn forward(State(env): State<AppState>, req: Request) -> Response {
-    pass(&env, req, false).await
+    pass(&env, req, A2A_BINDING, false).await
+}
+
+#[worker::send]
+async fn forward_desk(State(env): State<AppState>, req: Request) -> Response {
+    pass(&env, req, DESK_BINDING, false).await
+}
+
+/// An idea's routes, but for the room of its page (IDEA-044): a ticket for it, and its WebSocket. The router
+/// takes no `/v1/ideas/{id}/live` beside `/v1/ideas/{*rest}`.
+#[worker::send]
+async fn forward_idea(State(env): State<AppState>, req: Request) -> Response {
+    if !crate::ideas::live::of_the_room(req.uri().path()) {
+        return pass(&env, req, A2A_BINDING, false).await;
+    }
+    if env.service(PAGE_BINDING).is_err() {
+        return error_response(&ApiError::not_found("nobody writes together here"));
+    }
+    pass(&env, req, PAGE_BINDING, false).await
 }
 
 /// The sign-in routes also carry the hub's `SIGNIN_EMAIL`: the GitHub sign-in links the account
 /// whose verified primary email it is, and the options say whether email sign-in is on.
 #[worker::send]
 async fn forward_signin(State(env): State<AppState>, req: Request) -> Response {
-    pass(&env, req, true).await
+    pass(&env, req, A2A_BINDING, true).await
 }
 
-async fn pass(env: &Env, mut req: Request, signin: bool) -> Response {
+async fn pass(env: &Env, mut req: Request, binding: &str, signin: bool) -> Response {
     req.headers_mut().remove(DEV_FIXTURES_HEADER);
     req.headers_mut().remove(SIGNIN_EMAIL_HEADER);
     req.headers_mut().remove(FLEET_HEADER);
@@ -131,7 +170,7 @@ async fn pass(env: &Env, mut req: Request, signin: bool) -> Response {
             .insert(DEV_FIXTURES_HEADER, HeaderValue::from_static("1"));
     }
     let answer = async {
-        let fetcher = env.service(A2A_BINDING)?;
+        let fetcher = env.service(binding)?;
         let req = worker::Request::try_from(req)?;
         // A `302` from the A2A Worker goes back to the client, never followed here.
         let init = worker::web_sys::RequestInit::new();
@@ -144,8 +183,12 @@ async fn pass(env: &Env, mut req: Request, signin: bool) -> Response {
         Ok(response) => response.map(axum::body::Body::new).into_response(),
         Err(error) => error_response(&ApiError::new(
             502,
-            "a2a_unavailable",
-            format!("the A2A Worker did not answer: {error}"),
+            if binding == A2A_BINDING {
+                "a2a_unavailable"
+            } else {
+                "desk_unavailable"
+            },
+            format!("the {binding} Worker did not answer: {error}"),
         )),
     }
 }

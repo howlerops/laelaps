@@ -9,7 +9,8 @@
 //!    `git commit` with [`AUTHOR_NAME`] and [`AUTHOR_EMAIL`] given by `-c`, and the task's title
 //!    (else `Laelaps: <work_branch>`) as the message.
 //! 3. A branch with no commits ahead of its base (the chosen branch, else the clone's default
-//!    branch `origin/HEAD`) has nothing to review: no push, no pull request.
+//!    branch `origin/HEAD`) has nothing to review: no push, no pull request. Nor has a fork's
+//!    (M4-013a) whose commits are all its source's, already pushed there.
 //! 4. Commits not on any `origin` ref are pushed: `git push -u origin <work_branch>`, with no
 //!    credential helper, prompt or credential in the URL, arguments or environment. The
 //!    Workspace DO's outbound handler adds the GitHub token at the edge for the chosen repos only.
@@ -68,6 +69,11 @@ pub trait GithubApi {
     fn create_pull(&self, repo: &str, pull: &NewPull<'_>) -> Result<PullRequest, String>;
     /// `PATCH /repos/<repo>/pulls/<number>` with a new body.
     fn set_body(&self, repo: &str, number: u64, body: &str) -> Result<(), String>;
+    /// `GET /repos/<repo>`: whether it is private. `None` when GitHub doesn't say; the flow then
+    /// takes it for public (Dec 29).
+    fn private(&self, _repo: &str) -> Option<bool> {
+        None
+    }
 }
 
 /// The task the work belongs to.
@@ -77,6 +83,11 @@ pub struct TaskRef {
     pub task_id: Option<String>,
     /// The task's title, when the runner knows it.
     pub title: Option<String>,
+    /// The first line of what the person asked (Dec 29). Only a private repo's pull request
+    /// uses it: on a public one the ask would become public.
+    pub ask: Option<String>,
+    /// The agent's last message of the run (Dec 29): the pull request's title and text.
+    pub answer: Option<String>,
 }
 
 /// What became of one repo.
@@ -121,6 +132,14 @@ impl Held {
 }
 
 /// The paths in `git status --porcelain` output (a rename's new name).
+/// The runner's folder in a workspace or repo, where attached files are written.
+const SM_DIR: &str = ".sm";
+
+/// Whether a repo path is under [`SM_DIR`].
+fn in_sm(path: &str) -> bool {
+    path == SM_DIR || path.starts_with(".sm/")
+}
+
 fn status_paths(status: &str) -> Vec<String> {
     status
         .lines()
@@ -243,7 +262,23 @@ impl Published {
 /// every URL cut to its scheme and host (no user, password, path or query), every word shaped
 /// like a token or key replaced by `[redacted]`, and at most [`FAILURE_REASON_MAX_CHARS`]
 /// characters. Never empty.
+/// Whether `raw` is GitHub refusing a push because it changes CI files (`.github/workflows/`)
+/// and the token has no `workflows` permission.
+pub fn is_workflow_refusal(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("without `workflows` permission")
+        || lower.contains("without 'workflows' permission")
+        || lower.contains("create or update workflow")
+}
+
+/// The plain reason for a push GitHub refused for a CI file ([`is_workflow_refusal`]).
+pub const WORKFLOW_REFUSAL_REASON: &str = "GitHub doesn't let Laelaps change CI files \
+    (.github/workflows) in this repository, so nothing was pushed";
+
 pub fn failure_reason(raw: &str) -> String {
+    if is_workflow_refusal(raw) {
+        return WORKFLOW_REFUSAL_REASON.to_owned();
+    }
     let line = raw
         .lines()
         .map(str::trim)
@@ -292,14 +327,25 @@ fn scrub_word(word: &str) -> String {
 }
 
 /// A run of 32 or more letters, digits, `_` or `-` with both letters and digits: an opaque
-/// token or key, whatever its prefix.
+/// token or key, whatever its prefix. Dec 30: unless it is words joined by `-` or `_`, each all
+/// letters or all digits, like the branch `laelaps-no-such-branch-1798647708` ([`mixes_in_a_part`]).
 fn long_opaque(word: &str) -> bool {
     word.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
         .any(|run| {
             run.len() >= 32
                 && run.chars().any(|c| c.is_ascii_digit())
                 && run.chars().any(|c| c.is_ascii_alphabetic())
+                && mixes_in_a_part(run)
         })
+}
+
+/// Whether some part of `run` between separators (`-`, `_`, `.`, `/`, `+`) holds both letters and
+/// digits. A key or token, random or hex, nearly always does; a name made of words and numbers
+/// (a branch, a file, a package and its version) does not, so it is left as it is.
+pub(crate) fn mixes_in_a_part(run: &str) -> bool {
+    run.split(['-', '_', '.', '/', '+']).any(|part| {
+        part.chars().any(|c| c.is_ascii_digit()) && part.chars().any(|c| c.is_ascii_alphabetic())
+    })
 }
 
 fn dir_args(dest: &Path, rest: &[&str]) -> Vec<String> {
@@ -345,30 +391,127 @@ pub fn push_args(dest: &Path, work_branch: &str) -> Vec<String> {
 
 /// The title of the commit and of the pull request.
 pub fn title(task: &TaskRef, plan: &RepoPlan) -> String {
+    title_for(task, plan, false)
+}
+
+/// About the length of a pull request title people read in a list.
+const SHORT_TITLE_CHARS: usize = 70;
+/// What a pull request's text keeps of the agent's answer.
+const ANSWER_LINES: usize = 6;
+const ANSWER_CHARS: usize = 700;
+/// When neither the answer nor the ask gives a title.
+pub const PLAIN_TITLE: &str = "Changes from a Laelaps task";
+
+/// The title (Dec 29): the task's own title; else the first line of the agent's answer when it
+/// is short and plain; else, in a private repo, the first line of the ask, cut at a word; else a
+/// plain one. A build of an idea in a private repo is what was asked for, `Build "…" from brief 1`, whatever
+/// the agent said last (APP-007). Never a branch name or an id. Credentials are scrubbed, an `@name` pings nobody and
+/// `Fixes #12` closes nothing. In a repo that is not known to be private, a build of an idea gives its
+/// brief's number alone (APP-001).
+pub fn title_for(task: &TaskRef, plan: &RepoPlan, private: bool) -> String {
+    if let Some(brief) = plan.brief.filter(|_| !private) {
+        return format!("Build {brief} from Laelaps");
+    }
     let given = task
         .title
         .as_deref()
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .and_then(|t| t.lines().next());
-    match given {
-        Some(t) => clip(t, TITLE_MAX_CHARS),
-        None => format!("Laelaps: {}", plan.work_branch),
+    if let Some(t) = given {
+        return harmless(&clip(t, TITLE_MAX_CHARS));
     }
+    let answer = task.answer.as_deref().filter(|_| plan.brief.is_none());
+    let answer = answer.and_then(first_plain_line);
+    if let Some(line) = answer.filter(|l| l.chars().count() <= SHORT_TITLE_CHARS) {
+        return harmless(&line);
+    }
+    let ask = private
+        .then_some(task.ask.as_deref())
+        .flatten()
+        .and_then(first_plain_line);
+    if let Some(line) = ask {
+        return harmless(&cut_at_word(&line, SHORT_TITLE_CHARS));
+    }
+    PLAIN_TITLE.to_owned()
 }
 
-/// A pull request's body: the task, then the other pull requests of the task, if any.
-pub fn body(task: &TaskRef, others: &[(&str, &PullRequest)]) -> String {
-    let mut out = String::from("Opened by Laelaps");
-    match &task.task_id {
-        Some(task_id) => {
-            let _ = write!(out, " for task {task_id} (thread {})", task.thread_id);
+/// A line's text without list marks, headings, quotes or emphasis, when it holds no code.
+fn first_plain_line(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    if line.starts_with("```") || line.contains('`') {
+        return None;
+    }
+    let line = line
+        .trim_start_matches(['#', '>', '-', '*', '+', ' '])
+        .replace("**", "")
+        .trim()
+        .trim_end_matches(':')
+        .trim()
+        .to_owned();
+    (line.chars().count() >= 3).then_some(line)
+}
+
+fn cut_at_word(line: &str, max: usize) -> String {
+    if line.chars().count() <= max {
+        return line.to_owned();
+    }
+    let cut: String = line.chars().take(max).collect();
+    let at = cut
+        .rfind(' ')
+        .filter(|at| *at > max / 2)
+        .unwrap_or(cut.len());
+    format!("{}…", cut[..at].trim_end())
+}
+
+/// Text from the agent made safe for GitHub (Dec 29): credentials scrubbed as in a failure
+/// reason, an `@name` broken so it pings nobody, and a closing keyword's `#12` broken so the
+/// draft closes no issue.
+pub fn harmless(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, line) in text.lines().enumerate() {
+        if i > 0 {
+            out.push('\n');
         }
-        None => {
-            let _ = write!(out, " for thread {}", task.thread_id);
+        let words: Vec<String> = line
+            .split(' ')
+            .map(|w| {
+                if w.is_empty() {
+                    String::new()
+                } else {
+                    scrub_word(w)
+                }
+            })
+            .collect();
+        out.push_str(&words.join(" "));
+    }
+    // A word joiner after `@` and `#`: GitHub then links and notifies nothing.
+    out.replace('@', "@\u{2060}").replace('#', "#\u{2060}")
+}
+
+/// A pull request's body: the task, then the other pull requests of the task, if any. Without the
+/// answer where the title says nothing of an idea either ([`title_for`]).
+pub fn body(
+    task: &TaskRef,
+    plan: &RepoPlan,
+    private: bool,
+    others: &[(&str, &PullRequest)],
+) -> String {
+    let mut out = String::new();
+    let answer = task.answer.as_deref();
+    if let Some(answer) = answer.filter(|_| private || plan.brief.is_none()) {
+        let kept: Vec<&str> = answer
+            .lines()
+            .map(str::trim_end)
+            .filter(|l| !l.trim().is_empty())
+            .take(ANSWER_LINES)
+            .collect();
+        if !kept.is_empty() {
+            out.push_str(&harmless(&clip(&kept.join("\n"), ANSWER_CHARS)));
+            out.push_str("\n\n");
         }
     }
-    out.push_str(". It is a draft: review it before marking it ready.\n");
+    out.push_str("This draft was opened by Laelaps: review it before marking it ready.\n");
     if !others.is_empty() {
         out.push_str("\nThe same task changed these repos too:\n");
         for (repo, pull) in others {
@@ -410,6 +553,19 @@ fn base_branch(
     }
 }
 
+/// Whether the clone's `HEAD` holds the same files as the base, freshly fetched as `base_ref`.
+/// `false` when the fetch or the compare fails.
+fn same_files_as_base(dest: &Path, base: &str, base_ref: &str, git: &impl Git) -> bool {
+    if git
+        .run(&dir_args(dest, &["fetch", "--quiet", "origin", base]))
+        .is_err()
+    {
+        return false;
+    }
+    git.read(&dir_args(dest, &["diff", "--name-only", base_ref, "HEAD"]))
+        .is_ok_and(|differs| differs.trim().is_empty())
+}
+
 fn one_repo(
     root: &Path,
     plan: &RepoPlan,
@@ -434,15 +590,30 @@ fn one_repo(
             plan.work_branch
         ));
     }
-    let title = title(task, plan);
+    let private = api.private(&plan.repo) == Some(true);
+    let title = title_for(task, plan, private);
+    // Attached files live in `.sm/` (sidecar::bridge::files): kept out of git before anything is
+    // staged, for a clone whose attachments came before that file was written there too.
+    let sm = dest.join(SM_DIR);
+    if sm.is_dir() && !sm.join(".gitignore").exists() {
+        std::fs::write(sm.join(".gitignore"), crate::bridge::files::SM_GITIGNORE)
+            .map_err(|error| format!("could not keep {SM_DIR}/ out of the commit: {error}"))?;
+    }
     let status = git.read(&dir_args(&dest, &["status", "--porcelain"]))?;
-    let changed = status_paths(&status);
+    let changed: Vec<String> = status_paths(&status)
+        .into_iter()
+        .filter(|path| !in_sm(path))
+        .collect();
     // M4-014e: an instruction file changed with no yes stays out of the commit, in the clone.
     held.left_out = unapproved(&changed, &dest, approvals, |path| {
         super::instructions::blob_on_disk(&dest.join(path))
     });
     if changed.iter().any(|path| !held.left_out.contains(path)) {
         git.run(&dir_args(&dest, &["add", "-A"]))?;
+        // Never anything under `.sm/`, even where it was not ignored.
+        if sm.exists() {
+            git.run(&dir_args(&dest, &["reset", "-q", "--", SM_DIR]))?;
+        }
         for path in &held.left_out {
             git.run(&dir_args(&dest, &["reset", "-q", "--", path]))?;
         }
@@ -455,6 +626,14 @@ fn one_repo(
         &dir_args(&dest, &["rev-list", "--count", "HEAD", "--not", &base_ref]),
     )?;
     if ahead == 0 {
+        return Ok(PrOutcome::Unchanged);
+    }
+    // Dec 30 (sorting-visualizer): commits whose files all equal the base's (a branch whose work
+    // went into the base as a squash merge, an empty commit, one undone by the next) leave
+    // nothing to review. The base is fetched fresh first, since a stale copy would still differ,
+    // and compared in the clone itself, file by file, so no list from GitHub can be cut short.
+    // A fetch or a compare that fails proves nothing: the flow goes on as before.
+    if same_files_as_base(&dest, &base, &base_ref, git) {
         return Ok(PrOutcome::Unchanged);
     }
     // The agent's own commits may hold one too (it can skip the commit check): flagged.
@@ -479,6 +658,14 @@ fn one_repo(
     )?;
     if unpushed > 0 {
         git.run(&push_args(&dest, &plan.work_branch))?;
+    } else {
+        // A fork (M4-013a) starts with its source's pushed commits ahead of the base. Until it has
+        // one of its own, its branch is not on GitHub and there is nothing of its own to review.
+        let pushed = format!("refs/remotes/origin/{}", plan.work_branch);
+        let args = dir_args(&dest, &["rev-parse", "--verify", "--quiet", &pushed]);
+        if git.read(&args).is_err() {
+            return Ok(PrOutcome::Unchanged);
+        }
     }
     let owner = plan.repo.split('/').next().unwrap_or_default();
     let head_ref = format!("{owner}:{}", plan.work_branch);
@@ -488,7 +675,7 @@ fn one_repo(
             pushed: unpushed > 0,
         });
     }
-    let mut body = body(task, &[]);
+    let mut body = body(task, plan, private, &[]);
     if !held.committed.is_empty() {
         let _ = write!(
             body,
@@ -554,7 +741,9 @@ pub fn publish(
                 .filter(|(repo, _)| *repo != result.plan.repo)
                 .map(|(repo, pull)| (repo.as_str(), pull))
                 .collect();
-            if let Err(error) = api.set_body(&result.plan.repo, own.number, &body(task, &others)) {
+            let private = api.private(&result.plan.repo) == Some(true);
+            let body = body(task, &result.plan, private, &others);
+            if let Err(error) = api.set_body(&result.plan.repo, own.number, &body) {
                 result.link_error = Some(clip(&error, 300));
             }
         }
@@ -588,6 +777,11 @@ fn pull_of(value: &Value) -> Result<PullRequest, String> {
 }
 
 impl GithubApi for GithubIssues {
+    fn private(&self, repo: &str) -> Option<bool> {
+        let value = self.call(reqwest::Method::GET, repo, "", &[], None).ok()?;
+        value["private"].as_bool()
+    }
+
     fn default_branch(&self, repo: &str) -> Result<String, String> {
         let value = self.call(reqwest::Method::GET, repo, "", &[], None)?;
         value["default_branch"]

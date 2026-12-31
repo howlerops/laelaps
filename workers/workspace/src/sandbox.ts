@@ -227,6 +227,14 @@ export class CloudflareSandbox implements SandboxPort {
     }
   }
 
+  async keepAlive(ms: number): Promise<void> {
+    try {
+      if (this.#c.running) await this.#c.setInactivityTimeout(ms);
+    } catch (e) {
+      throw toPortError(e);
+    }
+  }
+
   async stop(): Promise<void> {
     try {
       if (this.#c.running) await this.#c.destroy();

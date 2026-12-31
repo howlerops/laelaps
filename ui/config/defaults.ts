@@ -4,6 +4,7 @@
 // types. The theme's defaults are ui/theme.json (nsh.json "theme"; ui/schema/defaults/theme.json is
 // a copy the hub's tests keep equal).
 
+import { ACTIONS, type Action } from "../actionList";
 import keysJson from "../schema/defaults/keys.json";
 import layoutJson from "../schema/defaults/layout.json";
 import settingsJson from "../schema/defaults/settings.json";
@@ -78,6 +79,7 @@ export type CommandId =
 export type Keys = Partial<Record<CommandId, string | null>>;
 
 export type Appearance = "system" | "dark" | "light";
+export type Detail = "full" | "focused";
 
 /** settings.json (ui/schema/settings.json), every key filled in. */
 export type Settings = {
@@ -92,12 +94,17 @@ export type Settings = {
   /** Kept for when the app plays sounds; nothing plays yet. */
   sounds: boolean;
   times: "relative" | "absolute";
+  /** How much is on the screen (IDEA-028); never what a person may do. */
+  view: Detail;
 };
 
 export const defaultLayout = layoutJson as Layout;
 
-/** The schema's defaults (ui/schema/defaults/keys.json) and the app's own `session.send`, which is
- * not in that file. `session.approve` / `.deny` only act while an approval card has the focus. */
-export const defaultKeys: Keys = { ...(keysJson as Keys), "session.send": "mod+enter" };
+/** The keys that the actions of ui/actionList.ts start with. */
+export const actionKeys: Keys = Object.fromEntries(Object.entries<Action>(ACTIONS).flatMap(([id, { keys }]) => (keys ? [[`command:${id}`, keys]] : [])));
+
+/** The schema's defaults (ui/schema/defaults/keys.json), the app's own `session.send` and the actions'
+ * keys, which are not in that file. `session.approve` / `.deny` only act while an approval card has the focus. */
+export const defaultKeys: Keys = { ...(keysJson as Keys), "session.send": "mod+enter", ...actionKeys };
 
 export const defaultSettings = settingsJson as Settings;

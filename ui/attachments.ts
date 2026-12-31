@@ -6,6 +6,8 @@ import { Picker, signal } from "nsh";
 import { ApiError, newId, request } from "./hub";
 
 export const MAX_BYTES = 20 * 1024 * 1024;
+/** Most files one task starts with (the hub's `launch::FILES_MAX`). */
+export const MAX_FILES = 10;
 
 export type FilePart = { type: "file"; name?: string; mime_type?: string; size?: number; url: string };
 export type Attachment = {
@@ -41,17 +43,25 @@ async function upload(name: string, type: string, size: number, body: Blob): Pro
 }
 
 /** The attachments one composer holds until its message is sent. */
+export type Attachments = ReturnType<typeof attachments>;
 export function attachments() {
   const list = signal<Attachment[]>([]);
+  /** The picks still on their way up, for `settled`. */
+  const running = new Set<Promise<void>>();
   const change = (id: string, fields: Partial<Attachment>) =>
     list.set(list().map((entry) => (entry.id === id ? { ...entry, ...fields } : entry)));
 
-  async function add(picked: { name: string; type: string; size: number; file: Blob | null }[]) {
-    for (const file of picked) {
+  async function uploadAll(picked: { name: string; type: string; size: number; file: Blob | null }[]) {
+    // All are listed before the first goes up, so whoever looks now sees every one.
+    const all = picked.map((file) => {
       const entry: Attachment = { id: newId("att"), name: file.name || "file", status: "uploading" };
       const problem = sizeProblem(file.size) ?? (file.file ? null : "This file is over 20 MB.");
-      list.set([...list(), problem ? { ...entry, status: "error", error: problem } : entry]);
-      if (problem || !file.file) continue;
+      return { file, entry: problem ? ({ ...entry, status: "error", error: problem } as Attachment) : entry };
+    });
+    list.set([...list(), ...all.map((each) => each.entry)]);
+    for (const { file, entry } of all) {
+      // Refused, or taken off again meanwhile.
+      if (entry.status === "error" || !file.file || !list().some((each) => each.id === entry.id)) continue;
       try {
         change(entry.id, { status: "ready", part: await upload(entry.name, file.type, file.size, file.file) });
       } catch (error) {
@@ -66,8 +76,17 @@ export function attachments() {
     }
   }
 
+  function add(picked: { name: string; type: string; size: number; file: Blob | null }[]): Promise<void> {
+    const work: Promise<void> = uploadAll(picked).finally(() => running.delete(work));
+    running.add(work);
+    return work;
+  }
+  const uploading = () => list().some((entry) => entry.status === "uploading");
+
   return {
     list,
+    /** Files the app has the bytes of already: an idea's brief and its sketch (APP-002). */
+    add,
     /** Files from the system's picker (the size limit read natively: larger ones come unread). */
     async pickFiles(): Promise<string | null> {
       try {
@@ -91,7 +110,17 @@ export function attachments() {
     remove(id: string) {
       list.set(list().filter((entry) => entry.id !== id));
     },
-    uploading: () => list().some((entry) => entry.status === "uploading"),
+    uploading,
+    /** Resolves once nothing here is still uploading: each file is ready or says why not. */
+    async settled(): Promise<void> {
+      while (uploading() && running.size > 0) await Promise.race(running);
+    },
+    /** The files that did not make it. */
+    failed: () => list().filter((entry) => entry.status === "error"),
+    /** Puts back files that were uploaded before (a form kept over a trip to GitHub). */
+    restore(parts: FilePart[]) {
+      list.set(parts.map((part) => ({ id: newId("att"), name: part.name || "file", status: "ready", part })));
+    },
     ready: () => list().filter((entry) => entry.status === "ready" && entry.part).map((entry) => entry.part as FilePart),
     /** After a send: the ones sent leave; failed ones stay so the person sees why. */
     sent() {

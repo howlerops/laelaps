@@ -9,7 +9,7 @@ const thread = { thread_id: "th_1", title: "Fix login", machine_id: "m_1", statu
 
 type Req = { method: string; url: string; headers: Record<string, string>; body?: string | null };
 
-function hub(prompts: (request: Req) => { status?: number; body?: unknown; error?: string }) {
+function hub(prompts: (request: Req) => { status?: number; body?: unknown; error?: string; delay?: number }) {
   return {
     [`GET ${HUB}/v1/machines`]: { body: { machines: [{ machine_id: "m_1", name: "laptop", presence: { state: "online" } }] } },
     [`GET ${HUB}/v1/threads`]: { body: { threads: [thread] } },
@@ -96,4 +96,31 @@ test("signing out forgets the waiting messages", async () => {
   await app.press("id:signout");
   await app.waitFor("text:Email me a link");
   expect((await app.storage())["sm.outbox"]).toBe("[]");
+});
+
+// Dec 30: while a sleeping copy woke, the hub had the message at once and answered only after the wake.
+// The page said "Your message hasn't reached Laelaps yet" under the message itself.
+test("a message the conversation shows has arrived, though the hub's answer is still to come", async () => {
+  const said = (n: number) => ({ id: `user:msg_${n}`, kind: "user", key: `msg_${n}`, seq: n, taskId: `tk_${n}`, at: new Date(Date.now() - 40_000).toISOString(), text: "hello there" });
+  const saved = JSON.stringify({ items: [said(1)], states: {}, task: "tk_1", lastSeq: 1 });
+  const entry = { key: "idk_1", thread_id: "th_1", body: { task_id: "tk_1", message_id: "msg_1", parts: [{ type: "text", text: "hello there" }] }, preview: "hello there", queued_at: new Date(Date.now() - 40_000).toISOString() };
+  const sent: string[] = [];
+  const app = await open(APP, {
+    storage: storage({ "sm.outbox": JSON.stringify([entry]), "laelaps.task.u.th_1": saved }),
+    network: hub((r) => {
+      sent.push(JSON.parse(r.body ?? "{}").parts[0].text);
+      return { status: 202, body: { status: "started" }, delay: keyOf(r) === "idk_1" ? 60_000 : 0 };
+    }),
+  });
+  await app.waitUntil(() => sent.length === 1, { timeout: 15000 });
+  await openThread(app);
+  await app.waitFor("text:hello there");
+  await app.waitFor("label:Waiting to send: hello there", { state: "gone" });
+  expect(app.shows("text:Your message hasn't reached Laelaps yet. Check your connection.")).toBe(false);
+  expect((await app.storage())["sm.outbox"]).toBe("[]");
+  // The next one doesn't wait for that answer either.
+  await app.type("id:composer", "and this");
+  await app.press("id:send");
+  await app.waitUntil(() => sent.length === 2);
+  expect(sent).toEqual(["hello there", "and this"]);
 });

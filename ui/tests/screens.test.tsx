@@ -1,6 +1,6 @@
 // Phase 2 screens (docs/ux/standard.md §5–§7) against a stub hub: a machine's page, Approve a
 // computer (OtpInput, the origin panel, the link's code only shown), Members (role Select, Remove
-// behind a confirm dialog, no invites), Settings (Members entry, the workspace image row), the keyboard (sidebar arrows, the
+// behind a confirm dialog; invites are people.test.tsx), Settings (Members entry, the workspace image row), the keyboard (sidebar arrows, the
 // next "needs you" shortcut, the palette's shortcut) and the transcript's diff.
 import { expect, open, test } from "nsh/test";
 import { blocks, choiceOf, diffLines, failureOf, footerOf, type Item, stepsLine } from "../transcript";
@@ -96,12 +96,11 @@ test("a phone shows Add a computer as a sheet", async () => {
   expect(app.shows("id:device-dialog")).toBe(false);
 });
 
-test("Members: the role is a Select, Remove asks in a dialog, and there is no invite", async () => {
+test("Members: the role is a Select, and Remove asks in a dialog", async () => {
   const app = await open("../App.tsx", wide);
   await app.press("id:settings");
   await app.press("id:settings-members");
   await app.waitFor("id:member-u2");
-  expect(app.texts().some((t) => /invite/i.test(t))).toBe(false);
   // Your own row has no controls.
   await app.waitFor("id:member-more-u", { state: "gone", timeout: 500 });
   await app.press("id:role-u2");
@@ -245,7 +244,17 @@ test("answers read as whole sentences, and an agent's own longer words are kept"
 
 test("a failure says what happened in plain words", () => {
   expect(failureOf({ message: "authentication_error: OAuth token has expired (401)" }, "Claude Code")).toMatchObject({ title: "Claude Code isn't signed in any more", signin: true });
+  // It never began, and nobody said why.
+  for (const message of ["could not start the agent: the connection closed", "the agent did not start within 60 seconds; check its sign-in and network, then try again"])
+    expect(failureOf({ message }, "Teumi")).toMatchObject({ title: "Teumi didn't start", signin: false, start: true });
   expect(failureOf({ message: "429 rate limit" }, "Teumi").title).toBe("The plan's limit is used up for now");
+  expect(failureOf({ message: "budget exceeded: assembled context is over 180000 tokens" }, "Teumi").title).toBe("This conversation is too long to go on");
+  expect(failureOf({ message: "Your credit balance is too low to access the Anthropic API." }, "Teumi").title).toBe("The plan has no usage left");
+  expect(failureOf({ message: "You are out of extra usage." }, "Teumi").title).toBe("The plan has no usage left");
+  expect(failureOf({ message: "permission_error: Your organization has disabled Claude subscription access. (403)" }, "Teumi")).toMatchObject({ title: "Teumi's account isn't allowed to do this", signin: false });
+  expect(failureOf({ message: "403 OAuth token has been revoked." }, "Teumi").signin).toBe(true);
+  expect(failureOf({ message: "not signed in: run `/auth` → Anthropic or set ANTHROPIC_API_KEY" }, "Teumi")).toMatchObject({ title: "Teumi isn't signed in", signin: true });
+  expect(failureOf({ message: "This would exceed the rate limit of 30,000 input tokens per minute (429)" }, "Teumi").title).toBe("The plan's limit is used up for now");
   expect(failureOf({ message: "boom" }, "Teumi")).toMatchObject({ title: "It stopped with an error", signin: false });
 });
 

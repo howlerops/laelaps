@@ -11,6 +11,7 @@ import type { Env, WorkspaceDO } from "../src/index";
 import {
   handleEgress,
   isAdminPath,
+  READ_ONLY_HOSTS,
   keyShaped,
   matchRule,
   pathMatches,
@@ -94,6 +95,11 @@ describe("handleEgress: hosts", () => {
     ]);
   });
 
+  it("says egress policy, the words Teumi's fetch tool looks for (Dec 29)", async () => {
+    const { response } = await run(new Request("https://evil.example/"));
+    expect(await response.text()).toContain("egress policy");
+  });
+
   it("refuses plain HTTP to a host that is not allowed too", async () => {
     const { response, logs } = await run(new Request("http://169.254.169.254/latest/meta-data"));
     expect(response.status).toBe(403);
@@ -116,6 +122,62 @@ describe("handleEgress: hosts", () => {
     expect(forwarded?.headers.get("authorization")).toBe("Bearer npm-own");
     expect(forwarded?.redirect).toBe("manual");
     expect(logs).toEqual([]);
+  });
+});
+
+describe("handleEgress: npm, crates.io and nsh.dev for every task, downloads only (Dec 29)", () => {
+  const bare: EgressProps = { workspace: "org_acme:ws_1", allow: ["github.com"], rules: [] };
+
+  it("downloads a package from each, though the allowlist does not name them", async () => {
+    for (const url of [
+      "https://registry.npmjs.org/left-pad",
+      "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",
+      "https://index.crates.io/config.json",
+      "https://index.crates.io/se/rd/serde",
+      "https://static.crates.io/crates/serde/serde-1.0.0.crate",
+      "https://nsh.dev/docs",
+    ]) {
+      const { response, forwarded, logs } = await run(new Request(url), bare);
+      expect(response.status, url).toBe(200);
+      expect(forwarded?.url).toBe(url);
+      expect(forwarded?.redirect).toBe("manual");
+      expect(logs).toEqual([]);
+    }
+    expect((await run(new Request("https://registry.npmjs.org/left-pad", { method: "HEAD" }), bare)).response.status).toBe(200);
+  });
+
+  it("refuses a publish or any other send to them", async () => {
+    const tries: [string, string][] = [
+      ["PUT", "https://registry.npmjs.org/my-package"],
+      ["DELETE", "https://registry.npmjs.org/my-package/-rev/1"],
+      ["POST", "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk"],
+      ["PUT", "https://static.crates.io/crates/new"],
+      ["POST", "https://nsh.dev/api"],
+    ];
+    for (const [method, url] of tries) {
+      const { response, sent, logs } = await run(new Request(url, { method, body: "x" }), bare);
+      expect(response.status, `${method} ${url}`).toBe(403);
+      const text = await response.text();
+      expect(text).toContain("only download");
+      expect(text).toContain("egress policy");
+      expect(sent).toHaveLength(0);
+      expect(logs[0]?.reason).toBe("read_only");
+    }
+  });
+
+  it("leaves crates.io's API, where cargo publishes, and every other host refused", async () => {
+    for (const url of ["https://crates.io/api/v1/crates/new", "https://registry.yarnpkg.com/left-pad", "https://evil.nsh.dev/x"]) {
+      const { response, logs } = await run(new Request(url, { method: "PUT", body: "x" }), bare);
+      expect(response.status).toBe(403);
+      expect(logs[0]?.reason).toBe("host");
+    }
+    expect((await run(new Request("https://crates.io/api/v1/crates/serde"), bare)).response.status).toBe(403);
+    expect(READ_ONLY_HOSTS).toEqual(["registry.npmjs.org", "index.crates.io", "static.crates.io", "nsh.dev"]);
+  });
+
+  it("a workspace that names one keeps it as it was, a publish included", async () => {
+    const { response } = await run(new Request("https://registry.npmjs.org/my-package", { method: "PUT", body: "x" }));
+    expect(response.status).toBe(200);
   });
 });
 
@@ -257,6 +319,9 @@ describe("handleEgress: admin paths", () => {
     ["DELETE", "/repos/acme/app"],
     ["PATCH", "/repos/acme/app"],
     ["POST", "/repos/acme/app/transfer"],
+    // An agent never merges its own pull request, or a branch into another (Dec 27).
+    ["PUT", "/repos/acme/app/pulls/4/merge"],
+    ["POST", "/repos/acme/app/merges"],
   ])("refuses %s %s on a credential host and logs it", async (method, path) => {
     const { response, sent, logs } = await run(new Request(`https://api.github.com${path}`, { method }));
     expect(response.status).toBe(403);
@@ -276,6 +341,9 @@ describe("handleEgress: admin paths", () => {
       ["GET", "/repos/acme/app/branches/main"],
       ["POST", "/repos/acme/app/git/refs"],
       ["GET", "/repos/acme/app/actions/runs"],
+      // Reading whether a pull request was merged stays open.
+      ["GET", "/repos/acme/app/pulls/4/merge"],
+      ["PATCH", "/repos/acme/app/pulls/4"],
     ] as const) {
       expect(isAdminPath("api.github.com", m, p), `${m} ${p}`).toBe(false);
     }

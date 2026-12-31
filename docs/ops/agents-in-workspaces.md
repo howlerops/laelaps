@@ -8,7 +8,7 @@ owner's own ChatGPT account:
 | --- | --- | --- | --- | --- | --- |
 | Codex | official CLI `@openai/codex` 0.179.0 (npm, lockfile integrity) at `/usr/local/bin/codex`; `codex-acp` (`@zed-industries/codex-acp` 0.16.0) for tasks | `codex` = `codex-acp` with `CODEX_HOME=/home/harness/.codex` | `codex-login` = `codex login --device-auth` | `codex-status` = `codex login status` | `/home/harness/.codex/auth.json` |
 | oh-my-pi | `@oh-my-pi/pi-coding-agent` 19.6.1 (already there) | `omp` = `omp acp` | `omp-login` = `omp login openai-codex-device` | (none: omp's `login` prints the account it saved) | `/home/harness/.omp/agent/agent.db` (provider `openai-codex`) |
-| Teumi | release v0.1.20, the `teumi` binary only (sha256 of the tarball pinned) at `/usr/local/bin/teumi` | `teumi` = `teumi acp` with `TEUMI_DEFAULT_PROVIDER=chatgpt` | `teumi-login` = `teumi auth login --provider chatgpt` | `teumi-status` = `teumi auth status` | `/home/harness/.teumi/auth/openai.json`, `/home/harness/.config/teumi` |
+| Teumi | release v0.1.21, the `teumi` binary only (sha256 of the tarball pinned) at `/usr/local/bin/teumi` | `teumi` = `teumi acp`, which reads its own task's idea and searches shared context without asking (`--allow`; the search is checked by `crates/hub/tests/context_teumi.rs`) with `TEUMI_DEFAULT_PROVIDER=chatgpt` | `teumi-login` = `teumi auth login --provider chatgpt` | `teumi-status` = `teumi auth status` | `/home/harness/.teumi/auth/openai.json`, `/home/harness/.config/teumi` |
 
 Every program runs as the `harness` user in a pseudo-terminal in `/workspace`, with
 `HOME=/home/harness` and `CODEX_HOME=/home/harness/.codex`, through the same fixed allowlist as
@@ -27,6 +27,14 @@ Code, oh-my-pi and Codex stay choices (`task.agent`, or the picker). Teumi runs 
   `sm claude-plan`, M4-009e);
 - a borrowed ChatGPT sign-in (`login_from` from a workspace with `codex-login`, M4-009b);
 - a Claude API key bound on `api.anthropic.com` (M4-009d).
+
+A copied or borrowed sign-in comes back at every wake too (Dec 29). The hub sends the wake the
+source it was given (`loginFrom`, checked as at a start: same org and owner, not archived), and the
+Workspace DO copies it again only where it is missing, as after a lost container, which comes back
+with `/workspace` alone. One that is there is left as it is. When it cannot be copied, the wake
+still goes on and the DO leaves the runner a note (`~/.sm/login-missing`), so the next task that
+cannot start ends with "the agent isn't signed in in this workspace. Sign in again here, then send
+your message again." in place of waiting.
 
 With none of them the hub refuses the create (`400`) before anything is written, saying what to sign
 in to ("Teumi needs a sign-in to run on ...": Sign in to Claude or Sign in with ChatGPT and
@@ -261,6 +269,24 @@ stores the same credential under `openai-codex`.
 | `login_from` copies | Borrowed (M4-009b): the source's Codex session, without its refresh token, at every start of the copy. |
 | Stop, then start | Gone (a stop after a wake deletes the sleep backups). Sign in again. |
 | A new workspace | Sign in again in it, or make it with `login_from` from a signed-in one to borrow that session. |
+
+## Tools you install are kept (M4-012a)
+
+What you or an agent install for the `harness` user outside the project goes to one kept tools
+folder, `/home/harness/.local`, which is in the sleep backup like `/workspace`:
+
+- `npm i -g` (`NPM_CONFIG_PREFIX`), `bun add -g` (`BUN_INSTALL`; Bun's cache is in
+  `~/.cache/bun`, not kept), `cargo install` (`CARGO_INSTALL_ROOT`), and anything you put in
+  `~/.local/bin` yourself.
+- `~/.local/bin` is first on the harness user's PATH, in the terminal and for every agent (the
+  runner starts agents through `env PATH=...` after `sudo`, whose `secure_path` would replace it).
+  The runner's own PATH never has it: the folder is the harness user's to write.
+- `CARGO_HOME` is `~/.cargo` for the harness user, so `cargo` can fetch crates (the image's
+  `/opt/cargo` is read-only to it). That cache is not kept.
+- Not kept: system packages (`apt` needs root, which the harness user has not), caches, and
+  anything else outside `/workspace` and the folders in the table below. A stop, then a start,
+  loses the kept folder too, as it does the project files.
+- It is backed up at every sleep, so a large install makes sleep and wake slower.
 
 ## Borrowing a ChatGPT sign-in (M4-009b)
 

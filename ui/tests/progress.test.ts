@@ -38,12 +38,34 @@ test("a follow-up to a sleeping task names the wake, not Done, and is late after
   const late = currentStep(base({ now: T0 + 61_000, transcript: t, runState: "stopped", online: false }));
   expect(late?.late).toBe(true);
   expect(late?.retry).toBe("wake");
+  // Woken again: it has the usual time from then, and the button comes back only after it.
+  const again = (now: number) => currentStep(base({ now, transcript: t, runState: "stopped", online: false, wokenAt: T0 + 60_000 }));
+  expect(again(T0 + 61_000)?.late).toBe(false);
+  expect(again(T0 + 121_000)?.late).toBe(true);
 });
 
 test("then connecting, then starting the agent", () => {
   const t = followUp();
-  expect(currentStep(base({ transcript: t, online: false }))?.key).toBe("connecting");
+  // A copy that sleeps is "running" too, with its computer away: that is a wake, with a wake's time.
+  const wakes = (now: number) => currentStep(base({ now, transcript: t, online: false }));
+  expect(wakes(T0 + 40_000)).toMatchObject({ key: "waking", late: false });
+  expect(wakes(T0 + 61_000)).toMatchObject({ key: "waking", late: true, retry: "wake" });
+  expect(currentStep(base({ transcript: t, online: false, inCloud: false }))?.key).toBe("connecting");
   expect(currentStep(base({ transcript: t }))?.text).toBe("Starting Teumi");
+  // Late, it says what is most often wrong, and offers the page the sign-in is on.
+  const late = currentStep(base({ now: T0 + 91_000, transcript: t }));
+  expect(late).toMatchObject({ late: true, retry: "stop", signin: true });
+  expect(late?.lateText).toContain("Its sign-in may be missing or over.");
+  const own = currentStep(base({ now: T0 + 91_000, transcript: t, inCloud: false }));
+  expect(own).toMatchObject({ late: true, retry: "stop", signin: false });
+});
+
+test("a copy that is gone is late from the start, and offers Stop", () => {
+  const step = currentStep(base({ transcript: followUp(), gone: true, online: false, runState: undefined }));
+  expect(step).toMatchObject({ text: "Its copy is gone", since: T0, late: true, retry: "stop" });
+  expect(step?.lateText).toContain("start the task again");
+  // One that is only quiet isn't said to be up.
+  expect(currentStep(base({ now: T0 + 31_000, transcript: followUp(), online: false }))?.lateText).toBe("Its copy hasn't woken up yet.");
 });
 
 test("a running step is named, quiet for 5 minutes is late, and a question waits with no limit", () => {

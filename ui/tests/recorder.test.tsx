@@ -83,7 +83,7 @@ const start = async (options: { supported?: boolean; refused?: string; cut?: (An
     },
   };
   const app = await open("./RecorderAlone.tsx", { network: network as never, host: { handlers: handlers as never }, width: 700, height: 800 });
-  await app.waitFor("id:idea-files");
+  await app.waitFor("id:leave");
   return { app, mic, state };
 };
 const LATER = { timeout: 20000 };
@@ -203,6 +203,34 @@ test("one press records once, and nothing records for a page that was left meanw
   expect(app.shows("id:record-bar")).toBe(false);
 });
 
+test("while the browser asks for the microphone the page says so, and Not now leaves it", async () => {
+  const got = await here({ asks: true });
+  if (!got) return;
+  const { app, mic, state } = got;
+  // No press here waits: the browser's question stays open behind each of them.
+  void app.press("id:record");
+  await app.waitUntil(() => app.shows("id:record-asks"), LATER);
+  await says(app, "Your browser asks for the microphone");
+  void app.press("id:record-leave");
+  await app.waitUntil(() => !app.shows("id:record-asks"));
+  // A yes after that starts nothing.
+  mic.allow();
+  await app.waitUntil(() => state.calls.includes("close"), LATER);
+  expect(app.shows("id:record-bar")).toBe(false);
+  expect(state.calls).toEqual(["close"]);
+  // Left and pressed again while the same question stands: its answer counts.
+  void app.press("id:record");
+  await app.waitUntil(() => app.shows("id:record-leave"), LATER);
+  void app.press("id:record-leave");
+  await app.waitUntil(() => !app.shows("id:record-leave"), LATER);
+  void app.press("id:record");
+  await app.waitUntil(() => app.shows("id:record-asks"), LATER);
+  expect(state.starts).toBe(2);
+  mic.allow();
+  await app.waitUntil(() => app.shows("id:record-bar"), LATER);
+  expect(app.shows("id:record-asks")).toBe(false);
+});
+
 test("leaving the idea ends it, and what was said is saved", async () => {
   const got = await here();
   if (!got) return;
@@ -221,7 +249,7 @@ test("a microphone that is refused, silent or taken away says so", async () => {
   const no = await here({ refused: "denied" });
   if (!no) return;
   await no.app.press("id:record");
-  await says(no.app, "Laelaps may not use the microphone.");
+  await says(no.app, "Laelaps may not use the microphone. Allow it for this site");
   expect(no.state.calls).toEqual([]);
   expect(no.app.shows("id:record")).toBe(true);
 
@@ -254,7 +282,7 @@ test("where the hub reads recordings it becomes a talk, and one of nothing is no
 });
 
 test("a recording whose page was closed can be kept or taken away", async () => {
-  const lost = { id: "idf_9", name: "Talk on Dec 26 at 2:05 PM.m4a", size: null, at: 900, heard_at_ms: Date.now() - 300_000 };
+  const lost = { id: "idf_9", name: "Recording of Dec 26 at 2:05 PM.m4a", size: null, at: 900, heard_at_ms: Date.now() - 300_000 };
   const { app, state } = await start({ arriving: [lost] }).catch(() => ({ app: null, state: null }));
   if (!app || !state) return;
   await says(app, "Its page was closed while it was recording.");
@@ -270,9 +298,9 @@ test("a recording whose page was closed can be kept or taken away", async () => 
 test("where nothing records there is no button, and a talk is named by when it was", async () => {
   const got = await here({ supported: false });
   if (got) {
-    await says(got.app, "Add a file");
+    await new Promise((r) => setTimeout(r, 300));
     expect(got.app.shows("id:record")).toBe(false);
   }
-  expect(nameOfTalk("audio/mp4;codecs=mp4a.40.2", new Date(2026, 11, 26, 14, 5))).toBe("Talk on Dec 26 at 2:05 PM.m4a");
-  expect(nameOfTalk("audio/webm;codecs=opus", new Date(2026, 0, 2, 0, 30))).toBe("Talk on Jan 2 at 12:30 AM.webm");
+  expect(nameOfTalk("audio/mp4;codecs=mp4a.40.2", new Date(2026, 11, 26, 14, 5))).toBe("Recording of Dec 26 at 2:05 PM.m4a");
+  expect(nameOfTalk("audio/webm;codecs=opus", new Date(2026, 0, 2, 0, 30))).toBe("Recording of Jan 2 at 12:30 AM.webm");
 });

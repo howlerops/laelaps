@@ -36,13 +36,14 @@ export const STATUS: Record<Status, StatusInfo> = {
   offline: { label: "Offline", mark: "hollow", tone: "subtle", pill: null, glyph: "○" },
 };
 
-/** A thread's state: an open approval always means it needs you. */
-export function threadStatus(thread: Pick<ThreadRow, "status" | "pending_interrupts">): Status {
-  if ((thread.pending_interrupts ?? []).length > 0) return "needs_you";
+/** Whether it waits for an answer, whoever has to give it. */
+const waits = (thread: Pick<ThreadRow, "status" | "pending_interrupts">) => (thread.pending_interrupts ?? []).length > 0 || thread.status === "needs_you" || thread.status === "waiting";
+
+/** A thread's state: an open approval always means it needs you, unless it is somebody else's task:
+ * only they can answer there. */
+export function threadStatus(thread: Pick<ThreadRow, "status" | "pending_interrupts" | "person">): Status {
+  if (waits(thread)) return thread.person ? "idle" : "needs_you";
   switch (thread.status) {
-    case "needs_you":
-    case "waiting":
-      return "needs_you";
     case "running":
     case "working":
       return "working";
@@ -69,13 +70,21 @@ export function machinePresence(machine: Pick<Machine, "presence"> | undefined):
   return { status: "offline", label: "Offline", online: false };
 }
 
-/** A cloud workspace's run state: awake, waiting for room, or asleep. */
-export function workspacePresence(workspace: Pick<Workspace, "run_state"> | undefined): Presence {
+/** What is known of a cloud workspace. `run_state` says only that it was started: it stays `running`
+ * while the workspace sleeps, or when its computer is gone. Whether it runs now is what its machine
+ * (`machineOf(w.machine_id)`) says, and since when it is away. */
+export function workspacePresence(workspace: Pick<Workspace, "run_state"> | undefined, machine: Pick<Machine, "presence" | "capabilities"> | null | undefined, now = Date.now()): Presence {
   const state = workspace?.run_state ?? "";
-  if (state === "running") return { status: "online", label: "Awake", online: true };
   if (state === "queued") return { status: "idle", label: "Waiting for room", online: false };
   if (state === "stopped") return { status: "offline", label: "Asleep", online: false };
-  return { status: "offline", label: "Unknown", online: false };
+  if (state === "running" && machine === null) return { status: "offline", label: "Not connected", online: false };
+  if (state !== "running" || !machine?.presence) return { status: "offline", label: "Unknown", online: false };
+  if (machine.presence.state === "online") return { status: "online", label: "Running", online: true };
+  if (machine.presence.state === "asleep") return { status: "offline", label: "Asleep", online: false };
+  // A machine that never said hello has no capabilities: nobody has seen it, whatever its `since` says.
+  if (!machine.capabilities) return { status: "offline", label: "Not connected yet", online: false };
+  const ago = age(machine.presence.since, now);
+  return { status: "offline", label: !ago ? "Not seen lately" : ago === "now" ? "Last seen just now" : `Last seen ${ago} ago`, online: false };
 }
 
 /** The plain-words line under a row ("Waiting for permission: Allow pnpm db:migrate", "Working"). */
@@ -85,6 +94,7 @@ export function statusLine(thread: ThreadRow): string {
     const first = (thread.pending_interrupts ?? [])[0];
     return ideaWaits(first?.title) ?? (first?.title || "Waiting for you");
   }
+  if (thread.person) return waits(thread) ? `Waiting for ${thread.person}` : `${STATUS[status].label} · ${thread.person}`;
   return STATUS[status].label;
 }
 

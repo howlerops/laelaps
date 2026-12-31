@@ -5,8 +5,9 @@
 #   1. makes a workspace on Teumi's built-in test model (no model is asked) with a task, and
 #      waits for that task to end;
 #   2. waits for the workspace to sleep (its machine leaves `online`);
-#   3. sends a second message to the task's thread and waits for the hub to say the task ran
-#      again (the thread is `running` and then `done` after the message);
+#   3. sends a second message to the task's thread, checks that the hub took it within
+#      ANSWER_MAX_S seconds (default 5) without waiting for the wake, and waits for the hub to
+#      say the task ran again (the thread is `running` and then `done` after the message);
 #   4. stops and deletes the workspace, and leaves the thread, so its events and the audit log's
 #      wake trace (`machine.*`, `task.*`, PR 172) can still be read.
 #
@@ -24,6 +25,9 @@ set -euo pipefail
 REPO="${REPO:-howlerops/laelaps-signin-test}"
 SLEEP_AFTER_S="${SLEEP_AFTER_S:-60}"
 WAIT_S="${WAIT_S:-600}"
+# Most seconds the second message may take to be answered while its workspace sleeps.
+ANSWER_MAX_S="${ANSWER_MAX_S:-5}"
+[[ "$ANSWER_MAX_S" =~ ^[0-9]+$ ]] || { echo "ANSWER_MAX_S must be a whole number of seconds" >&2; exit 2; }
 command -v jq >/dev/null || { echo "jq is needed" >&2; exit 2; }
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
@@ -111,9 +115,14 @@ echo "2. the workspace slept (machine $away)"
 sent=$(now)
 prompt=$(jq -nc --arg t "tk_wake_$(date +%s)" --arg m "msg_wake_$(date +%s)" \
   '{task_id:$t, message_id:$m, parts:[{type:"text", text:"run the demo again"}]}')
+asked=$(date +%s)
 code=$(api POST "/v1/threads/$thread/prompts" "$prompt")
+answered=$(( $(date +%s) - asked ))
 [[ "$code" == 200 || "$code" == 202 ]] || fail "the second message answered $code: $(head -c 400 "$body")"
-echo "3. the second message was taken: $(jq -c . "$body")"
+echo "3. the second message was taken in ${answered}s: $(jq -c . "$body")"
+# Dec 30 (PR 219): the hub answers once the message is stored, before the wake, which takes
+# far longer (a start of the container, its backups and the sign-in).
+[[ $answered -le $ANSWER_MAX_S ]] || fail "the second message took ${answered}s to be taken (more than ${ANSWER_MAX_S}s): the hub waited for the wake"
 
 wait_status "$thread" done "$sent" || fail "the second message woke nothing that ran to its end"
 echo "3. the second task ran to its end after the wake"

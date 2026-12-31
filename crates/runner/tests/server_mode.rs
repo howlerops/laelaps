@@ -222,6 +222,17 @@ impl Conn {
         .await
     }
 
+    /// A `dispatch` the hub sends again after the runner process changed (`again`, Dec 29).
+    async fn dispatch_again(&mut self, thread: &str, task: &str, path: &Path) -> String {
+        self.command(json!({
+            "kind": "dispatch", "thread_id": thread, "task_id": task, "agent": "opencode",
+            "workspace": { "path": path }, "permission_mode": "default",
+            "message_id": format!("msg_{task}"), "parts": [{ "type": "text", "text": "hi" }],
+            "author": { "kind": "user", "id": "usr_1", "device_id": "dev_1" }, "again": true,
+        }))
+        .await
+    }
+
     async fn prompt(&mut self, thread: &str, task: &str) -> String {
         self.command(json!({
             "kind": "prompt", "thread_id": thread, "task_id": task, "message_id": format!("msg_{task}"),
@@ -711,6 +722,32 @@ fn the_cap_orders_plan_default_accept_edits_bypass() {
         }
         assert_eq!(local.capped("nonsense"), *local);
     }
+}
+
+#[tokio::test]
+async fn a_running_session_is_not_made_looser_than_the_machine() {
+    let mut script = one("a");
+    all_modes(&mut script);
+    let rig = Rig::new(&[script]).await;
+    let running = start(rig.options());
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    conn.until(run_finished("tk_1")).await;
+    for mode in ["acceptEdits", "bypassPermissions"] {
+        conn.command(json!({
+            "kind": "session_config", "thread_id": "th_1", "mode_id": mode,
+        }))
+        .await;
+        conn.until(|f| f.to_string().contains("does not allow"))
+            .await;
+    }
+    conn.command(json!({
+        "kind": "session_config", "thread_id": "th_1", "mode_id": "plan",
+    }))
+    .await;
+    conn.until(|f| event_type(f) == Some("StateDelta") && f.to_string().contains("plan"))
+        .await;
+    running.stop().await;
 }
 
 #[tokio::test]
@@ -1245,6 +1282,52 @@ async fn a_thread_started_in_plan_on_a_default_machine_is_reopened_in_plan() {
         at("session/set_mode:plan") < at("session/prompt"),
         "{methods:?}"
     );
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_task_made_to_ask_again_still_asks_after_its_session_is_opened_again() {
+    // Step 3, piece 32: started with no questions, then put in a mode that asks. The reopened
+    // session must not go back to answering for itself.
+    let mut first = one("a");
+    all_modes(&mut first);
+    let mut second = pauses();
+    all_modes(&mut second);
+    let rig = Rig::new(&[first, second]).await;
+    let mut options = rig.options();
+    options.permission_mode = PermissionMode::BypassPermissions;
+    let running = start(options);
+    let (mut conn, hello) = rig.hub.accept().await;
+    let features = hello["capabilities"]["features"].as_array().unwrap();
+    assert!(features.contains(&json!("picks")), "{features:?}");
+
+    conn.dispatch_with_mode(
+        "th_1",
+        "tk_1",
+        "opencode",
+        json!({ "path": rig.work() }),
+        "bypassPermissions",
+    )
+    .await;
+    let frames = conn.until(run_finished("tk_1")).await;
+    assert!(
+        frames.iter().any(|f| f
+            .to_string()
+            .contains(r#""current_mode_id":"bypassPermissions""#)),
+        "the session says that it asks no one"
+    );
+    conn.command(json!({
+        "kind": "session_config", "thread_id": "th_1", "mode_id": "default",
+    }))
+    .await;
+    conn.until(|f| event_type(f) == Some("StateDelta") && f.to_string().contains("default"))
+        .await;
+
+    server::close_session(&rig.state(), "th_1")
+        .await
+        .expect("the session is closed");
+    conn.prompt("th_1", "tk_2").await;
+    conn.until(|f| event_type(f) == Some("Interrupt")).await;
     running.stop().await;
 }
 
@@ -1902,6 +1985,138 @@ async fn a_restarted_sandbox_runner_runs_a_prompt_for_its_thread_on_a_fresh_stre
     a_prompt_after_a_restart_runs(false).await;
 }
 
+/// Dec 29 (sorting-visualizer's wake): an agent that refuses to open the session after the bridge
+/// took the message. The task ends with a plain reason, never the agent's text, and a refused
+/// sign-in, or the workspace's note that its sign-in is gone, asks the person to sign in again.
+async fn a_session_refused(refusal: &str, login_missing: bool) -> String {
+    let script =
+        json!({ "refuse_initialize": refusal, "turns": [{ "steps": [{ "text": "never" }] }] });
+    let rig = Rig::new(&[script]).await;
+    if login_missing {
+        fs::create_dir_all(rig.state()).unwrap();
+        fs::write(rig.state().join(server::LOGIN_MISSING_FILE), "").unwrap();
+    }
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    let key = conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    let frames = conn.until(|f| is_result(f, &key)).await;
+    let result = frames.last().unwrap();
+    assert_eq!(result["ok"], false, "{result:#}");
+    running.stop().await;
+    result["message"].as_str().unwrap_or_default().to_owned()
+}
+
+#[tokio::test]
+async fn a_session_that_dies_holding_a_message_ends_its_task_with_a_plain_reason() {
+    let said = a_session_refused("the model's service is down: secret-ish detail", false).await;
+    assert_eq!(
+        said,
+        "the agent's session ended before it read this: the agent stopped. Send it again to try once more."
+    );
+}
+
+#[tokio::test]
+async fn a_refused_sign_in_or_a_lost_one_asks_to_sign_in_again() {
+    use sidecar::bridge::signin::{SIGN_IN_MISSING, SIGN_IN_REFUSED};
+    let ended = "the agent's session ended before it read this: ";
+    assert_eq!(
+        a_session_refused("401 Unauthorized: token has expired", false).await,
+        format!("{ended}{SIGN_IN_REFUSED}")
+    );
+    assert_eq!(
+        a_session_refused("the model's service is down", true).await,
+        format!("{ended}{SIGN_IN_MISSING}")
+    );
+    // Teumi 0.1.21 with no sign-in says only this: not read as a sign-in on its own.
+    assert_eq!(
+        a_session_refused("anthropic: request failed", false).await,
+        format!("{ended}the agent stopped. Send it again to try once more.")
+    );
+}
+
+#[tokio::test]
+async fn an_agent_that_refuses_its_sign_in_when_the_session_opens_asks_to_sign_in_again() {
+    let script = json!({
+        "refuse_new": "Authentication failed: invalid x-api-key",
+        "turns": [{ "steps": [{ "text": "never" }] }]
+    });
+    let rig = Rig::new(&[script]).await;
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    let frames = conn
+        .until(|f| f["envelope"]["event"]["type"] == "RunError")
+        .await;
+    let error = &frames.last().unwrap()["envelope"]["event"];
+    let message = error["message"].as_str().unwrap_or_default();
+    assert!(
+        message
+            == format!(
+                "could not attach: {}",
+                sidecar::bridge::signin::SIGN_IN_REFUSED
+            ),
+        "{error:#}"
+    );
+    running.stop().await;
+}
+
+/// Dec 29: a dispatch the hub sends again after a restart. `kept`: the new runner starts on the
+/// old one's state, as after a sleep, and carries on; otherwise only the files came back, as
+/// for a lost computer, and it refuses the thread as unknown, so the hub sends the message again
+/// with the conversation as a note, and no agent starts without it.
+async fn a_dispatch_again_after_a_restart(kept: bool) {
+    let rig = Rig::new(&[one("first"), one("second")]).await;
+    let running = start(sandbox_options(&rig));
+    let (mut conn, hello) = rig.hub.accept().await;
+    let features = hello["capabilities"]["features"].as_array().unwrap();
+    assert!(features.contains(&json!("dispatch_again")), "{features:?}");
+    conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    conn.until(run_finished("tk_1")).await;
+    running.stop().await;
+    drop(conn);
+    if !kept {
+        fs::remove_dir_all(rig.state()).unwrap();
+        fs::create_dir_all(rig.state()).unwrap();
+    }
+    let started = rig.pids().len();
+
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    let key = conn.dispatch_again("th_1", "tk_2", &rig.work()).await;
+    if kept {
+        let frames = conn.until(run_finished("tk_2")).await;
+        assert!(has_text(&frames, "second"), "{frames:#?}");
+        assert!(
+            frames
+                .iter()
+                .all(|f| !is_result(f, &key) || f["ok"] == true)
+        );
+    } else {
+        let frames = conn.until(|f| is_result(f, &key)).await;
+        assert_eq!(
+            frames.last().unwrap()["code"],
+            "unknown_thread",
+            "{frames:#?}"
+        );
+        assert!(
+            frames.iter().all(|f| !is_event(f, "RunStarted", "tk_2")),
+            "{frames:#?}"
+        );
+        assert_eq!(rig.pids().len(), started, "no agent was started");
+    }
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_dispatch_again_on_a_runner_that_kept_the_thread_carries_on() {
+    a_dispatch_again_after_a_restart(true).await;
+}
+
+#[tokio::test]
+async fn a_dispatch_again_on_a_runner_with_no_record_of_the_thread_is_refused_as_unknown() {
+    a_dispatch_again_after_a_restart(false).await;
+}
+
 /// Dec 27 live run: after a wake, the reopened session's agent did not start, its bridge stopped
 /// before it read the prompt, and the prompt was never answered: the hub waited for ever. Now
 /// the router answers a command its session never read, so the hub ends the task with the reason.
@@ -1946,4 +2161,86 @@ async fn a_prompt_whose_session_dies_before_reading_it_is_answered_not_lost() {
     assert_eq!(ended["code"], "agent_failed", "{ended:#}");
     assert_eq!(ended["unread"], 1, "{ended:#}");
     assert!(ended.get("error").is_none(), "{ended:#}");
+}
+
+/// Dec 30: an agent that will not start says why only on stderr, as Teumi 0.1.21 does with no
+/// sign-in. The task ends with our words and then its last line, masked.
+#[tokio::test]
+async fn an_agent_that_will_not_start_has_its_last_stderr_line_in_the_reason() {
+    let rig = Rig::new(&[one("never")]).await;
+    let stub = rig.root.join("bin/opencode");
+    fs::write(
+        &stub,
+        "#!/bin/sh\necho 'starting' >&2\necho 'error: cannot start: anthropic: request failed for https://api.example.com/v1 key=sk-ant-made-up' >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    let key = conn.dispatch("th_1", "tk_1", "opencode", &rig.work()).await;
+    let frames = conn.until(|f| is_result(f, &key)).await;
+    let result = frames.last().unwrap();
+    assert_eq!(
+        result["message"],
+        "the agent's session ended before it read this: the agent stopped. Send it again to try \
+         once more. The agent said: error: cannot start: anthropic: request failed for [link] \
+         key=[secret]",
+        "{result:#}"
+    );
+    running.stop().await;
+}
+
+/// Dec 30 live run: a workspace whose one repo could not be cloned. The task's folder is
+/// missing, and the task must end saying which repo failed and why, with the page told by a
+/// `repo_clone_failed` event, never only that a folder is missing.
+#[tokio::test]
+async fn a_dispatch_into_a_repo_that_failed_to_clone_says_which_repo_and_why() {
+    let rig = Rig::new(&[one("never")]).await;
+    let repos = rig.state().join("repos");
+    fs::create_dir_all(&repos).unwrap();
+    fs::write(
+        repos.join(sidecar::repo::REPORT_FILE),
+        r#"{"repos":[{"repo":"acme/app","dir":"app","status":"failed",
+            "reason":"fatal: Remote branch no-such-branch not found in upstream origin"}]}"#,
+    )
+    .unwrap();
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    let key = conn
+        .dispatch("th_1", "tk_1", "opencode", &rig.work().join("app"))
+        .await;
+    let frames = conn.until(|f| is_result(f, &key)).await;
+    let told = frames
+        .iter()
+        .find(|f| f["envelope"]["event"]["name"] == "repo_clone_failed")
+        .unwrap_or_else(|| panic!("no repo_clone_failed in {frames:#?}"));
+    assert_eq!(told["envelope"]["event"]["value"]["repo"], "acme/app");
+    assert_eq!(told["envelope"]["event"]["value"]["task_id"], "tk_1");
+    let result = frames.last().unwrap();
+    assert_eq!(result["ok"], false, "{result:#}");
+    let message = result["message"].as_str().unwrap_or_default();
+    assert!(
+        message
+            .starts_with("the repo acme/app could not be cloned, so this task could not start: "),
+        "{result:#}"
+    );
+    assert!(message.contains("no-such-branch"), "{result:#}");
+    running.stop().await;
+}
+
+/// Dec 30 (sorting-visualizer): after a wake, the hub sends a cancel in place of a stopped
+/// task's old message. The runner takes it as nothing to do, and the next message runs and
+/// answers.
+#[tokio::test]
+async fn a_cancel_of_a_task_never_run_here_leaves_the_next_message_to_run() {
+    let rig = Rig::new(&[one("answered")]).await;
+    let running = start(sandbox_options(&rig));
+    let (mut conn, _) = rig.hub.accept().await;
+    conn.command(json!({ "kind": "cancel", "thread_id": "th_1", "task_id": "tk_old" }))
+        .await;
+    conn.dispatch("th_1", "tk_new", "opencode", &rig.work())
+        .await;
+    let frames = conn.until(run_finished("tk_new")).await;
+    assert!(has_text(&frames, "answered"), "{frames:#?}");
+    running.stop().await;
 }

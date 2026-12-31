@@ -24,7 +24,7 @@ use super::credential;
 use super::driver::{
     self, AnswerVerdict, Core, HostError, MachineAnswer, MachinePrompt, ThreadHost, handle_text,
 };
-use super::store::{HostKind, MemoryStore};
+use super::store::{HostKind, MachineStore as _, MemoryStore};
 use crate::auth::{Principal, authenticate};
 use crate::db::{Db, DbError, MIGRATIONS, Param, Role, Row};
 use crate::machines::core::PushCommand;
@@ -278,6 +278,8 @@ struct Runner {
     listed: Vec<String>,
     /// `relay_*` frames passed to the caller of a relayed request.
     relayed: Vec<Frame>,
+    /// The features its `hello` lists.
+    features: Vec<String>,
 }
 
 impl Runner {
@@ -297,6 +299,7 @@ impl Runner {
             relays: Vec::new(),
             listed: Vec::new(),
             relayed: Vec::new(),
+            features: Vec::new(),
         }
     }
 
@@ -320,7 +323,7 @@ impl Runner {
                 harnesses: vec!["claude".to_owned()],
                 max_sessions: 4,
                 spawn: vec!["same_dir".to_owned()],
-                features: Vec::new(),
+                features: self.features.clone(),
                 relays: self.listed.clone(),
             },
         }
@@ -1451,6 +1454,67 @@ fn a_failed_command_fails_its_task() {
     assert_eq!(error["run_id"], appended[appended.len() - 2].2["run_id"]);
 }
 
+#[test]
+fn an_unknown_thread_tells_the_thread_its_session_is_lost_and_fails_nothing() {
+    // Dec 29: the runner came back from an older backup and no longer knows the thread. The
+    // thread sends the message again itself, so no RunError lands.
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    world.ack_down(conn, &mut runner, NOW);
+    let result = Frame::CommandResult {
+        seq: 1,
+        event_id: "evt_cr".to_owned(),
+        idempotency_key: "idk_1".to_owned(),
+        ok: false,
+        code: CommandErrorCode::UnknownThread,
+        message: "unknown thread th_1".to_owned(),
+    };
+    world.frame(conn, &mut runner, &result, NOW);
+    assert_eq!(world.host.types(), ["Custom"]);
+    let appended = world.host.appended.borrow();
+    let lost = &appended.last().expect("session_lost").2;
+    assert_eq!(lost["event"]["name"], "session_lost");
+    assert_eq!(lost["event"]["value"]["task_id"], "tk_1");
+}
+
+#[test]
+fn a_refused_steer_ends_no_task_and_tells_the_thread_which_message_still_waits() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    let mut steer = prompt(1);
+    steer.command = Command::Steer {
+        thread_id: THREAD.to_owned(),
+        task_id: "tk_1".to_owned(),
+        message_id: "msg_2".to_owned(),
+        parts: vec![ContentPart::Text {
+            text: "use tabs".to_owned(),
+        }],
+        author: author(),
+    };
+    world.push(&mut runner, vec![steer], false, NOW);
+    world.ack_down(conn, &mut runner, NOW);
+    let result = Frame::CommandResult {
+        seq: 1,
+        event_id: "evt_cr".to_owned(),
+        idempotency_key: "idk_1".to_owned(),
+        ok: false,
+        code: CommandErrorCode::Unsupported,
+        message: "the agent takes no message while it works".to_owned(),
+    };
+    world.frame(conn, &mut runner, &result, NOW);
+    assert_eq!(world.host.types(), ["Custom"]);
+    let appended = world.host.appended.borrow();
+    let refused = &appended.last().expect("the refusal").2;
+    assert_eq!(refused["event"]["name"], "steer_refused");
+    assert_eq!(
+        refused["event"]["value"],
+        json!({ "task_id": "tk_1", "command": "idk_1", "code": "unsupported" })
+    );
+}
+
 /// The wake trace's rows in the fake host: `(action, detail)` of the `machine.*` and `task.*`
 /// entries.
 fn traced(world: &World) -> Vec<(String, Value)> {
@@ -1769,6 +1833,65 @@ fn a_snapshot_push_withdraws_a_command_that_never_went_out() {
     world.push(&mut runner, vec![], true, NOW + 6);
     assert_eq!(runner.seen_down, [1, 2, 3]);
     assert_eq!(world.core.borrow().store().outbox_len(), 1);
+}
+
+/// Dec 30 (sorting-visualizer): a message the runner took and never answered, stopped by the
+/// person, came back on the next resumed stream and ran. Its resend is a cancel of that task
+/// now, the next message after it runs, and a cancel never reaches a newer task.
+#[test]
+fn a_stopped_tasks_command_on_the_wire_is_resent_as_a_cancel_of_that_task() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    world.push(&mut runner, vec![prompt(1)], true, NOW);
+    assert_eq!(runner.seen_down, [1]);
+    // The runner read it but never answered (its session died). The person stops the task: the
+    // Thread DO takes the prompt back, but it is on the wire, so it stays.
+    world.push(&mut runner, vec![], true, NOW + 1);
+    assert_eq!(world.core.borrow().store().outbox_len(), 1);
+    world.drop_socket(conn, false, NOW + 2);
+
+    // The wake resumes the stream from the runner's kept state: nothing of it was processed.
+    let mut woken = Runner::new();
+    woken.token = runner.token.clone();
+    let conn = world.connect(&mut woken, NOW + 10);
+    assert_eq!(woken.welcome.map(|w| w.0), Some(true), "resumed");
+    assert_eq!(woken.seen_down, [1]);
+    match woken.got.as_slice() {
+        [Command::Cancel { thread_id, task_id }] => {
+            assert_eq!((thread_id.as_str(), task_id.as_str()), (THREAD, "tk_1"));
+        }
+        other => panic!("the stopped message went out again: {other:?}"),
+    }
+    // The next message, a newer task of the same thread, goes out as itself and after it.
+    world.push(&mut woken, vec![prompt(2)], true, NOW + 11);
+    assert_eq!(woken.seen_down, [1, 2]);
+    match &woken.got[1] {
+        Command::Prompt { task_id, .. } => assert_eq!(task_id, "tk_2"),
+        other => panic!("expected the next message, got {other:?}"),
+    }
+    world.ack_down(conn, &mut woken, NOW + 12);
+    assert_eq!(world.core.borrow().store().outbox_len(), 0);
+}
+
+/// A stop of a task whose run truly goes on leaves its command as it is (the Thread DO keeps it
+/// and sends a cancel of its own), so only a taken-back command is ever replaced.
+#[test]
+fn a_command_the_thread_still_lists_is_resent_as_itself() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    world.push(&mut runner, vec![prompt(1)], true, NOW);
+    world.push(&mut runner, vec![prompt(1)], true, NOW + 1);
+    world.drop_socket(conn, false, NOW + 2);
+    let mut woken = Runner::new();
+    woken.token = runner.token.clone();
+    world.connect(&mut woken, NOW + 10);
+    assert!(
+        matches!(woken.got.as_slice(), [Command::Prompt { .. }]),
+        "{:?}",
+        woken.got
+    );
 }
 
 #[test]
@@ -2649,4 +2772,312 @@ fn relay_frames_from_the_runner_go_to_their_caller_and_its_list_is_mirrored() {
     world.deliver(conn, &mut runner, &wrong.to_string(), NOW);
     assert_eq!(runner.closes.len(), 1);
     assert_eq!(runner.closes[0].0, CloseCode::ProtocolError);
+}
+
+// ---- a delegated child's dispatch (Dec 29) ----------------------------------------------------
+
+#[test]
+fn a_childs_parent_goes_down_only_to_a_runner_that_lists_child_dispatch() {
+    let dispatch = PushCommand {
+        source_id: "1".to_owned(),
+        idempotency_key: "idk_1".to_owned(),
+        issued_at: format_timestamp(NOW),
+        command: Command::Dispatch {
+            thread_id: THREAD.to_owned(),
+            task_id: "tk_1".to_owned(),
+            agent: "claude".to_owned(),
+            workspace: protocol::tunnel::Workspace {
+                path: "/workspace".to_owned(),
+                branch: None,
+                spawn: None,
+            },
+            permission_mode: "default".to_owned(),
+            message_id: "msg_1".to_owned(),
+            parts: vec![ContentPart::Text {
+                text: "review it".to_owned(),
+            }],
+            author: author(),
+            fleet_token: None,
+            parent_thread_id: Some("th_parent".to_owned()),
+            again: false,
+        },
+    };
+    for (features, expected) in [
+        (Vec::new(), None),
+        (
+            vec![super::core::CHILD_DISPATCH.to_owned()],
+            Some("th_parent"),
+        ),
+    ] {
+        let world = new_world();
+        let mut runner = Runner::new();
+        runner.features = features;
+        world.connect(&mut runner, NOW);
+        world.push(&mut runner, vec![dispatch.clone()], false, NOW);
+        let [
+            Command::Dispatch {
+                parent_thread_id, ..
+            },
+        ] = &runner.got[..]
+        else {
+            panic!("got {:?}", runner.got);
+        };
+        assert_eq!(parent_thread_id.as_deref(), expected);
+        // The stored command keeps it, for a later hello from a newer runner.
+        let rows = world.core.borrow().store().outbox().expect("outbox");
+        assert!(rows.iter().all(|row| matches!(
+            &row.command,
+            Command::Dispatch { parent_thread_id: Some(p), .. } if p == "th_parent"
+        )));
+    }
+}
+
+fn dispatch_sent_again() -> PushCommand {
+    PushCommand {
+        source_id: "1".to_owned(),
+        idempotency_key: "idk_1".to_owned(),
+        issued_at: format_timestamp(NOW),
+        command: Command::Dispatch {
+            thread_id: THREAD.to_owned(),
+            task_id: "tk_1".to_owned(),
+            agent: "claude".to_owned(),
+            workspace: protocol::tunnel::Workspace {
+                path: "/workspace".to_owned(),
+                branch: None,
+                spawn: None,
+            },
+            permission_mode: "default".to_owned(),
+            message_id: "msg_1".to_owned(),
+            parts: vec![ContentPart::Text {
+                text: "add bubble sort".to_owned(),
+            }],
+            author: author(),
+            fleet_token: None,
+            parent_thread_id: None,
+            again: true,
+        },
+    }
+}
+
+#[test]
+fn a_dispatch_sent_again_is_marked_only_for_a_runner_that_lists_dispatch_again() {
+    // An older runner refuses a field it does not know, so it gets the dispatch as today. The
+    // stored command keeps the mark, so a computer that wakes on the newer image gets it.
+    for (features, expected) in [
+        (Vec::new(), false),
+        (vec![super::core::DISPATCH_AGAIN.to_owned()], true),
+    ] {
+        let world = new_world();
+        let mut runner = Runner::new();
+        runner.features = features;
+        world.connect(&mut runner, NOW);
+        world.push(&mut runner, vec![dispatch_sent_again()], false, NOW);
+        let [Command::Dispatch { again, .. }] = &runner.got[..] else {
+            panic!("got {:?}", runner.got);
+        };
+        assert_eq!(*again, expected);
+        let rows = world.core.borrow().store().outbox().expect("outbox");
+        assert!(
+            rows.iter()
+                .all(|row| matches!(&row.command, Command::Dispatch { again: true, .. }))
+        );
+    }
+}
+
+#[test]
+fn a_dispatch_sent_again_that_the_runner_does_not_know_tells_the_thread_its_session_is_lost() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    runner.features = vec![super::core::DISPATCH_AGAIN.to_owned()];
+    let conn = world.connect(&mut runner, NOW);
+    world.push(&mut runner, vec![dispatch_sent_again()], false, NOW);
+    world.ack_down(conn, &mut runner, NOW);
+    let result = Frame::CommandResult {
+        seq: 1,
+        event_id: "evt_cr".to_owned(),
+        idempotency_key: "idk_1".to_owned(),
+        ok: false,
+        code: CommandErrorCode::UnknownThread,
+        message: "no record of thread th_1 on this machine".to_owned(),
+    };
+    world.frame(conn, &mut runner, &result, NOW);
+    assert_eq!(world.host.types(), ["Custom"]);
+    let appended = world.host.appended.borrow();
+    let lost = &appended.last().expect("session_lost").2;
+    assert_eq!(lost["event"]["name"], "session_lost");
+    assert_eq!(lost["event"]["value"]["task_id"], "tk_1");
+}
+
+// ---- a new runner process (Dec 29) ------------------------------------------------------------
+
+fn restarts(host: &FakeHost) -> Vec<(String, String)> {
+    host.appended
+        .borrow()
+        .iter()
+        .filter(|(_, _, e)| {
+            e["event"]["type"] == "Custom" && e["event"]["name"] == "runner_restarted"
+        })
+        .map(|(_, thread, e)| {
+            (
+                thread.clone(),
+                e["event"]["value"]["machine_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_hello_from_a_new_runner_process_tells_the_hosted_threads_and_a_reconnect_does_not() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    runner.features = vec!["boot:aaa".to_owned()];
+    let conn = world.connect(&mut runner, NOW);
+    assert!(
+        restarts(&world.host).is_empty(),
+        "the first hello knows no earlier process"
+    );
+
+    // The same process reconnects: nothing was lost.
+    world.drop_socket(conn, false, NOW + 1);
+    let again = world.connect(&mut runner, NOW + 2);
+    assert!(restarts(&world.host).is_empty());
+
+    // A message while it is away, then a new process (a restart or a wake).
+    world.drop_socket(again, false, NOW + 3);
+    world.push(&mut runner, vec![prompt(1)], false, NOW + 4);
+    let mut fresh = runner.restarted();
+    fresh.features = vec!["boot:bbb".to_owned()];
+    world.connect(&mut fresh, NOW + 5);
+    assert_eq!(
+        restarts(&world.host),
+        vec![(THREAD.to_owned(), MACHINE.to_owned())]
+    );
+    // The waiting message still goes down to the new process.
+    assert_eq!(task_ids(&fresh), ["tk_1"]);
+
+    // A runner that sends no boot id never counts as restarted.
+    let mut old = fresh.restarted();
+    old.features = Vec::new();
+    world.connect(&mut old, NOW + 6);
+    assert_eq!(restarts(&world.host).len(), 1);
+}
+
+fn wake_failed(world: &World, reason: &str, now: u64) -> Vec<Out> {
+    let mut outs = Vec::new();
+    block_on(driver::wake_failed(
+        &world.core,
+        &world.host,
+        reason,
+        now,
+        &mut |o| outs.push(o),
+    ))
+    .expect("wake failed");
+    outs
+}
+
+/// Dec 30: the hub answers a message before its workspace's wake, so a wake that fails must end
+/// the task with its reason. Without it the message waited 7 days on Working.
+#[test]
+fn a_failed_wake_ends_the_waiting_tasks_with_its_reason() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    wake_failed(
+        &world,
+        "Laelaps could not wake this workspace",
+        NOW + 30_000,
+    );
+    assert_eq!(world.core.borrow().store().outbox_len(), 0);
+    assert_eq!(world.host.types(), ["RunStarted", "RunError"]);
+    let appended = world.host.appended.borrow();
+    let error = appended
+        .iter()
+        .find(|a| a.2["event"]["type"] == "RunError")
+        .expect("RunError");
+    assert_eq!(error.2["task_id"], "tk_1");
+    assert_eq!(error.2["event"]["code"], "wake_failed");
+    assert_eq!(
+        error.2["event"]["message"],
+        "Laelaps could not wake this workspace"
+    );
+    drop(appended);
+    // Acked at the Thread DO, so it is not pushed again.
+    assert!(
+        world
+            .host
+            .acked
+            .borrow()
+            .iter()
+            .any(|(_, ids)| ids == &["1".to_owned()])
+    );
+}
+
+/// Dec 30: a slow wake (a first start on a new image has taken 61 s) whose answer came late or
+/// errored. The runner comes up meanwhile: the message goes down once, the late failure ends
+/// nothing, and the message is never sent twice.
+#[test]
+fn a_slow_wake_runs_the_message_once_and_a_late_failure_ends_nothing() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    // The container takes 61 s; the runner says hello and gets the message.
+    let conn = world.connect(&mut runner, NOW + 61_000);
+    assert_eq!(runner.seen_down, [1]);
+    // The wake's late error arrives while the runner works on it.
+    wake_failed(&world, "too late", NOW + 120_000);
+    assert!(world.host.types().is_empty(), "{:?}", world.host.types());
+    assert_eq!(
+        world.core.borrow().store().outbox_len(),
+        1,
+        "held by the runner"
+    );
+    // The runner takes it; a failure told even later changes nothing.
+    world.ack_down(conn, &mut runner, NOW + 121_000);
+    assert_eq!(world.core.borrow().store().outbox_len(), 0);
+    wake_failed(&world, "later still", NOW + 240_000);
+    assert!(world.host.types().is_empty(), "{:?}", world.host.types());
+    // The runner goes and comes back: nothing goes down a second time.
+    world.drop_socket(conn, false, NOW + 300_000);
+    let mut again = Runner::new();
+    again.token = runner.token.clone();
+    world.connect(&mut again, NOW + 310_000);
+    assert!(again.got.is_empty(), "sent twice: {:?}", again.got);
+}
+
+/// A runner socket that is open but has not said hello yet is coming: its messages stay.
+#[test]
+fn a_failure_told_while_the_runner_connects_ends_nothing() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    let conn = world.accept(NOW + 60_000);
+    wake_failed(&world, "too late", NOW + 60_500);
+    assert!(world.host.types().is_empty(), "{:?}", world.host.types());
+    let hello = runner.hello();
+    world.frame(conn, &mut runner, &hello, NOW + 61_000);
+    assert_eq!(runner.seen_down, [1]);
+}
+
+/// A message already on the wire to a runner that went away stays for its resumed stream; only
+/// what never went out ends.
+#[test]
+fn a_failed_wake_ends_only_what_never_went_out() {
+    let world = new_world();
+    let mut runner = Runner::new();
+    let conn = world.connect(&mut runner, NOW);
+    world.push(&mut runner, vec![prompt(1)], false, NOW);
+    world.drop_socket(conn, false, NOW + 1);
+    world.push(&mut runner, vec![prompt(2)], false, NOW + 2);
+    wake_failed(&world, "no wake", NOW + 30_000);
+    assert_eq!(world.core.borrow().store().outbox_len(), 1);
+    let appended = world.host.appended.borrow();
+    let failed: Vec<&Value> = appended
+        .iter()
+        .filter(|a| a.2["event"]["type"] == "RunError")
+        .map(|a| &a.2["task_id"])
+        .collect();
+    assert_eq!(failed, [&json!("tk_2")]);
 }

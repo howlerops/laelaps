@@ -7,11 +7,13 @@ import { ApiError, request } from "./hub";
 import { fileFailure, type IdeaFile, uploadsOf } from "./ideaFiles";
 import { newKey, talkTitle } from "./ideas";
 import { stopHearing } from "./moments";
+import { landed } from "./talking";
 import { type Begun, pace, patient, uploadAt } from "./uploads";
 
 /** What the page shows of the recording. `level` is how loud it is, 0 to 1; `quiet`: the browser gets no
- * sound; `waiting`: no connection, and the sound is kept here meanwhile. */
-export type Recording = { idea: string; state: "on" | "saving"; seconds: number; level: number | null; quiet: boolean; waiting: boolean };
+ * sound; `waiting`: no connection, and the sound is kept here meanwhile; `talk`: it goes to Teumi after
+ * (talking.ts). */
+export type Recording = { idea: string; state: "on" | "saving"; seconds: number; level: number | null; quiet: boolean; waiting: boolean; talk: boolean };
 type Look = { size: number; seconds: number; level: number | null; quiet: boolean; ended: boolean; why: string | null; url: string | null; head?: string | null };
 
 /** The one recording of this page, or null. */
@@ -26,21 +28,24 @@ export async function askRecorder(): Promise<void> {
   records.set(!!said?.supported);
 }
 
-const REFUSED: Record<string, string> = {
-  denied: "Laelaps may not use the microphone. Allow it in your browser's settings for this site, then press Record again.",
-  none: "No microphone was found.",
-  busy: "Another app or page is using the microphone. Close it there, then press Record again.",
+/** Why there is no recording, and what to press after. */
+const refused = (why: string, talk: boolean) => {
+  const again = `then press ${talk ? "Talk" : "Record"} again.`;
+  if (why === "denied") return `Laelaps may not use the microphone. Allow it for this site, in most browsers with the icon beside the address, ${again}`;
+  if (why === "none") return "No microphone was found.";
+  if (why === "busy") return `Another app or page is using the microphone. Close it there, ${again}`;
+  return "This browser could not start recording.";
 };
 const CUT: Record<string, string> = { interrupted: "The microphone was taken away, so the recording stopped. What was said until then is saved." };
 const LOOK_MS = 400;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** "Talk on Dec 26 at 2:05 PM.m4a". */
+/** "Recording of Dec 26 at 2:05 PM.m4a". */
 export function nameOfTalk(type: string, now = new Date()): string {
   const hour = now.getHours();
   const kind = type.includes("webm") ? "webm" : type.includes("ogg") ? "ogg" : "m4a";
-  return `${talkTitle(now)} at ${hour % 12 || 12}:${two(now.getMinutes())} ${hour < 12 ? "AM" : "PM"}.${kind}`;
+  return `${talkTitle(now).replace("Notes", "Recording")} at ${hour % 12 || 12}:${two(now.getMinutes())} ${hour < 12 ? "AM" : "PM"}.${kind}`;
 }
 
 const show = (next: Partial<Recording>) => {
@@ -53,33 +58,56 @@ let open: string | null = null;
 export const recorderShown = (idea: string) => void (open = idea);
 export function recorderHidden(idea: string) {
   if (open === idea) open = null;
+  if (wanted?.idea === idea) leaveAsking();
   if (untracked(recording)?.idea === idea) stopRecording();
 }
 
 /** A recording that ended and could not be saved. All of it is still on this page. */
-export type Unsaved = { idea: string; id: string; name: string; type: string; key: string };
+export type Unsaved = { idea: string; id: string; name: string; type: string; key: string; talk: boolean };
 /** With what to say about it. */
 export const unsaved = signal<(Unsaved & { text: string }) | null>(null);
 let asking = false;
+/** What the microphone is wanted for since that press, or null when somebody let it be meanwhile. */
+let wanted: { idea: string; talk: boolean } | null = null;
+/** The browser asks the person whether this page may listen: for what, once that takes a moment. */
+export const permission = signal<{ idea: string; talk: boolean } | null>(null);
+const ASKS_MS = 400;
 
-/** Asks for the microphone and records until [`stopRecording`]. */
-export async function startRecording(idea: string): Promise<void> {
-  if (asking || untracked(recording)) return;
+/** Leaves it: the browser's question may still stand there, and a yes to it starts nothing. */
+export function leaveAsking() {
+  wanted = null;
+  permission.set(null);
+}
+
+/** A recording can start here now: something records, none is going on, and none waits to be saved. */
+export const canRecord = (id: string) => !!records() && !recording() && unsaved()?.idea !== id;
+
+/** Asks for the microphone and records until [`stopRecording`]. With `talk`, what was said goes to Teumi. */
+export async function startRecording(idea: string, talk = false): Promise<void> {
+  if (untracked(recording)) return;
   if (untracked(unsaved)) return recorderNote.set({ idea, text: "Your last recording, on another idea, isn't saved yet. Go back there and save it first." });
-  asking = true;
+  wanted = { idea, talk };
   stopHearing();
   recorderNote.set({ idea, text: "" });
+  // The browser still asks, from a press before this one: its answer counts for this one.
+  if (asking) return permission.set(wanted);
+  asking = true;
+  const asks = setTimeout(() => permission.set(wanted), ASKS_MS);
   const got = (await host.call("record.start", {}, { timeout: 0 }).catch(() => ({ error: "failed" }))) as { id: string; type: string; error?: undefined } | { error: string };
+  clearTimeout(asks);
   asking = false;
-  if (got.error !== undefined) return recorderNote.set({ idea, text: REFUSED[got.error] ?? "This browser could not start recording." });
-  // The person went elsewhere while the browser asked them: nothing there would show that it listens.
-  if (open !== idea) return void (await close(got.id));
-  recording.set({ idea, state: "on", seconds: 0, level: 0, quiet: false, waiting: false });
+  const now = wanted;
+  leaveAsking();
+  if (got.error !== undefined) return now ? recorderNote.set({ idea: now.idea, text: refused(got.error, now.talk) }) : undefined;
+  // The person let it be, or went elsewhere, while the browser asked: nothing there would show that it listens.
+  if (!now || open !== now.idea) return void (await close(got.id));
+  ({ idea, talk } = now);
+  recording.set({ idea, state: "on", seconds: 0, level: 0, quiet: false, waiting: false, talk });
   stop = async () => {
     show({ state: "saving" });
     await host.call("record.stop", { id: got.id }, { timeout: 0 });
   };
-  await bring({ idea, id: got.id, name: nameOfTalk(got.type), type: got.type.split(";")[0], key: newKey() });
+  await bring({ idea, id: got.id, name: nameOfTalk(got.type), type: got.type.split(";")[0], key: newKey(), talk });
 }
 
 /** Saves a recording, while it goes on and after. */
@@ -93,8 +121,10 @@ async function bring(what: Unsaved): Promise<void> {
   try {
     const { file, why } = await save(what);
     text = CUT[why ?? ""] ?? "";
-    if (file) await uploadsOf(idea).arrived(file);
-    else text = "Nothing was recorded.";
+    if (file) {
+      const now = await uploadsOf(idea).arrived(file);
+      if (what.talk) landed(idea, now);
+    } else text = "Nothing was recorded.";
     await close(id);
   } catch (error) {
     await host.call("record.stop", { id }, { timeout: 0 }).catch(() => {});
@@ -112,7 +142,7 @@ export async function saveAgain(): Promise<void> {
   if (!what) return;
   unsaved.set(null);
   recorderNote.set({ idea: what.idea, text: "" });
-  recording.set({ idea: what.idea, state: "saving", seconds: 0, level: null, quiet: false, waiting: false });
+  recording.set({ idea: what.idea, state: "saving", seconds: 0, level: null, quiet: false, waiting: false, talk: what.talk });
   await bring(what);
 }
 

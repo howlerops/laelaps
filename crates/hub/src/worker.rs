@@ -17,7 +17,7 @@
 //!   URLs (M2-009, `attachments/routes.rs`).
 //! - `/v1/push/...`: Web Push subscriptions, prefs and the VAPID public key (M2-011,
 //!   `notify/routes.rs`).
-//! - `/v1/ui/profile...`: the person's UI profile, handed to the A2A Worker like the A2A routes
+//! - `/v1/ui/profile...`: the person's UI profile, handed to the desk Worker
 //!   (`a2a/forward.rs`, served by `uiprofile/routes.rs` there).
 //! - `/v1/workspaces/{id}/runner...`: the workspace runner routes, handed on the same way (served by
 //!   `workspace_do/routes.rs` there).
@@ -79,18 +79,28 @@ pub fn router(env: Env) -> Router {
         .with_state(SendWrapper::new(env))
 }
 
-/// The A2A Worker's router (crates/a2a-worker, M2-004a): the A2A, agent registry, UI profile,
+/// The desk Worker's router (crates/desk-worker, APP-003): the apps that tasks built, the
+/// UI profile, which needs nothing but the database, and the JSON 404. Like the A2A Worker's, it has no `observe` layer: the hub's already did that.
+pub fn desk_router(env: Env) -> Router {
+    Router::new()
+        .merge(crate::apps::routes::app_routes())
+        .merge(crate::uiprofile::routes::ui_routes())
+        .fallback(not_found)
+        .with_state(SendWrapper::new(env))
+}
+
+/// The A2A Worker's router (crates/a2a-worker, M2-004a): the A2A, agent registry,
 /// workspace and GitHub sign-in (M2-003i) routes the hub forwards, and the JSON 404. No `observe` layer: the hub's already rate-limited, logged and counted the
 /// request, and sets `x-request-id` on the answer.
 pub fn a2a_router(env: Env) -> Router {
     Router::new()
         .merge(crate::a2a::routes::a2a_routes())
-        .merge(crate::uiprofile::routes::ui_routes())
         .merge(crate::workspace_do::routes::workspace_routes())
         .merge(crate::checkpoints::routes::checkpoint_routes())
         .merge(crate::github::routes::link_routes())
         .merge(crate::auth::github_routes::github_routes())
         .merge(crate::github::accounts_routes::account_routes())
+        .merge(crate::context::routes::context_routes())
         .merge(crate::ideas::routes::idea_routes())
         .merge(crate::ideas::agent_routes::agent_routes())
         .merge(crate::ideas::sketch_routes::sketch_routes())

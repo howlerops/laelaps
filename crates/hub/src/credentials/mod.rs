@@ -426,6 +426,29 @@ fn view(row: &Row) -> Result<Value, ApiError> {
     }))
 }
 
+/// [`check`], and the workspace is the caller's own: its tasks work with what is bound to it.
+async fn check_own(db: &impl Db, caller: &Principal, workspace_id: &str) -> Result<(), ApiError> {
+    check(db, caller, workspace_id).await?;
+    let rows = db
+        .query(
+            "SELECT owner_user_id FROM workspaces WHERE id = ? AND org_id = ?",
+            &[workspace_id.into(), caller.org_id.as_str().into()],
+        )
+        .await
+        .map_err(db_error)?;
+    let owner = rows
+        .first()
+        .and_then(|row| row.get("owner_user_id")?.as_str());
+    if owner.is_some_and(|owner| owner != caller.user_id) {
+        return Err(ApiError::new(
+            403,
+            "forbidden",
+            "only the workspace's owner may change its credentials",
+        ));
+    }
+    Ok(())
+}
+
 /// The caller is an admin and the workspace is one of the org's cloud workspaces, not archived.
 async fn check(db: &impl Db, caller: &Principal, workspace_id: &str) -> Result<(), ApiError> {
     caller.require(Role::Admin)?;
@@ -494,7 +517,8 @@ pub async fn get(
     Ok(json!({ "credential": view(&row)? }))
 }
 
-/// Checks a binding's id and body, and that the org credential it names exists.
+/// Checks a binding's id and body, and that the org credential it names exists and is the
+/// caller's own.
 pub async fn checked(
     db: &impl Db,
     caller: &Principal,
@@ -508,16 +532,15 @@ pub async fn checked(
     }
     let binding = parse_body(body)?;
     if let Some(name) = binding.source.strip_prefix(ORG_CREDENTIAL) {
-        let found = db
-            .query(
-                "SELECT 1 AS found FROM org_secrets WHERE org_id = ? AND name = ?",
-                &[caller.org_id.as_str().into(), name.into()],
-            )
-            .await
-            .map_err(db_error)?;
-        if found.is_empty() {
-            return Err(ApiError::not_found(format!("no org credential {name}")));
-        }
+        crate::secrets::usable(db, caller, name).await?;
+    }
+    // Secrets Store has no person on record for a secret: whoever runs the hub put it there.
+    if binding.source.starts_with(SECRETS_STORE) && caller.role != Role::Owner {
+        return Err(ApiError::new(
+            403,
+            "forbidden",
+            "only the org's owner may use a Secrets Store secret: add a credential of your own",
+        ));
     }
     Ok(binding)
 }
@@ -562,7 +585,7 @@ pub async fn put(
     now_ms: i64,
     request_id: &str,
 ) -> Result<(u16, Value), ApiError> {
-    check(db, caller, workspace_id).await?;
+    check_own(db, caller, workspace_id).await?;
     let binding = checked(db, caller, binding_id, body).await?;
     // M4-009d: a Claude API key never joins the Claude plan's sign-in in one workspace.
     if binding.host() == crate::workspaces::claude_key::ANTHROPIC_HOST {
@@ -673,7 +696,7 @@ pub async fn delete(
     binding_id: &str,
     request_id: &str,
 ) -> Result<Value, ApiError> {
-    check(db, caller, workspace_id).await?;
+    check_own(db, caller, workspace_id).await?;
     let removed = db
         .execute(
             "DELETE FROM workspace_credentials WHERE org_id = ? AND workspace_id = ? AND id = ?",
@@ -717,9 +740,14 @@ pub async fn resolve<'s>(
     workspace_id: &str,
     now_ms: u64,
 ) -> Result<Vec<CredentialRule>, ApiError> {
-    let Sources { keys, github, .. } = sources.into();
+    let Sources {
+        keys,
+        github,
+        access,
+    } = sources.into();
     let rows = bindings_of(db, org_id, workspace_id).await?;
-    let tokens = github_tokens(&rows, github, now_ms).await?;
+    recheck_push(db, access, org_id, workspace_id, &rows, now_ms).await?;
+    let (tokens, off) = org_github_tokens(db, org_id, &rows, github, now_ms).await?;
     let mut rules = Vec::with_capacity(rows.len());
     for row in &rows {
         let id = text(row, "id").map_err(db_error)?;
@@ -730,7 +758,7 @@ pub async fn resolve<'s>(
         let (value, secret) = if let Some(name) = source.strip_prefix(SECRETS_STORE) {
             (None, Some(name.to_owned()))
         } else if source == GITHUB_APP {
-            let token = token_for(&tokens, &host, &paths, &id)?;
+            let token = token_for(&tokens, &off, &host, &paths, &id)?;
             expires_ms = Some(token.expires_ms);
             (Some(token.token.clone()), None)
         } else {
@@ -773,6 +801,72 @@ pub async fn resolve<'s>(
     Ok(rules)
 }
 
+/// The workspace owner's GitHub push access to each repo of its `github_app` bindings, asked
+/// again at every start, wake and token refresh (`access`, none in tests that pass none): the
+/// App's token reaches whatever its installation covers, so it follows the repos' own rules
+/// only while the owner can still push. A clear no refuses (`403`, naming the repo); an answer
+/// GitHub could not give lets it go on, so an outage doesn't stop the work.
+async fn recheck_push(
+    db: &impl Db,
+    access: Option<&dyn crate::github::accounts::RepoAccess>,
+    org_id: &str,
+    workspace_id: &str,
+    rows: &[Row],
+    now_ms: u64,
+) -> Result<(), ApiError> {
+    let Some(access) = access else {
+        return Ok(());
+    };
+    let mut repos: Vec<String> = Vec::new();
+    for row in rows {
+        if text(row, "source").map_err(db_error)? != GITHUB_APP {
+            continue;
+        }
+        let id = text(row, "id").map_err(db_error)?;
+        let host = text(row, "host").map_err(db_error)?;
+        for prefix in paths_of(row, &id)? {
+            if let Some((owner, repo)) = github_repo(&host, &prefix) {
+                let full = format!("{owner}/{repo}");
+                if !repos.iter().any(|r| r.eq_ignore_ascii_case(&full)) {
+                    repos.push(full);
+                }
+            }
+        }
+    }
+    if repos.is_empty() {
+        return Ok(());
+    }
+    let owner = db
+        .query(
+            "SELECT owner_user_id FROM workspaces WHERE id = ? AND org_id = ?",
+            &[workspace_id.into(), org_id.into()],
+        )
+        .await
+        .map_err(db_error)?;
+    let Some(owner) = owner
+        .first()
+        .and_then(|row| row.get("owner_user_id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return Ok(());
+    };
+    let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    for repo in &repos {
+        if let Ok(None) = access.push_check(&owner, repo, now).await {
+            return Err(ApiError::new(
+                403,
+                "forbidden",
+                format!(
+                    "the workspace's owner can no longer push to {repo} on GitHub, so the \
+                     workspace no longer gets access to it"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn bindings_of(db: &impl Db, org_id: &str, workspace_id: &str) -> Result<Vec<Row>, ApiError> {
     db.query(
         &format!(
@@ -792,13 +886,42 @@ fn paths_of(row: &Row, id: &str) -> Result<Vec<String>, ApiError> {
 
 /// One installation token per repo owner (lowercased), for the repos the `github_app` bindings
 /// in `rows` name, in the order they first appear. No `github_app` binding asks for nothing.
-async fn github_tokens(
+/// A minted token: for the owner (lowercase), and whether it was asked with the `workflows`
+/// permission (the repos' CI-file switch is on, [`crate::github::ci_files`]).
+type GithubTokens = Vec<((String, bool), crate::github::app::AppToken)>;
+
+/// [`github_tokens`] for `org_id`'s switches, noting which owners' installations refused the
+/// `workflows` permission ([`crate::github::ci_files::note_grants`]).
+async fn org_github_tokens(
+    db: &impl Db,
+    org_id: &str,
     rows: &[Row],
     github: Option<&dyn AppTokens>,
     now_ms: u64,
-) -> Result<Vec<(String, crate::github::app::AppToken)>, ApiError> {
-    // owner as first written, lowercased key, repo names
-    let mut wanted: Vec<(String, String, Vec<String>)> = Vec::new();
+) -> Result<(GithubTokens, Vec<String>), ApiError> {
+    if !rows
+        .iter()
+        .any(|row| text(row, "source").is_ok_and(|s| s == GITHUB_APP))
+    {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let off = crate::github::ci_files::off_repos(db, org_id).await?;
+    let (tokens, grants) = github_tokens(rows, github, &off, now_ms).await?;
+    crate::github::ci_files::note_grants(db, org_id, &grants, now_ms).await?;
+    Ok((tokens, off))
+}
+
+/// One token per owner and switch state: the repos whose CI-file switch is on get one with
+/// `workflows` asked for, the rest (in `off`) one without. Also the owners asked for it, and
+/// whether each was given it.
+async fn github_tokens(
+    rows: &[Row],
+    github: Option<&dyn AppTokens>,
+    off: &[String],
+    now_ms: u64,
+) -> Result<(GithubTokens, Vec<(String, bool)>), ApiError> {
+    // owner as first written, (lowercased owner, workflows), repo names
+    let mut wanted: Vec<(String, (String, bool), Vec<String>)> = Vec::new();
     for row in rows {
         if text(row, "source").map_err(db_error)? != GITHUB_APP {
             continue;
@@ -811,7 +934,10 @@ async fn github_tokens(
                     "github_app binding {id} has a path that names no repo"
                 )));
             };
-            let key = owner.to_ascii_lowercase();
+            let key = (
+                owner.to_ascii_lowercase(),
+                crate::github::ci_files::allowed(off, owner, repo),
+            );
             let at = match wanted.iter().position(|(_, k, _)| *k == key) {
                 Some(at) => at,
                 None => {
@@ -826,7 +952,7 @@ async fn github_tokens(
         }
     }
     if wanted.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let github = github.ok_or_else(|| {
         ApiError::new(
@@ -841,27 +967,46 @@ async fn github_tokens(
         )
     })?;
     let mut tokens = Vec::with_capacity(wanted.len());
+    let mut grants: Vec<(String, bool)> = Vec::new();
     for (owner, key, repos) in &wanted {
-        let token = github.token(owner, repos, now_ms).await?;
+        let token = if key.1 {
+            let (token, granted) = github.token_ci(owner, repos, now_ms, true).await?;
+            match grants
+                .iter_mut()
+                .find(|(o, _)| o.eq_ignore_ascii_case(owner))
+            {
+                Some(seen) => seen.1 &= granted,
+                None => grants.push((owner.clone(), granted)),
+            }
+            token
+        } else {
+            github.token(owner, repos, now_ms).await?
+        };
         tokens.push((key.clone(), token));
     }
-    Ok(tokens)
+    Ok((tokens, grants))
 }
 
 fn token_for<'t>(
-    tokens: &'t [(String, crate::github::app::AppToken)],
+    tokens: &'t [((String, bool), crate::github::app::AppToken)],
+    off: &[String],
     host: &str,
     paths: &[String],
     id: &str,
 ) -> Result<&'t crate::github::app::AppToken, ApiError> {
-    let owner = paths
+    let key = paths
         .first()
         .and_then(|p| github_repo(host, p))
-        .map(|(owner, _)| owner.to_ascii_lowercase())
+        .map(|(owner, repo)| {
+            (
+                owner.to_ascii_lowercase(),
+                crate::github::ci_files::allowed(off, owner, repo),
+            )
+        })
         .unwrap_or_default();
     tokens
         .iter()
-        .find(|(key, _)| *key == owner)
+        .find(|(k, _)| *k == key)
         .map(|(_, token)| token)
         .ok_or_else(|| ApiError::internal(format!("no GitHub App token for binding {id}")))
 }
@@ -897,21 +1042,16 @@ pub fn refresh_grant_for<'s>(
     })
 }
 
-/// `POST /internal/workspaces/{id}/credentials/refresh` `{orgId, workspaceId, expiresMs, grant}`
-/// (M6-001b): fresh GitHub App tokens for the workspace's `github_app` bindings, as
-/// `{credentials: [CredentialRule…]}` with `value` and `expiresMs`. Only the Workspace Worker's
-/// outbound handler reaches it (its `A2A` service binding; this Worker has no public URL and the
-/// hub forwards no `/internal` path), and it holds only for a grant that matches the workspace's
-/// sandbox machine credential now (a start or wake since makes a new one), while that credential
-/// is not revoked (a stop) or expired: `403` otherwise. The answer goes to the outbound handler's
-/// memory only; nothing is stored or logged.
-pub async fn refresh(
+/// Whether `grant` holds for `workspace_id` now (M6-001b): the workspace is one of the org's live
+/// cloud workspaces, and the grant matches its sandbox machine credential, which is not revoked.
+/// `403` otherwise; `503` when the GitHub App is not configured.
+async fn check_grant(
     db: &impl Db,
     github: Option<&dyn AppTokens>,
     workspace_id: &str,
     grant: &RefreshGrant,
     now_ms: u64,
-) -> Result<Value, ApiError> {
+) -> Result<(), ApiError> {
     let refused = || ApiError::new(403, "forbidden", "the refresh grant does not hold");
     if grant.workspace_id != workspace_id || now_ms >= grant.expires_ms {
         return Err(refused());
@@ -962,28 +1102,122 @@ pub async fn refresh(
     ) {
         return Err(refused());
     }
+    Ok(())
+}
+
+/// The repos (`owner/name`) the workspace's `github_app` bindings name.
+pub async fn workspace_repos(
+    db: &impl Db,
+    org_id: &str,
+    workspace_id: &str,
+) -> Result<Vec<String>, ApiError> {
+    let mut repos: Vec<String> = Vec::new();
+    for row in bindings_of(db, org_id, workspace_id).await? {
+        if text(&row, "source").map_err(db_error)? != GITHUB_APP {
+            continue;
+        }
+        let id = text(&row, "id").map_err(db_error)?;
+        let host = text(&row, "host").map_err(db_error)?;
+        for prefix in paths_of(&row, &id)? {
+            if let Some((owner, repo)) = github_repo(&host, &prefix) {
+                let full = format!("{owner}/{repo}");
+                if !repos.iter().any(|r| r.eq_ignore_ascii_case(&full)) {
+                    repos.push(full);
+                }
+            }
+        }
+    }
+    Ok(repos)
+}
+
+/// `POST /internal/workspaces/{id}/credentials/push` `{grant…, repo}` (M1A-017f): the outbound
+/// handler's ask, before a push to `repo` on github.com, for a token with the `workflows`
+/// permission. Given only where the repo's CI-file switch is off and the workspace's owner said
+/// yes to a CI change there within the hour ([`crate::github::ci_files::allow`]): then a token for
+/// that one repo, used for that push and never kept. `{value: null}` otherwise, and the push
+/// goes with the workspace's usual token. The same grant check as [`refresh`].
+pub async fn push_token(
+    db: &impl Db,
+    github: Option<&dyn AppTokens>,
+    workspace_id: &str,
+    grant: &RefreshGrant,
+    repo: &str,
+    now_ms: u64,
+) -> Result<Value, ApiError> {
+    check_grant(db, github, workspace_id, grant, now_ms).await?;
+    let org_id = grant.org_id.as_str();
+    let none = || Ok(json!({ "value": null }));
+    let Some(full) = workspace_repos(db, org_id, workspace_id)
+        .await?
+        .into_iter()
+        .find(|r| r.eq_ignore_ascii_case(repo))
+    else {
+        return none();
+    };
+    let Some((owner, name)) = full.split_once('/') else {
+        return none();
+    };
+    let off = crate::github::ci_files::off_repos(db, org_id).await?;
+    if crate::github::ci_files::allowed(&off, owner, name)
+        || !crate::github::ci_files::granted(db, org_id, workspace_id, &full, now_ms).await?
+    {
+        return none();
+    }
+    let Some(github) = github else {
+        return none();
+    };
+    let repos = [name.to_owned()];
+    let (token, has) = github.token_ci(owner, &repos, now_ms, true).await?;
+    crate::github::ci_files::note_grants(db, org_id, &[(owner.to_owned(), has)], now_ms).await?;
+    if !has {
+        return Ok(json!({ "value": null, "missing": crate::github::ci_files::WORKFLOWS }));
+    }
+    Ok(json!({ "value": token.token, "expiresMs": token.expires_ms }))
+}
+
+/// `POST /internal/workspaces/{id}/credentials/refresh` `{orgId, workspaceId, expiresMs, grant}`
+/// (M6-001b): fresh GitHub App tokens for the workspace's `github_app` bindings, as
+/// `{credentials: [CredentialRule…]}` with `value` and `expiresMs`. Only the Workspace Worker's
+/// outbound handler reaches it (its `A2A` service binding; this Worker has no public URL and the
+/// hub forwards no `/internal` path), and it holds only for a grant that matches the workspace's
+/// sandbox machine credential now (a start or wake since makes a new one), while that credential
+/// is not revoked (a stop) or expired: `403` otherwise. The answer goes to the outbound handler's
+/// memory only; nothing is stored or logged.
+pub async fn refresh(
+    db: &impl Db,
+    github: Option<&dyn AppTokens>,
+    access: Option<&dyn crate::github::accounts::RepoAccess>,
+    workspace_id: &str,
+    grant: &RefreshGrant,
+    now_ms: u64,
+) -> Result<Value, ApiError> {
+    check_grant(db, github, workspace_id, grant, now_ms).await?;
+    let org_id = grant.org_id.as_str();
     let rows: Vec<Row> = bindings_of(db, org_id, workspace_id)
         .await?
         .into_iter()
         .filter(|row| text(row, "source").is_ok_and(|s| s == GITHUB_APP))
         .collect();
-    let rules = resolve_rows(&rows, github, now_ms).await?;
+    recheck_push(db, access, org_id, workspace_id, &rows, now_ms).await?;
+    let rules = resolve_rows(db, org_id, &rows, github, now_ms).await?;
     Ok(json!({ "credentials": rules }))
 }
 
 /// The `github_app` rules of `rows`, freshly minted.
 async fn resolve_rows(
+    db: &impl Db,
+    org_id: &str,
     rows: &[Row],
     github: Option<&dyn AppTokens>,
     now_ms: u64,
 ) -> Result<Vec<CredentialRule>, ApiError> {
-    let tokens = github_tokens(rows, github, now_ms).await?;
+    let (tokens, off) = org_github_tokens(db, org_id, rows, github, now_ms).await?;
     let mut rules = Vec::with_capacity(rows.len());
     for row in rows {
         let id = text(row, "id").map_err(db_error)?;
         let host = text(row, "host").map_err(db_error)?;
         let paths = paths_of(row, &id)?;
-        let token = token_for(&tokens, &host, &paths, &id)?;
+        let token = token_for(&tokens, &off, &host, &paths, &id)?;
         rules.push(CredentialRule {
             value: Some(token.token.clone()),
             expires_ms: Some(token.expires_ms),

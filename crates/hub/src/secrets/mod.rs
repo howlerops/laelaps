@@ -12,6 +12,10 @@
 //! - `POST /v1/secrets/{name}/test`: decrypts it and checks its shape for its kind.
 //! - `DELETE /v1/secrets/{name}`.
 //!
+//! A credential is the person's who added it: only they replace it, test it or give it to a cloud
+//! workspace of theirs, so nobody's work runs on somebody else's key or account ([`is_theirs`]).
+//! Any admin sees that it is there, and the org's owner may remove it.
+//!
 //! [`reveal`] is the one way back to a value, for the hub's own outbound calls. The logic is
 //! generic over [`Db`], so the native tests run it on the real migrations.
 
@@ -183,7 +187,35 @@ pub fn shape_problem(kind: &str, value: &str) -> Option<&'static str> {
     }
 }
 
-fn view(row: &Row) -> Result<Value, ApiError> {
+/// Whether the credential in `row` is `caller`'s: they added it. One whose person is gone, or was
+/// never on record, is the org owner's.
+fn is_theirs(caller: &Principal, row: &Row) -> bool {
+    match row.get("created_by_user_id").and_then(Value::as_str) {
+        Some(person) => person == caller.user_id,
+        None => caller.role == Role::Owner,
+    }
+}
+
+fn not_theirs(name: &str) -> ApiError {
+    ApiError::new(
+        403,
+        "forbidden",
+        format!(
+            "{name} was added by someone else, and only they may use or change it: add your own"
+        ),
+    )
+}
+
+/// `404` when the org has no credential `name`, `403` when it is somebody else's.
+pub async fn usable(db: &impl Db, caller: &Principal, name: &str) -> Result<(), ApiError> {
+    match load(db, &caller.org_id, name).await? {
+        None => Err(ApiError::not_found(format!("no org credential {name}"))),
+        Some(row) if is_theirs(caller, &row) => Ok(()),
+        Some(_) => Err(not_theirs(name)),
+    }
+}
+
+fn view(caller: &Principal, row: &Row) -> Result<Value, ApiError> {
     let tested = match row.get("last_tested_at_ms") {
         Some(Value::Number(n)) => Value::Number(n.clone()),
         _ => Value::Null,
@@ -202,11 +234,12 @@ fn view(row: &Row) -> Result<Value, ApiError> {
         "updated_at_ms": int(row, "updated_at_ms").map_err(db_error)?,
         "last_tested_at_ms": tested,
         "last_test_ok": ok,
+        "mine": is_theirs(caller, row),
     }))
 }
 
 const COLUMNS: &str = "name, kind, version, hint, secret_ref, created_at_ms, updated_at_ms, \
-                       last_tested_at_ms, last_test_ok";
+                       last_tested_at_ms, last_test_ok, created_by_user_id";
 
 async fn list(db: &impl Db, caller: &Principal) -> Result<Value, ApiError> {
     let rows = db
@@ -216,7 +249,10 @@ async fn list(db: &impl Db, caller: &Principal) -> Result<Value, ApiError> {
         )
         .await
         .map_err(db_error)?;
-    let secrets = rows.iter().map(view).collect::<Result<Vec<_>, _>>()?;
+    let secrets = rows
+        .iter()
+        .map(|row| view(caller, row))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({ "secrets": secrets }))
 }
 
@@ -280,6 +316,9 @@ async fn put(
         .map(|(_, sealed)| *sealed)
         .ok_or_else(|| ApiError::invalid_request(format!("unknown kind {kind}")))?;
     let existing = load(db, &caller.org_id, name).await?;
+    if existing.as_ref().is_some_and(|row| !is_theirs(caller, row)) {
+        return Err(not_theirs(name));
+    }
     if existing.is_none() {
         let count = db
             .query(
@@ -399,7 +438,7 @@ async fn put(
         .await?
         .ok_or_else(|| ApiError::internal("org secret vanished after its write"))?;
     let status = if existing.is_some() { 200 } else { 201 };
-    Ok((status, json!({ "secret": view(&row)? })))
+    Ok((status, json!({ "secret": view(caller, &row)? })))
 }
 
 /// A Secrets Store secret name: 1 to 255 of `[A-Za-z0-9_-]`.
@@ -416,6 +455,12 @@ async fn delete(
     name: &str,
     request_id: &str,
 ) -> Result<Value, ApiError> {
+    if let Some(row) = load(db, &caller.org_id, name).await?
+        && caller.role != Role::Owner
+        && !is_theirs(caller, &row)
+    {
+        return Err(not_theirs(name));
+    }
     let removed = db
         .execute(
             "DELETE FROM org_secrets WHERE org_id = ? AND name = ?",
@@ -454,6 +499,9 @@ async fn test(
     let row = load(db, &caller.org_id, name)
         .await?
         .ok_or_else(|| ApiError::not_found(format!("no credential {name}")))?;
+    if !is_theirs(caller, &row) {
+        return Err(not_theirs(name));
+    }
     let kind = text(&row, "kind").map_err(db_error)?;
     let (ok, problem) = if kind == "model_key" {
         (true, None)

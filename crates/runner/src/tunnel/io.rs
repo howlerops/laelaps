@@ -41,6 +41,9 @@ pub(crate) struct Shared {
     /// Called with `(thread_id, task_id)` after a `RunFinished{success}` is queued (M6-001: a
     /// sandbox runner opens its pull requests then). Set once by [`TunnelSink::on_run_finished`].
     pub run_finished: Mutex<Option<RunFinishedHook>>,
+    /// What each thread's agent said last in the run under way, for the hook (Dec 29: the pull
+    /// request's words).
+    pub last_text: Mutex<std::collections::HashMap<String, Said>>,
     /// Takes each settling run's checkpoint before its `RunFinished` is queued (M1A-012, sandbox
     /// only). Set once by [`TunnelSink::set_settler`].
     pub settler: Mutex<Option<Arc<sidecar::checkpoint::Settler>>>,
@@ -51,8 +54,44 @@ pub(crate) struct Shared {
     pub link: watch::Sender<Connectivity>,
 }
 
-/// What [`TunnelSink::on_run_finished`] calls: `(thread_id, task_id)`.
-pub type RunFinishedHook = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
+/// What [`TunnelSink::on_run_finished`] calls: `(thread_id, task_id, answer)`, the answer being
+/// the run's last assistant message, when it had one.
+pub type RunFinishedHook = Arc<dyn Fn(&str, Option<&str>, Option<&str>) + Send + Sync>;
+
+/// How much of an assistant message the sink keeps for the hook.
+const ANSWER_KEPT: usize = 4_000;
+
+/// The latest assistant message of a run, and the one before it.
+#[derive(Debug, Default)]
+pub struct Said {
+    /// At most [`ANSWER_KEPT`] characters.
+    last: String,
+    before: String,
+}
+
+impl Said {
+    fn next_message(&mut self) {
+        let last = std::mem::take(&mut self.last);
+        if !last.trim().is_empty() {
+            self.before = last;
+        }
+    }
+
+    /// The run's answer. Teumi checks its work once more after it has answered, and says so in a line of
+    /// its own ("spec checks: 8 rules, all pass"): that line is not the answer, the message before it is.
+    fn answer(self) -> String {
+        let a_check = self
+            .last
+            .trim_start()
+            .to_lowercase()
+            .starts_with("spec check")
+            && self.last.trim().lines().count() == 1;
+        if a_check && !self.before.is_empty() {
+            return self.before;
+        }
+        self.last
+    }
+}
 
 /// A `prompt_submit` the hub rejected (tunnel.md §3.6b): the line was not queued and did not
 /// run. `task_id` is the one the line was sent with.
@@ -96,6 +135,7 @@ impl Shared {
             work: Mutex::new(sidecar::keepalive::WorkTracker::new()),
             answers: Mutex::new(HashMap::new()),
             run_finished: Mutex::new(None),
+            last_text: Mutex::new(std::collections::HashMap::new()),
             settler: Mutex::new(None),
             refusals_tx,
             refusals_rx: Mutex::new(Some(refusals_rx)),
@@ -442,14 +482,44 @@ impl TunnelSink {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         if let Some(hook) = hook {
+            use protocol::turn_event::Event;
             for envelope in envelopes {
-                if let protocol::turn_event::Event::RunFinished(finished) = &envelope.event
-                    && matches!(
-                        finished.outcome,
-                        protocol::turn_event::RunOutcome::Success { .. }
-                    )
-                {
-                    hook(&envelope.thread_id, envelope.task_id.as_deref());
+                let mut texts = self
+                    .shared
+                    .last_text
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                match &envelope.event {
+                    Event::RunStarted(_) => {
+                        texts.insert(envelope.thread_id.clone(), Said::default());
+                    }
+                    Event::TextMessageStart(_) => {
+                        texts
+                            .entry(envelope.thread_id.clone())
+                            .or_default()
+                            .next_message();
+                    }
+                    Event::TextMessageContent(chunk) => {
+                        let kept = &mut texts.entry(envelope.thread_id.clone()).or_default().last;
+                        if kept.chars().count() < ANSWER_KEPT {
+                            kept.push_str(&chunk.delta);
+                        }
+                    }
+                    Event::RunFinished(finished)
+                        if matches!(
+                            finished.outcome,
+                            protocol::turn_event::RunOutcome::Success { .. }
+                        ) =>
+                    {
+                        let answer = texts.remove(&envelope.thread_id).map(Said::answer);
+                        drop(texts);
+                        hook(
+                            &envelope.thread_id,
+                            envelope.task_id.as_deref(),
+                            answer.as_deref().filter(|a| !a.trim().is_empty()),
+                        );
+                    }
+                    _ => {}
                 }
             }
         }
@@ -631,6 +701,31 @@ mod tests {
             })
         );
     }
+    #[test]
+    fn the_answer_is_the_last_message_but_for_a_line_about_a_check() {
+        let said = |all: &[&str]| {
+            let mut kept = Said::default();
+            for text in all {
+                kept.next_message();
+                kept.last.push_str(text);
+            }
+            kept.answer()
+        };
+        assert_eq!(said(&["Looking.", "The app works."]), "The app works.");
+        let check = "spec checks: 8 rules, all pass";
+        assert_eq!(
+            said(&["Looking.", "The app works.", check]),
+            "The app works."
+        );
+        assert_eq!(said(&["The app works.", "", check]), "The app works.");
+        assert_eq!(said(&[check]), check);
+        assert_eq!(
+            said(&["Old.", "Spec check\nand more"]),
+            "Spec check\nand more"
+        );
+        assert_eq!(said(&[]), "");
+    }
+
     /// M6-001: the hook hears each run that finished successfully, after its frame is queued,
     /// and nothing else (a run paused on an interrupt has not settled).
     #[test]
@@ -640,11 +735,13 @@ mod tests {
         type Heard = Vec<(String, Option<String>)>;
         let heard: Arc<Mutex<Heard>> = Arc::default();
         let into = Arc::clone(&heard);
-        sink.on_run_finished(Arc::new(move |thread: &str, task: Option<&str>| {
-            into.lock()
-                .unwrap()
-                .push((thread.to_owned(), task.map(str::to_owned)));
-        }));
+        sink.on_run_finished(Arc::new(
+            move |thread: &str, task: Option<&str>, _answer: Option<&str>| {
+                into.lock()
+                    .unwrap()
+                    .push((thread.to_owned(), task.map(str::to_owned)));
+            },
+        ));
         let finished = |task: &str, outcome: RunOutcome| {
             Envelope::new(
                 "th_1",

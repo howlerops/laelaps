@@ -51,10 +51,17 @@ const start = async (size: number, had = 0, cut: (Answer | "offline" | null)[] =
     [`DELETE ${IDEA}/uploads/idf_1`]: gone,
   };
   const app = await open("./IdeaFilesAlone.tsx", { network: network as never, width: 700, height: 800 });
-  await app.waitFor("id:idea-files");
+  await app.waitFor("id:idea-add");
   return { app, state };
 };
 const LATER = { timeout: 15000 };
+/** From the page's one Add button. */
+const add = async (app: App, id: string) => {
+  await app.waitFor("id:idea-add");
+  await app.press("id:idea-add");
+  await app.waitFor(id);
+  await app.press(id);
+};
 const says = (app: App, words: string) => app.waitUntil(() => app.texts().some((t) => t.includes(words)), LATER);
 /** Files are picked headless only: with `--target tui` or `web` a test ends there. */
 const headless = (app: App): boolean => {
@@ -71,7 +78,7 @@ test("a large file goes up in parts", async () => {
   const { app, state } = await start(10 * MB);
   if (!headless(app)) return;
   app.onPick(() => [film(10 * MB)]);
-  await app.press("id:file-add");
+  await add(app, "id:file-add");
   await app.waitFor("id:file-idf_1", LATER);
   expect(state.calls).toEqual(["begin", "bytes 0", "bytes 4", "bytes 8", "finish"]);
   expect(app.shows("id:sending-Walk.mov")).toBe(false);
@@ -82,7 +89,7 @@ test("it goes on by itself after the connection dropped, from what the hub has",
   const { app, state } = await start(10 * MB, 0, [null, "offline", { status: 503, body: { error: "down", message: "down" } }]);
   if (!headless(app)) return;
   app.onPick(() => [film(10 * MB)]);
-  await app.press("id:file-add");
+  await add(app, "id:file-add");
   await says(app, "No connection. This goes on by itself from 4 of 10 MB.");
   await app.waitFor("id:file-idf_1", LATER);
   expect(state.calls).toEqual(["begin", "bytes 0", "bytes 4", "bytes 4", "bytes 4", "bytes 8", "finish"]);
@@ -94,7 +101,7 @@ test("the same file, added again, goes on from where it stopped", async () => {
   await says(app, "It stopped at 8 of 10 MB. Add the same file again and it goes on from there.");
   if (!headless(app)) return;
   app.onPick(() => [film(10 * MB)]);
-  await app.press("id:file-add");
+  await add(app, "id:file-add");
   await app.waitFor("id:file-idf_1", LATER);
   expect(state.calls).toEqual(["begin", "bytes 8", "finish"]);
   expect(app.shows("id:arriving-idf_1")).toBe(false);
@@ -114,7 +121,7 @@ test("a file on its way can be taken away, and nothing more of it is sent", asyn
   const { app, state } = await start(40 * MB, 0, [null, "offline"]);
   if (!headless(app)) return;
   app.onPick(() => [film(40 * MB)]);
-  await app.press("id:file-add");
+  await add(app, "id:file-add");
   await says(app, "No connection.");
   await app.press("id:drop-Walk.mov");
   await app.waitUntil(() => state.calls.includes("drop"), LATER);
@@ -128,7 +135,7 @@ test("what the hub refuses says why and waits for a person", async () => {
   const { app, state } = await start(10 * MB, 0, [{ status: 409, body: { error: "no_room", message: "there is no room left for files" } }]);
   if (!headless(app)) return;
   app.onPick(() => [film(10 * MB)]);
-  await app.press("id:file-add");
+  await add(app, "id:file-add");
   await says(app, "There is no room left for files.");
   await app.press("id:again-Walk.mov");
   await app.waitFor("id:file-idf_1", LATER);

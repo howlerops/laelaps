@@ -222,6 +222,9 @@ pub enum StopReason {
     MaxTokens,
     MaxTurnRequests,
     Refusal,
+    /// Not ACP's: the agent stopped itself and waits for the person's word. The run is over, and
+    /// the next message goes on; until then the task counts as waiting, not as done.
+    NeedsPerson,
 }
 
 /// A run ended with an error or was cancelled (scope: run).
@@ -781,12 +784,17 @@ pub struct Presence {
 ///   `value` `{task_id?, repo, number, url, draft}` (turn-event.md §4.8).
 /// - [`Custom::PR_FAILED`]: a sandbox runner could not push or open a task's pull request for a
 ///   repo (M1A-017a), with `value` `{task_id?, repo, reason}`, the reason one short scrubbed line.
+/// - [`Custom::REPO_CLONE_FAILED`]: a sandbox runner could not clone one of the workspace's repos,
+///   with `value` `{task_id?, repo, reason}`, sent with the launch thread's first prompt.
+/// - [`Custom::RUN_LOST`]: a runner that restarted found this task's run open in its store, with
+///   `value` `{task_id}`; the hub closes what is open and ends the run with `runner_restarted`.
 /// - [`Custom::PR_UNCHANGED`]: a run finished with nothing to review in a repo, so no pull request
 ///   (M7-012e), with `value` `{task_id?, repo}`.
 /// - [`Custom::CHECKPOINT_FAILED`]: a sandbox runner could not checkpoint a turn (M1A-012), with
 ///   `value` `{task_id, turn, label, message}`.
 /// - [`Custom::STEER_DELIVERED`]: the agent took a message in the middle of a task, with `value`
 ///   `{task_id, message_id, parts, author}`.
+/// - [`Custom::STEER_REFUSED`]: it did not take one, with `value` `{task_id, command, code}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Custom {
     pub name: String,
@@ -799,6 +807,23 @@ impl Custom {
     pub const PR_OPENED: &'static str = "pr_opened";
     /// A repo's pull request flow failed: nothing was opened for it (M1A-017a).
     pub const PR_FAILED: &'static str = "pr_failed";
+    /// A repo of the workspace could not be cloned, so it is not there (Dec 29).
+    pub const REPO_CLONE_FAILED: &'static str = "repo_clone_failed";
+    /// The runner restarted while this task's run was open, so the run is lost (Dec 29): the hub
+    /// ends it.
+    pub const RUN_LOST: &'static str = "run_lost";
+    /// The hub saw the thread's machine start a new runner process (another `boot:` feature in
+    /// its hello), so whatever that machine had taken and not finished is lost (Dec 29). Written
+    /// by the hub with `value` `{machine_id}`.
+    pub const RUNNER_RESTARTED: &'static str = "runner_restarted";
+    /// The runner refused a message for this thread as unknown (`unknown_thread`): it came back
+    /// from an older backup, or none (Dec 29). Written by the hub with `value` `{task_id}`; the
+    /// thread sends that message again once, with the conversation as a note.
+    pub const SESSION_LOST: &'static str = "session_lost";
+    /// The hub sent a message again to a fresh session, with the earlier turns as a note for the
+    /// agent (Dec 29). `value`: `{task_id, turns, left_out}`: the turns the note holds, and how
+    /// many older ones it left out.
+    pub const MESSAGE_RESENT: &'static str = "message_resent";
     /// The agent asked the person something the runner could not read; the agent got an error,
     /// which it takes as a no (M1A-018c).
     pub const AGENT_REQUEST_UNREADABLE: &'static str = "agent_request_unreadable";
@@ -816,6 +841,9 @@ impl Custom {
     /// The agent has a message that a `steer` command carried to it while it worked (tunnel.md
     /// §3.5). Said once, before the end of the task, and never with a `command_result`.
     pub const STEER_DELIVERED: &'static str = "steer_delivered";
+    /// A `steer` command was refused or never reached its machine: the message waits for its turn.
+    /// The hub says it, never a runner.
+    pub const STEER_REFUSED: &'static str = "steer_refused";
 }
 
 /// Machine presence as clients see it.

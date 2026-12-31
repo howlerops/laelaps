@@ -171,6 +171,11 @@ fn world() -> World {
     let admin = session(&db, &owner, "admin");
     let member = session(&db, &owner, "member");
     machine(&db, "mch_a", "org_a", Some(CAPS));
+    // The admin's own computer: only its person publishes what runs on it.
+    db.exec(
+        "UPDATE machines SET approved_by_user_id = (SELECT user_id FROM members \
+         WHERE org_id = 'org_a' AND role = 'admin') WHERE id = 'mch_a'",
+    );
     World {
         db,
         threads: Fakes::default(),

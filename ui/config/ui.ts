@@ -3,12 +3,15 @@
 // folder on a local host) through these, one layer at a time; ./defaults.ts is what each layer
 // starts from.
 
-import { keymap, setColorScheme, setTheme, signal, Storage, type Theme, windowSize } from "nsh";
+import { keymap, platform, setColorScheme, setTheme, signal, Storage, type Theme, untracked, windowSize } from "nsh";
 import baseTheme from "../theme.json";
-import { type CommandId, defaultKeys, defaultLayout, defaultSettings, type Keys, type Layout, type Settings } from "./defaults";
+import { actionKeys, type CommandId, defaultKeys, defaultLayout, defaultSettings, type Keys, type Layout, type Settings } from "./defaults";
 
 export const layout = signal<Layout>(defaultLayout);
 export const settings = signal<Settings>(defaultSettings);
+/** The person sees their ideas and what waits for them, and the rest a press away. Every screen asks this, and
+ * none of them takes a way to do something with it. */
+export const focused = () => settings().view === "focused";
 /** The shortcuts (command id → keystroke, `null`: unbound): the defaults with a person's keys over them. */
 export const keys = signal<Keys>(defaultKeys);
 /** The sidebar is folded away (wide layout only); the toggle sits in the sidebar's header and in
@@ -32,8 +35,15 @@ export const setSidePanel = (on: boolean): void => {
 /** Room for the sidebar, the conversation and the panel. */
 export const roomForPanel = () => wide() && windowSize().width >= 1200;
 
+/** The ids of the person's own palette commands that work here (profile.ts). Theirs win over an action of that name. */
+export const ownCommands = signal<ReadonlySet<string>>(new Set());
+
 /** A command's keystroke, "" when it has none. */
 export const keyOf = (id: CommandId): string => keys()[id] ?? "";
+
+/** For a box of several lines whose words go somewhere: Return sends them where there is a keyboard, and
+ * Shift+Return is a new line. A phone has the button, and Return stays a new line. */
+export const sends = (run: () => void) => (platform.desktop ? { submitBehavior: "submit" as const, onSubmit: run } : {});
 
 /** A command's keystroke as this platform shows it ("⌘K" on a Mac, browsers on a Mac included;
  * "Ctrl+K" elsewhere); "" when it is unbound. nsh's keymap.label reads the platform, and in a
@@ -122,5 +132,10 @@ export function applyLayout(next: Partial<Layout> | null): void {
 
 /** The person's keys over the defaults (`null` unbinds a command). */
 export function applyKeys(next: Keys | null): void {
-  keys.set({ ...defaultKeys, ...next });
+  const taken = new Set(Object.values(next ?? {}));
+  const own = untracked(ownCommands);
+  // What an action starts with gives way to a command the person gave the same keys, and is not for a
+  // command of theirs with its name.
+  const free = Object.entries(defaultKeys).filter(([id, stroke]) => !(id in actionKeys && (taken.has(stroke) || own.has(id.replace(/^command:/, "")))));
+  keys.set({ ...Object.fromEntries(free), ...next });
 }

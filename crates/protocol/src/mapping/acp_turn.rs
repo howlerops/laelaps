@@ -149,6 +149,25 @@ struct Task {
     queue: VecDeque<Queued>,
     /// What the session had cost when this task started.
     cost_base: CostBase,
+    /// The agent's last words are [`TEUMI_PAUSED`].
+    paused_itself: bool,
+}
+
+/// How the message part begins that Teumi (from 0.1.21) sends right before the end of a prompt that
+/// it stopped because its model went round in circles. ACP has no stop reason for that, so the
+/// prompt ends with `end_turn`. `sidecar/tests/teumi_picks.rs` holds a real Teumi to these words.
+const TEUMI_PAUSED: &str = "\n\nPaused: the agent went round in circles";
+
+/// Whether an update is that part; `None` for an update that says nothing either way.
+fn pauses_itself(update: &acp::SessionUpdate) -> Option<bool> {
+    match update {
+        acp::SessionUpdate::AgentMessageChunk(chunk) => match &chunk.content {
+            acp::ContentBlock::Text(text) => Some(text.text.starts_with(TEUMI_PAUSED)),
+            _ => Some(false),
+        },
+        acp::SessionUpdate::AgentThoughtChunk(_) | acp::SessionUpdate::ToolCall(_) => Some(false),
+        _ => None,
+    }
 }
 
 #[derive(Debug)]
@@ -335,6 +354,7 @@ impl<I: IdSource> AcpTurnMapper<I> {
                 None if self.fresh_session => CostBase::Zero,
                 None => CostBase::Unknown,
             },
+            paused_itself: false,
         });
         self.terminals.clear();
         out
@@ -659,9 +679,17 @@ impl<I: IdSource> AcpTurnMapper<I> {
 
     // ---- internals ------------------------------------------------------------------------
 
-    /// Buffers `input` while the run is paused, otherwise processes it.
+    /// Buffers `input` while the run is paused, unless it tells of a session setting; otherwise
+    /// processes it.
     fn dispatch(&mut self, input: Input, ts: &str) -> Vec<Envelope> {
-        if let Some(task) = self.task.as_mut()
+        // The session's mode and options are the thread's, not the run's: a person who changes one
+        // while a question is open sees it change then, not after the answer.
+        let setting = matches!(&input, Input::Update { notification, .. } if matches!(
+            notification.update,
+            acp::SessionUpdate::CurrentModeUpdate(_) | acp::SessionUpdate::ConfigOptionUpdate(_)
+        ));
+        if !setting
+            && let Some(task) = self.task.as_mut()
             && matches!(task.phase, Phase::Paused { .. })
         {
             task.queue.push_back(Queued {
@@ -910,6 +938,9 @@ impl<I: IdSource> AcpTurnMapper<I> {
                     terminals,
                     em: &mut em,
                 };
+                if let Some(paused) = pauses_itself(update) {
+                    ctx.task.paused_itself = paused;
+                }
                 match update {
                     acp::SessionUpdate::AgentMessageChunk(chunk) => {
                         ctx.chunk(chunk, false, &payload);
@@ -1061,6 +1092,7 @@ impl<I: IdSource> AcpTurnMapper<I> {
         }
         let payload =
             json!({"stopReason": serde_json::to_value(stop_reason).unwrap_or(Value::Null)});
+        let paused_itself = self.task.as_ref().is_some_and(|task| task.paused_itself);
         let (event, tool_status): (Event, _) = match stop_reason {
             acp::StopReason::Cancelled => (
                 te::RunError {
@@ -1073,6 +1105,10 @@ impl<I: IdSource> AcpTurnMapper<I> {
             ),
             other => {
                 let (stop, tool_status) = match other {
+                    acp::StopReason::EndTurn if paused_itself => (
+                        te::StopReason::NeedsPerson,
+                        te::ToolCallEndStatus::Completed,
+                    ),
                     acp::StopReason::EndTurn => {
                         (te::StopReason::EndTurn, te::ToolCallEndStatus::Completed)
                     }

@@ -3,8 +3,9 @@
 
 import { describe, expect, it } from "vitest";
 import { handleEgress, type EgressLog, type EgressProps } from "../src/outbound";
-import { checkApiBody, checkReceivePack, credentialIn, needsCheck, privateName } from "../src/pushguard";
+import { checkApiBody, checkReceivePack, credentialIn, needsCheck, privateName, refusedPushAnswer } from "../src/pushguard";
 import { CLEAN, ENV, LEAK, OFS, THIN } from "./fixtures-packs";
+import { refusalOf } from "./gitreport";
 
 const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const FAKE_OAT = "sk-" + "ant-" + "oat01-" + "FAKE".repeat(12);
@@ -50,6 +51,9 @@ describe("patterns and names", () => {
     for (const n of [".env", ".env.local", ".env.production", ".credentials.json", ".netrc", "id_ed25519", "oauth-token"])
       expect(privateName(n, false), n).not.toBeNull();
     expect(privateName(".teumi", true)).not.toBeNull();
+    // Attached files live in .sm (never pushed); a file named .sm is not that folder.
+    expect(privateName(".sm", true)).toBe("the .sm folder");
+    expect(privateName(".sm", false)).toBeNull();
     for (const n of [".gitignore", ".env.example", ".env.sample", ".npmrc", "id_ed25519.pub", ".editorconfig"])
       expect(privateName(n, false), n).toBeNull();
     for (const n of [".github", ".claude", ".vscode"]) expect(privateName(n, true), n).toBeNull();
@@ -96,11 +100,15 @@ describe("the outbound handler refuses before anything leaves", () => {
       body: bytes(b64),
     });
 
-  it("refuses a push with a token, says why, and logs no value", async () => {
+  it("refuses a push with a token, says why in git's own report, and logs no value", async () => {
     const { response, sent, logs } = await run(push(LEAK), props());
-    expect(response.status).toBe(403);
+    // Dec 29: git never shows a 403's text, so the refusal is git's `ng` line.
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/x-git-receive-pack-result");
     expect(sent).toHaveLength(0);
-    const text = await response.text();
+    const text = (await refusalOf(response))!;
+    expect(text).toMatch(/^Laelaps refused this push to GitHub: it contains an Anthropic key or Claude sign-in/);
+    expect(text).not.toContain("\n");
     expect(text).toContain("an Anthropic key or Claude sign-in");
     expect(text).not.toContain("FAKE");
     expect(logs).toEqual([
@@ -129,5 +137,32 @@ describe("the outbound handler refuses before anything leaves", () => {
     const { response, sent } = await run(push(LEAK), props(false));
     expect(response.status).toBe(200);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("refusedPushAnswer (Dec 29)", () => {
+  const enc = new TextEncoder();
+  const pkt = (s: string) => (s.length + 4).toString(16).padStart(4, "0") + s;
+  const commands = (caps: string, refs: string[]) =>
+    enc.encode(refs.map((r, i) => pkt(`${"a".repeat(40)} ${"b".repeat(40)} ${r}${i === 0 ? `\0 ${caps}` : ""}\n`)).join("") + "0000PACK");
+
+  it("refuses each ref in git's own words, in side-band 1 when asked, on one line", async () => {
+    const r = refusedPushAnswer(commands("report-status side-band-64k", ["refs/heads/a", "refs/heads/b"]), "Laelaps refused it.\nTwo lines.\n")!;
+    expect(r.status).toBe(200);
+    expect(await refusalOf(r)).toBe("Laelaps refused it. Two lines.\nLaelaps refused it. Two lines.");
+  });
+  it("keeps to side-band's 1000 bytes and works with no side band", async () => {
+    const long = "x ".repeat(2000);
+    const small = refusedPushAnswer(commands("report-status side-band", ["refs/heads/a"]), long)!;
+    const bytes = new Uint8Array(await small.clone().arrayBuffer());
+    expect(Number.parseInt(new TextDecoder().decode(bytes.subarray(0, 4)), 16)).toBeLessThanOrEqual(1000);
+    expect((await refusalOf(small))!.endsWith("…")).toBe(true);
+    const plain = refusedPushAnswer(commands("report-status", ["refs/heads/a"]), "no.")!;
+    expect(await refusalOf(plain)).toBe("no.");
+  });
+  it("gives the caller a 403 when the push asked for no report or cannot be read", () => {
+    expect(refusedPushAnswer(commands("side-band-64k", ["refs/heads/a"]), "no.")).toBeNull();
+    expect(refusedPushAnswer(enc.encode("zzzznot a push"), "no.")).toBeNull();
+    expect(refusedPushAnswer(enc.encode("0000"), "no.")).toBeNull();
   });
 });

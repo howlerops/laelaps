@@ -6,7 +6,7 @@ import { Text, View } from "nsh";
 import { Button, LetterTile, ListGroup, ListRow, Note, PaneBody, PaneHeader, StatusDot } from "../components";
 import { layout, settings } from "../config/ui";
 import { age, groupThreads, machinePresence, rowTime, STATUS, statusLine, threadStatus } from "../status";
-import { go, loaded, machineName, machineOf, threads, titleOf } from "../store";
+import { go, listed, loaded, machineName, machineOf, openTask, titleOf } from "../store";
 
 function Fact(props: { label: string; value: string }) {
   return (
@@ -23,7 +23,7 @@ const kindOf = (kind: string | undefined) => (kind ? kind[0].toUpperCase() + kin
 export function Machine(props: { id: string }) {
   const machine = () => machineOf(props.id);
   const presence = () => machinePresence(machine());
-  const sessions = () => groupThreads(threads().filter((t) => t.machine_id === props.id)).flatMap((g) => g.threads);
+  const sessions = () => groupThreads(listed().filter((t) => t.machine_id === props.id)).flatMap((g) => g.threads);
   const since = () => {
     const at = age(machine()?.presence?.since);
     return at ? ` · ${at === "now" ? "just now" : `${at} ago`}` : "";
@@ -63,7 +63,7 @@ export function Machine(props: { id: string }) {
                     pill: STATUS[status()].pill,
                   }}
                   fields={layout().machine.row}
-                  onPress={() => go({ name: "thread", id: t().thread_id })}
+                  onPress={() => openTask(t())}
                 />
               );
             }}

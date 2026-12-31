@@ -561,6 +561,11 @@ pub async fn authorize_thread(
             policy.thread_id
         )));
     }
+    // A task is steered by the person whose cloud workspace or computer it runs on, alone
+    // (Jacob 2026-12-27).
+    if let Some(action) = policy.action {
+        crate::workspaces::login::guard_steer(db, &principal, &policy.thread_id, action).await?;
+    }
     if let Some(action) = policy.action {
         let mut detail = json!({ "thread_id": policy.thread_id });
         if let Some((key, value)) = &policy.extra {

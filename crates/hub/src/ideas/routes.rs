@@ -6,7 +6,7 @@ use axum::{
     Router,
     body::Body,
     extract::{Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Response},
     routing::any,
 };
@@ -14,8 +14,9 @@ use futures_util::StreamExt;
 use serde_json::{Map, Value};
 
 use super::{
-    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, enabled, files, moments, readings,
-    readings_net, sketches, talks, thoughts, too_large, trash, uploads,
+    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, builds, cloud, detours, enabled, files, live,
+    moments, readings, readings_net, sketch_passes, sketches, talks, thoughts, too_large, trash,
+    uploads,
 };
 use crate::a2a::forward::{DEV_FIXTURES_HEADER, FILE_KEY_HEADER};
 use crate::a2a::routes::ThreadDo;
@@ -23,9 +24,11 @@ use crate::attachments::MAX_BYTES;
 use crate::attachments::routes::{R2, bucket, origin_of};
 use crate::auth::{authenticate, dev_fixtures_enabled, github::parse_query};
 use crate::db::d1::D1;
+use crate::machines::internal::DoControl;
 use crate::machines::routes::{database, request_id_of, respond};
 use crate::threads::ApiError;
 use crate::worker::AppState;
+use crate::workspace_do::{binding::WorkspaceDoBinding, routes::limits};
 
 /// A page grows in JSON (`\n`, `\"`), so more than its limit is read before it is refused.
 const READ_LIMIT: usize = 2 * BODY_MAX_BYTES + 16 * 1024;
@@ -243,7 +246,11 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             request_id: &request_id,
             now_ms,
         };
-        match (method.as_str(), parts.as_slice()) {
+        // What people are typing on the page is part of it for the agent that starts on it now.
+        if let ("POST", ["", id, "ask" | "builds"]) = (method.as_str(), parts.as_slice()) {
+            live::ask_room(&env, id, live::FLUSH).await;
+        }
+        let answer = match (method.as_str(), parts.as_slice()) {
             ("GET", [""]) if flag(&query, "deleted") => trash::list(&db, &caller).await,
             ("GET", [""]) => super::list(&db, &caller, cursor(&query)?).await,
             ("POST", [""]) => {
@@ -272,9 +279,55 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 let key = header_of(&headers, "idempotency-key");
                 let question = body(req, READ_LIMIT, too_large).await?;
                 let threads = ThreadDo(&env);
+                // Files are fetched where the agent is. A cloud workspace reaches one address of this
+                // hub, written down when it is made, so it is always the same one.
+                let origin = match env.var(readings::HUB_VAR).map(|url| url.to_string()) {
+                    Ok(url) if !url.trim().is_empty() => {
+                        url.trim().trim_end_matches('/').to_owned()
+                    }
+                    _ => origin_of(&uri)?,
+                };
+                let there: Uri = origin.parse().map_err(|_| {
+                    ApiError::internal(format!("{} is not an address", readings::HUB_VAR))
+                })?;
+                let links = || {
+                    let key = header_of(&headers, FILE_KEY_HEADER).unwrap_or_default();
+                    files::Links::new(&key, origin.clone(), now_ms)
+                };
+                let clouds = cloud::Starter {
+                    db: &db,
+                    machines: &DoControl { env: &env },
+                    open: |object: String| WorkspaceDoBinding::new(&env, object),
+                    caller: &caller,
+                    limits: limits(&env),
+                    host: there.host().unwrap_or_default(),
+                    now_ms: u64::try_from(now_ms).unwrap_or_default(),
+                    request_id: &request_id,
+                };
                 writer
-                    .ask(&threads, links, id, key.as_deref(), &question)
+                    .ask(&threads, &clouds, links, id, key.as_deref(), &question)
                     .await
+            }
+            ("GET", ["", id, "builds"]) => builds::list(&db, &caller, id).await,
+            ("POST", ["", id, "builds"]) => {
+                ok = StatusCode::CREATED;
+                let what = body_if_any(req, READ_LIMIT, too_large).await?;
+                writer.build(id, &what.unwrap_or_default()).await
+            }
+            ("GET", ["", id, "detours"]) => detours::list(&db, &caller, id).await,
+            ("POST", ["", id, "detours"]) => {
+                ok = StatusCode::CREATED;
+                let key = header_of(&headers, "idempotency-key");
+                let page = body(req, READ_LIMIT, too_large).await?;
+                writer.go_off(id, key.as_deref(), None, &page).await
+            }
+            ("POST", ["", id, "detour"]) => {
+                let what = body(req, READ_LIMIT, too_large).await?;
+                writer.settle(id, &what).await
+            }
+            ("POST", ["", id, "detour", "back"]) => {
+                let what = body(req, READ_LIMIT, too_large).await?;
+                writer.bring_back(id, None, &what).await
             }
             ("GET", ["", id, "talks"]) => talks::list(&db, &caller, id).await,
             ("POST", ["", id, "talks"]) => {
@@ -383,6 +436,12 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             ("DELETE", ["", id, "sketches", sketch_id]) => {
                 writer.delete_sketch(id, sketch_id).await
             }
+            ("POST", ["", id, "sketches", sketch_id, "open"]) => {
+                let version = body(req, READ_LIMIT, too_large).await?;
+                let version = version.get("version").and_then(Value::as_i64);
+                let at = (*id, *sketch_id);
+                sketch_passes::open(&db, &caller, at, version, &address(), now_ms).await
+            }
             (on @ ("POST" | "DELETE"), ["", id, "sketches", sketch_id, "link"]) => {
                 writer
                     .sketch_link(id, sketch_id, on == "POST", &address())
@@ -402,7 +461,16 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 "method_not_allowed",
                 format!("{path} does not take {method}"),
             )),
+        };
+        // Whoever writes on the page sees at once what was saved past them, or that the idea is gone.
+        if let ("POST" | "DELETE", ["", id] | ["", id, "versions", ..]) =
+            (method.as_str(), parts.as_slice())
+            && !id.is_empty()
+            && answer.is_ok()
+        {
+            live::ask_room(&env, id, live::LOOK).await;
         }
+        answer
     }
     .await;
     match content {

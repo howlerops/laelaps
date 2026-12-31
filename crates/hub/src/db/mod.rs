@@ -267,6 +267,70 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0065_workspace_credential_check.sql",
         include_str!("../../migrations/0065_workspace_credential_check.sql"),
     ),
+    (
+        "0066_idea_detours.sql",
+        include_str!("../../migrations/0066_idea_detours.sql"),
+    ),
+    (
+        "0067_repo_ci_files.sql",
+        include_str!("../../migrations/0067_repo_ci_files.sql"),
+    ),
+    (
+        "0068_ci_file_grants.sql",
+        include_str!("../../migrations/0068_ci_file_grants.sql"),
+    ),
+    (
+        "0069_idea_clouds.sql",
+        include_str!("../../migrations/0069_idea_clouds.sql"),
+    ),
+    (
+        "0070_context.sql",
+        include_str!("../../migrations/0070_context.sql"),
+    ),
+    (
+        "0071_context_home.sql",
+        include_str!("../../migrations/0071_context_home.sql"),
+    ),
+    (
+        "0072_workspace_fork_from.sql",
+        include_str!("../../migrations/0072_workspace_fork_from.sql"),
+    ),
+    (
+        "0073_idea_builds.sql",
+        include_str!("../../migrations/0073_idea_builds.sql"),
+    ),
+    (
+        "0074_app_views.sql",
+        include_str!("../../migrations/0074_app_views.sql"),
+    ),
+    (
+        "0075_live_apps.sql",
+        include_str!("../../migrations/0075_live_apps.sql"),
+    ),
+    (
+        "0076_live_asks.sql",
+        include_str!("../../migrations/0076_live_asks.sql"),
+    ),
+    (
+        "0077_sketch_passes.sql",
+        include_str!("../../migrations/0077_sketch_passes.sql"),
+    ),
+    (
+        "0078_context_words.sql",
+        include_str!("../../migrations/0078_context_words.sql"),
+    ),
+    (
+        "0079_invite_github_id.sql",
+        include_str!("../../migrations/0079_invite_github_id.sql"),
+    ),
+    (
+        "0080_written_together.sql",
+        include_str!("../../migrations/0080_written_together.sql"),
+    ),
+    (
+        "0081_app_servers.sql",
+        include_str!("../../migrations/0081_app_servers.sql"),
+    ),
 ];
 
 /// One result row: column name to JSON value (what D1 returns for an object row).

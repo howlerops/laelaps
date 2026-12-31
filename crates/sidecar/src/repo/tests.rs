@@ -12,9 +12,20 @@ use super::*;
 struct FakeGit {
     calls: RefCell<Vec<Vec<String>>>,
     fail: Vec<String>,
+    /// Clones without their work branch (a fork's, at its first start), by a part of their path.
+    no_branch: Vec<String>,
 }
 
 impl Git for FakeGit {
+    /// The one thing `prepare` reads: whether a clone has its work branch. Not in `calls`.
+    fn read(&self, args: &[String]) -> Result<String, String> {
+        assert!(args.contains(&"--verify".to_owned()), "{args:?}");
+        match self.no_branch.iter().any(|d| args[1].ends_with(d.as_str())) {
+            true => Err("git failed".to_owned()),
+            false => Ok(String::new()),
+        }
+    }
+
     fn run(&self, args: &[String]) -> Result<(), String> {
         self.calls.borrow_mut().push(args.to_vec());
         if self
@@ -69,6 +80,7 @@ fn entry(repo: &str, dir: &str) -> RepoPlan {
         issue: None,
         dir: dir.to_owned(),
         work_branch: "sm/fix-login".to_owned(),
+        brief: None,
     }
 }
 
@@ -188,6 +200,79 @@ fn an_existing_clone_is_left_as_it_is() {
 }
 
 #[test]
+fn a_forks_clone_goes_on_its_own_work_branch() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("app/.git")).unwrap();
+    std::fs::create_dir_all(root.path().join("web/.git")).unwrap();
+    let plan = [entry("acme/app", "app"), entry("acme/web", "web")];
+    let git = FakeGit {
+        no_branch: vec!["app".to_owned()],
+        ..FakeGit::default()
+    };
+    let prepared = prepare(
+        root.path(),
+        &root.path().join(".sm"),
+        &plan,
+        &git,
+        &FakeIssues::default(),
+    );
+    assert!(prepared.repos.iter().all(|r| r.outcome == Outcome::Present));
+    let app = root.path().join("app").display().to_string();
+    assert_eq!(
+        *git.calls.borrow(),
+        [["-C", &app, "checkout", "-b", "sm/fix-login"].map(str::to_owned)]
+    );
+}
+
+/// The same with git itself: the new branch starts where the source stood, and what was not
+/// committed is still there; a wake after the agent switched branches moves nothing.
+#[test]
+fn a_forks_clone_keeps_the_sources_uncommitted_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let git = CommandGit::default();
+    let run = |args: &[&str]| {
+        let mut all = vec!["-C".to_owned(), app.display().to_string()];
+        all.extend(args.iter().map(|a| (*a).to_owned()));
+        git.read(&all).unwrap()
+    };
+    run(&["init", "-q", "-b", "sm/source"]);
+    std::fs::write(app.join("a.txt"), "one\n").unwrap();
+    run(&["add", "-A"]);
+    run(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "one",
+    ]);
+    std::fs::write(app.join("a.txt"), "two\n").unwrap();
+    let plan = [entry("acme/app", "app")];
+    let start = || {
+        prepare(
+            root.path(),
+            &root.path().join(".sm"),
+            &plan,
+            &git,
+            &FakeIssues::default(),
+        )
+    };
+    assert_eq!(start().repos[0].outcome, Outcome::Present);
+    let head = || run(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    assert_eq!(head().trim(), "sm/fix-login");
+    assert_eq!(run(&["status", "--porcelain"]).trim(), "M a.txt");
+    run(&["checkout", "-q", "-b", "other"]);
+    start();
+    assert_eq!(head().trim(), "other");
+}
+
+#[test]
 fn owner_name_directories_are_used_as_planned() {
     let root = tempfile::tempdir().unwrap();
     let plan = [
@@ -254,6 +339,48 @@ fn a_failed_clone_does_not_stop_the_others() {
     assert_eq!(report["repos"][0]["status"], "failed");
     assert_eq!(report["repos"][0]["reason"], "fatal: repository not found");
     assert_eq!(report["repos"][1]["status"], "cloned");
+    // Dec 29: the agent is told once, in the first prompt, which repos are missing and why.
+    let seed = prepared
+        .seed
+        .expect("a failed clone seeds the first prompt");
+    assert!(seed.starts_with("Laelaps could not clone these repos"));
+    assert!(seed.contains("- acme/private: fatal: repository not found"));
+    assert!(seed.contains("- acme/bad: "));
+    assert!(!seed.contains("acme/app:"));
+    assert_eq!(std::fs::read_to_string(meta.join(SEED_FILE)).unwrap(), seed);
+    // And the runner can read them back to tell the person.
+    let failed = failed_clones(&meta);
+    assert_eq!(
+        failed
+            .iter()
+            .map(|(repo, _)| repo.as_str())
+            .collect::<Vec<_>>(),
+        ["acme/private", "acme/bad", "acme/opt"]
+    );
+    assert_eq!(failed[0].1, "fatal: repository not found");
+}
+
+#[test]
+fn an_issue_whose_repo_failed_to_clone_does_not_say_it_was_cloned() {
+    let root = tempfile::tempdir().unwrap();
+    let meta = root.path().join(".sm");
+    let mut app = entry("acme/app", "app");
+    app.issue = Some(3);
+    let git = FakeGit {
+        fail: vec!["acme/app".to_owned()],
+        ..FakeGit::default()
+    };
+    let prepared = prepare(root.path(), &meta, &[app], &git, &FakeIssues::default());
+    let seed = prepared.seed.unwrap();
+    assert!(seed.contains("- acme/app: fatal: repository not found"));
+    assert!(seed.contains("Laelaps could not clone this repo, so it is not in the workspace."));
+    assert!(!seed.contains("The repo is cloned in"));
+}
+
+#[test]
+fn without_a_report_no_clone_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(failed_clones(dir.path()).is_empty());
 }
 
 #[test]
@@ -333,7 +460,7 @@ fn one_issue_reads_as_one_and_a_long_body_is_cut() {
         body: "x".repeat(30_000),
         html_url: "https://github.com/acme/app/issues/1".to_owned(),
     });
-    let seed = seed_prompt(Path::new("/workspace"), &[(&app, &issue)]);
+    let seed = seed_prompt(Path::new("/workspace"), &[(&app, &issue, true)]);
     assert!(seed.starts_with("Work on this GitHub issue.\n\n## acme/app#1: Title\n"));
     assert!(seed.contains("The repo is cloned in /workspace/app on branch sm/fix-login."));
     assert!(seed.len() < 21_000, "{}", seed.len());

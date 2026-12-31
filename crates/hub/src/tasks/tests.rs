@@ -12,7 +12,7 @@ use protocol::tunnel::{Actor, ActorKind};
 use protocol::turn_event::{Envelope, InterruptKind, StateDelta, StateScope, UserMessage};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, params_from_iter};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::index::{
     IndexRow, PendingInterrupt, STATUS_DONE, STATUS_OPEN, STATUS_RUNNING, STATUS_WAITING,
@@ -783,4 +783,52 @@ fn deleting_a_machine_or_an_org_removes_its_thread_hosts_and_revoking_keeps_them
         ["th_a2"],
         "the org's rows go, dev-machine rows included"
     );
+}
+
+#[test]
+fn a_conversation_about_an_idea_names_it_as_it_reads_now_to_whoever_has_it() {
+    let db = Fake::new();
+    for thread in ["th_old", "th_now", "th_code"] {
+        let row = row(thread, "an app that sorts", "2026-12-29T10:00:00.000Z");
+        block_on(upsert(&db, "org_a", &row)).expect("upsert");
+    }
+    db.conn
+        .borrow()
+        .execute_batch(
+            "INSERT INTO users (id, display_name) VALUES ('usr_ann', 'Ann'), ('usr_ben', 'Ben');
+             INSERT INTO ideas (id, org_id, created_by, created_at_ms) VALUES ('id_1', 'org_a', 'usr_ann', 1);
+             INSERT INTO idea_versions (id, idea_id, number, base, title, body, user_id, created_at_ms) VALUES
+               ('iv_1', 'id_1', 1, 0, 'an app that sorts', '', 'usr_ann', 1),
+               ('iv_2', 'id_1', 2, 1, 'Sorting, step by step', 'x', 'usr_ann', 2),
+               ('iv_3', 'id_1', NULL, 1, 'Came second', 'y', 'usr_ann', 3);
+             INSERT INTO idea_threads (thread_id, idea_id, user_id, created_at_ms) VALUES
+               ('th_old', 'id_1', 'usr_ann', 1), ('th_now', 'id_1', 'usr_ann', 1);",
+        )
+        .expect("an idea");
+    let ideas = |user: &str| {
+        let query = ListQuery {
+            user_id: user.to_owned(),
+            ..ListQuery::default()
+        };
+        let rows = block_on(list_threads(&db, "org_a", &query, 10)).expect("list");
+        let of = |id: &str| {
+            let row = rows.iter().find(|row| row.thread_id == id).expect(id);
+            row.to_json().get("idea").cloned()
+        };
+        [of("th_old"), of("th_now"), of("th_code")]
+    };
+    let idea = |now: bool| json!({ "id": "id_1", "title": "Sorting, step by step", "now": now });
+    assert_eq!(
+        ideas("usr_ann"),
+        [Some(idea(false)), Some(idea(true)), None]
+    );
+    // The page shows everybody their own conversation, so this one is a task to others.
+    assert_eq!(ideas("usr_ben"), [None, None, None]);
+    db.conn
+        .borrow()
+        .execute_batch(
+            "UPDATE ideas SET deleted_by = 'usr_ann', deleted_at_ms = 9 WHERE id = 'id_1';",
+        )
+        .expect("deleted");
+    assert_eq!(ideas("usr_ann"), [None, None, None]);
 }

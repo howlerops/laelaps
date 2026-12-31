@@ -187,6 +187,18 @@ pub struct StartRequest {
     /// this start (its creator's choice); `None` keeps it on. Sent again at every start and wake.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_check: Option<bool>,
+    /// The DO name of the workspace this one is a fork of (M4-013a, `workspaces::login`): the
+    /// Workspace Worker copies its project files and kept tools folder into the new container
+    /// before the runner goes on. A name, never a path or a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_from: Option<String>,
+}
+
+/// What a start with `forkFrom` did (M4-013a, `StartResponse.forked` in types.ts): how many of
+/// the source's directories were restored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Forked {
+    pub dirs: u64,
 }
 
 /// What a start with `copySetup` did (M4-008d, `SetupCopied` in types.ts): whether the settings
@@ -280,6 +292,9 @@ pub struct StartResponse {
     /// Only for a start with `copy_setup` (M4-008d).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<SetupCopied>,
+    /// Only for a start with `fork_from` (M4-013a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked: Option<Forked>,
 }
 
 /// `StopRequest`: the empty object.
@@ -363,6 +378,50 @@ pub struct WakeRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub credential_check: Option<bool>,
+    /// Dec 29: the workspace's newest checkpoint of /workspace. Used only when the container had
+    /// stopped on its own and the checkpoint is newer than the last sleep: the wake restores it in
+    /// place of the sleep's /workspace, so the files come back as the last turn left them.
+    #[serde(
+        rename = "newestCheckpoint",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub newest_checkpoint: Option<NewestCheckpoint>,
+    /// Dec 29: the DO name of the workspace whose sign-in this one was given (`login_from`),
+    /// checked here as at a start: the wake copies it again only if a lost container took it.
+    #[serde(rename = "loginFrom", default, skip_serializing_if = "Option::is_none")]
+    pub login_from: Option<String>,
+    /// With `login_from`: the sign-in is the source's borrowed ChatGPT session (M4-009b).
+    #[serde(
+        rename = "borrowChatgpt",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub borrow_chatgpt: bool,
+    /// Dec 29: the workspace was given a sign-in whose source is gone (archived, or no longer
+    /// its owner's): a missing one cannot come back, and the runner is told so.
+    #[serde(
+        rename = "loginLost",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub login_lost: bool,
+}
+
+/// What a wake did with a workspace's copied sign-in (Dec 29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WakeLogin {
+    Kept,
+    Copied,
+    Missing,
+}
+
+/// A checkpoint's backup and when it was made (RFC 3339, as D1 keeps it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewestCheckpoint {
+    pub handle: BackupHandle,
+    pub at: String,
 }
 
 /// `WakeResponse`.
@@ -372,6 +431,9 @@ pub struct WakeResponse {
     pub state: WorkspaceState,
     pub restored: u32,
     pub wake_ms: u64,
+    /// Dec 29: what became of the workspace's copied sign-in; `None` for one given none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<WakeLogin>,
 }
 
 /// `SnapshotRequest`.
@@ -456,6 +518,25 @@ pub struct DeleteBackupRequest {
 pub struct DeleteBackupResponse {
     pub deleted: bool,
     pub id: String,
+}
+
+/// `ForgetRequest` (Dec 30): the workspace is deleted. `also` are the hub's checkpoint backups of
+/// it, deleted with its own sleep backups. At most [`FORGET_BATCH`] a call.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ForgetRequest {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<BackupHandle>,
+}
+
+/// The most backups one `forget` call takes in `also`.
+pub const FORGET_BATCH: usize = 200;
+
+/// `ForgetResponse`: the backups deleted now, and those that wait (lent to a copy a moment ago,
+/// or a delete that failed, which the DO tries again on its own).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgetResponse {
+    pub deleted: u32,
+    pub waiting: u32,
 }
 
 /// `ExecRequest`: `cmd` is argv, not a shell line.
@@ -615,6 +696,21 @@ pub trait WorkspaceControl {
         }
     }
 
+    /// `forget` (Dec 30): the workspace is deleted, with its backups. A control that does not
+    /// implement it refuses with `internal`, so the workspace is not archived with them left.
+    fn forget(
+        &self,
+        req: ForgetRequest,
+    ) -> impl Future<Output = Result<ForgetResponse, WorkspaceError>> {
+        let _ = req;
+        async {
+            Err(WorkspaceError::new(
+                ErrorCode::Internal,
+                "this workspace control cannot delete a workspace's backups",
+            ))
+        }
+    }
+
     fn preview(
         &self,
         req: PreviewRequest,
@@ -629,6 +725,14 @@ pub trait WorkspaceControl {
     /// no `StatusResponse` decoder for it (the hub's bundle has a size limit).
     fn asleep(&self) -> impl Future<Output = Result<bool, WorkspaceError>> {
         async { Ok(self.status(StatusRequest {}).await?.asleep) }
+    }
+
+    /// Whether it was started and not stopped since: it runs, or it sleeps.
+    fn there(&self) -> impl Future<Output = Result<bool, WorkspaceError>> {
+        async {
+            let status = self.status(StatusRequest {}).await?;
+            Ok(status.asleep || status.state == WorkspaceState::Running)
+        }
     }
 
     /// `loginStatus` (M4-008c): whether the workspace holds a Claude login a new workspace can

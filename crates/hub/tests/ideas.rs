@@ -106,6 +106,49 @@ fn of_saves_at_the_same_moment_one_wins_and_every_wording_stays() {
 }
 
 #[test]
+fn a_detour_brings_words_back_while_others_save() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let id = idea();
+    let detours = format!("/v1/ideas/{id}/detours");
+    let words = json!({ "title": "Prices", "body": "Ten a month?" });
+    let key = unique("idk", "detour");
+    let made = http("POST", &detours, true, Some(&key), Some(&words));
+    assert_eq!(made.status, 201, "{}", made.body);
+    let detour = made.json()["id"].as_str().expect("id").to_owned();
+    let listed = get("/v1/ideas").to_string();
+    assert!(!listed.contains(&detour) && listed.contains(&id));
+    let back = |path: &str, body: Value| {
+        let path = format!("/v1/ideas/{detour}/detour{path}");
+        http("POST", &path, true, None, Some(&body))
+    };
+    // Several parts at the same moment: each one that is answered with 200 is on the page.
+    let replies: Vec<Reply> = std::thread::scope(|scope| {
+        let sent: Vec<_> = (0..3)
+            .map(|n| scope.spawn(move || back("/back", json!({ "words": format!("Part {n}.") }))))
+            .collect();
+        sent.into_iter()
+            .map(|reply| reply.join().expect("back"))
+            .collect()
+    });
+    let page = get(&format!("/v1/ideas/{id}"));
+    let page = page["body"].as_str().expect("body");
+    assert!(page.starts_with("It makes apps.\n\n"), "{page}");
+    assert!(replies.iter().any(|reply| reply.status == 200));
+    for (n, reply) in replies.iter().enumerate() {
+        assert!([200, 409].contains(&reply.status), "{}", reply.body);
+        let there = page.matches(&format!("Part {n}.\n")).count();
+        assert_eq!(there, usize::from(reply.status == 200), "{page}");
+    }
+    let swapped = back("", json!({ "state": "main" }));
+    assert_eq!(swapped.status, 200, "{}", swapped.body);
+    assert_eq!(swapped.json()["detours"][0]["id"], id.as_str());
+    assert_eq!(get(&detours)["of"]["id"], detour.as_str());
+}
+
+#[test]
 fn only_a_person_of_the_org_opens_an_idea() {
     let _hub = in_turn();
     if !dev_fixtures() {
@@ -154,16 +197,27 @@ fn only_a_person_of_the_org_opens_an_idea() {
 
 /// Runs `sql` on the hub's local D1 database and answers what wrangler prints.
 fn d1(sql: &str) -> String {
-    let out = std::process::Command::new("wrangler")
-        .args(["d1", "execute", "DB", "--local", "--json", "--persist-to"])
-        .arg(std::env::var("HUB_PERSIST").expect("run it with scripts/hub-test.sh"))
-        .args(["--command", sql])
-        .current_dir(std::env::var("HUB_DIR").expect("run it with scripts/hub-test.sh"))
-        .output()
-        .expect("run wrangler");
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(out.status.success(), "{text}");
-    text
+    // The running hub holds the same SQLite file: a write of its own can make this one find it
+    // locked (SQLITE_BUSY, Dec 29 on main). Wait and try again, a few times.
+    let mut tries = 0;
+    loop {
+        let out = std::process::Command::new("wrangler")
+            .args(["d1", "execute", "DB", "--local", "--json", "--persist-to"])
+            .arg(std::env::var("HUB_PERSIST").expect("run it with scripts/hub-test.sh"))
+            .args(["--command", sql])
+            .current_dir(std::env::var("HUB_DIR").expect("run it with scripts/hub-test.sh"))
+            .output()
+            .expect("run wrangler");
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let all = format!("{text}{}", String::from_utf8_lossy(&out.stderr));
+        tries += 1;
+        if !out.status.success() && all.contains("SQLITE_BUSY") && tries < 8 {
+            std::thread::sleep(std::time::Duration::from_millis(250 * tries));
+            continue;
+        }
+        assert!(out.status.success(), "{all}");
+        return text;
+    }
 }
 
 /// Whether `words` are in any version, talk or audit row.
@@ -292,6 +346,11 @@ struct Visit {
 
 /// What the sketch Worker, on its own address, answers whoever has `path` (IDEA-026).
 fn visit(path: &str) -> Visit {
+    visit_with(path, "")
+}
+
+/// The same with a browser's cookies.
+fn visit_with(path: &str, cookies: &str) -> Visit {
     let base = std::env::var("SKETCH_TEST_URL").expect("SKETCH_TEST_URL");
     let out = std::process::Command::new("curl")
         .args([
@@ -300,6 +359,8 @@ fn visit(path: &str) -> Visit {
             "20",
             "-D",
             "-",
+            "-H",
+            &format!("Cookie: {cookies}"),
             &format!("{base}{path}"),
         ])
         .output()
@@ -395,6 +456,175 @@ fn a_sketch_opens_from_its_link_alone_and_only_while_it_is_on() {
     assert!(!shut.body.contains("Ring"), "{}", shut.body);
     // The links are a person's to turn on.
     assert_eq!(http_as("POST", &link, Some(&token), None, None).status, 401);
+}
+
+/// Somebody new in the dev org, signed in: their session's token.
+fn signed_in(name: &str) -> String {
+    let who = json!({ "role": "member", "display_name": name });
+    let issued = http("POST", "/v1/auth/sessions", true, None, Some(&who));
+    assert_eq!(issued.status, 201, "{}", issued.body);
+    let token = issued.json()["session"]["token"].clone();
+    token.as_str().expect("token").to_owned()
+}
+
+/// IDEA-043, through the Workers it goes through: the hub makes the address, and the sketch Worker lets
+/// one browser in, for as long as its person is signed in.
+#[test]
+fn a_sketch_opens_for_who_is_signed_in_and_not_for_whoever_has_the_address() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let _guard = serial();
+    let id = idea();
+    let (thread, agent) = running_task("sketch-open");
+    d1(&format!(
+        "INSERT INTO idea_threads (thread_id, idea_id, user_id, created_at_ms) \
+         VALUES ('{thread}', '{id}', 'usr_dev', 1)"
+    ));
+    let html = "<!doctype html><body>Ring</body>";
+    let (said, error) = tool(
+        &agent,
+        "idea_save_sketch",
+        json!({ "title": "The bell", "html": html }),
+    );
+    assert!(!error, "{said}");
+    let sketch = get(&format!("/v1/ideas/{id}/sketches"))["sketches"][0]["id"].clone();
+    let sketch = sketch.as_str().expect("id").to_owned();
+    let at = format!("/v1/ideas/{id}/sketches/{sketch}/open");
+    let press = |token: &str| {
+        let body = json!({});
+        let url = http_as("POST", &at, Some(token), None, Some(&body));
+        assert_eq!(url.status, 200, "{}", url.body);
+        let url = url.json()["url"].as_str().expect("url").to_owned();
+        url[url.find("/open/").expect("a ticket")..].to_owned()
+    };
+    // The cookie a browser gets, and where it is sent on.
+    let enter = |path: &str| {
+        let gone_on = visit(path);
+        assert_eq!(gone_on.status, 303, "{}", gone_on.head);
+        let header = |name: &str| {
+            let line = gone_on.head.lines().find_map(|line| {
+                let (is, value) = line.split_once(": ")?;
+                is.eq_ignore_ascii_case(name)
+                    .then(|| value.trim().to_owned())
+            });
+            line.unwrap_or_else(|| panic!("no {name}: {}", gone_on.head))
+        };
+        (header("location"), header("set-cookie"))
+    };
+    let (ann, ben) = (signed_in("Ann"), signed_in("Ben"));
+    let address = press(&ann);
+    let (page, cookie) = enter(&address);
+    assert_eq!(page, format!("/p/{sketch}"));
+    assert!(cookie.contains("HttpOnly") && cookie.contains(&format!("Path={page}")));
+    let of_ann = cookie.split(';').next().expect("a cookie").to_owned();
+    let open = visit_with(&page, &of_ann);
+    assert_eq!(open.status, 200, "{}", open.body);
+    assert!(open.body.contains("Not public. "));
+    assert!(
+        open.head
+            .to_ascii_lowercase()
+            .contains("sandbox allow-scripts")
+    );
+    let secret = of_ann.split_once('=').expect("a value").1;
+    assert!(!open.body.contains(secret), "the page is told its cookie");
+    assert_eq!(visit_with(&format!("{page}/1"), &of_ann).status, 200);
+    assert_eq!(visit_with(&format!("{page}/2"), &of_ann).status, 404);
+
+    // Sent on to a second person, neither address opens: not once more, and not without the cookie.
+    for shut in [visit(&address), visit(&page), visit_with(&page, "a=b")] {
+        assert_eq!(shut.status, 404);
+        assert!(
+            shut.body.contains("Open this from Laelaps"),
+            "{}",
+            shut.body
+        );
+        assert!(!shut.head.to_ascii_lowercase().contains("set-cookie"));
+    }
+    // Ben gets in with a press of their own, and stays in when Ann signs out.
+    let (_, cookie) = enter(&press(&ben));
+    let of_ben = cookie.split(';').next().expect("a cookie").to_owned();
+    let waiting = press(&ann);
+    let out = http_as(
+        "DELETE",
+        "/v1/auth/sessions/current",
+        Some(&ann),
+        None,
+        None,
+    );
+    assert!(out.status < 300, "{} {}", out.status, out.body);
+    assert_eq!(visit_with(&page, &of_ann).status, 404);
+    assert_eq!(visit(&waiting).status, 404);
+    assert_eq!(visit_with(&page, &of_ben).status, 200);
+    // No press without a session, none of an agent's, and no link was turned on by any of it.
+    for token in [None, Some(ann.as_str()), Some(agent.as_str())] {
+        let none = http_as("POST", &at, token, None, Some(&json!({})));
+        assert_eq!(none.status, 401, "{}", none.body);
+    }
+    let all = get(&format!("/v1/ideas/{id}/sketches"));
+    assert_eq!(all["sketches"][0]["link"], Value::Null, "{all}");
+    // The hub knows nothing of what the sketch Worker asks.
+    let inside = "/internal/ideas/sketch-enter/0123456789abcdef0123456789abcdef";
+    assert_eq!(http("POST", inside, true, None, None).status, 404);
+    // Deleted, it is gone for everybody.
+    let gone = http("DELETE", at.trim_end_matches("/open"), true, None, None);
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    assert_eq!(visit_with(&page, &of_ben).status, 404);
+}
+
+/// IDEA-035: what stops a question before anything is made, in the hub's own database. No cloud
+/// computer is started here; `ideas::cloud` runs the rest against a stand-in for one.
+#[test]
+fn a_question_in_the_cloud_needs_a_sign_in_of_ones_own() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let path = format!("/v1/ideas/{}/ask", idea());
+    for (more, code) in [
+        (json!({}), "no_sign_in"),
+        (json!({ "login_from": "ws_someone_elses" }), "not_found"),
+    ] {
+        let mut asked = json!({ "text": "Who is it for?", "machine_id": "cloud" });
+        for (name, value) in more.as_object().expect("an object") {
+            asked[name] = value.clone();
+        }
+        let key = unique("idk", "cloud");
+        let said = http("POST", &path, true, Some(&key), Some(&asked));
+        assert_eq!(said.json()["error"], code, "{}", said.body);
+    }
+    let state = get(&path);
+    assert_eq!(state["cloud"], Value::Null, "{state}");
+    assert_eq!(state["computer"], Value::Null, "{state}");
+    assert_eq!(state["thread_id"], Value::Null, "{state}");
+}
+
+#[test]
+fn a_brief_holds_the_page_it_was_made_of_and_takes_one_task() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let id = idea();
+    let path = format!("/v1/ideas/{id}/builds");
+    let build = || http("POST", &path, true, None, None);
+    let first = build();
+    assert_eq!(first.status, 201, "build: {}", first.body);
+    let first = first.json();
+    assert_eq!(first["number"], 1);
+    assert_eq!(first["files"][0]["name"], "brief-1.md");
+    let words = first["files"][0]["text"].as_str().expect("the brief");
+    assert!(words.contains("It makes apps."), "{words}");
+    assert_eq!(build().json()["number"], 1, "no task has it yet");
+    assert_eq!(save(&id, 1, "It makes more apps.").status, 200);
+    assert_eq!(build().json()["number"], 2, "other words, another brief");
+    assert_eq!(get(&path)["builds"], json!([]), "none has started");
+
+    // A workspace names a brief that is there, or is not made.
+    let named = json!({ "name": "none", "egress": [], "build": { "idea": id, "number": 9 } });
+    let refused = http("POST", "/v1/workspaces", true, None, Some(&named));
+    assert_eq!(refused.status, 404, "{}", refused.body);
 }
 
 #[test]
@@ -720,6 +950,7 @@ fn a_file_of_200_mb_goes_on_after_the_connection_was_cut() {
     assert_eq!(status, 206, "{head}");
     let range = format!("content-range: bytes {from}-{}/{SIZE}", SIZE - 1);
     assert!(head.contains(&range), "{head}");
+    assert_eq!(part.len(), SIZE - from, "all of it from there on");
     assert!(part == bytes[from..], "the same from there on");
 
     // Taken away on its way: nothing of it stays.

@@ -1,24 +1,22 @@
 // The files on an idea's page (standard §7): a voice memo plays where it is, a photo shows small, and
-// anything opens in the browser. Files are added with the button, or dropped on the section. A deleted
-// one goes under "Recently deleted" at the foot, and comes back from there.
+// anything opens in the browser. Files are added with the page's one Add button, or dropped on the page,
+// and those on their way stand at the top of the idea (Underway.tsx).
+// A deleted one goes under "Recently deleted" at the foot, and comes back from there.
 
 import { AudioPlayer, cleanup, effect, Image, openUrl, platform, signal, Text, untracked, View } from "nsh";
 import { Slider } from "nsh/base";
-import { Button, isWide, Meta, Note, SectionLabel } from "../components";
+import { Button, isWide, Meta, SectionLabel } from "../components";
 import { about, clock, fileFailure, type IdeaFile, isRecording, kindOf, listFiles, readTalk, sendingText, soFar, teumiReads, thumbnail, type Upload, uploadsOf } from "../ideaFiles";
-import { ago, whoOf } from "../ideas";
+import { ago, GIVEN_MAX, whoOf } from "../ideas";
 import { hearing, stopHearing } from "../moments";
 import { recording, unsaved } from "../recorder";
 import { deleteFile, deleteFileForGood, type Gone, restoreFile, trashFailure } from "../trash";
-import { type Arriving, dropUpload, pickFiles } from "../uploads";
-import { LostRecording, RecordButton, RecordNote } from "./Recorder";
+import { type Arriving, dropUpload } from "../uploads";
+import { LostRecording } from "./Recorder";
 import { Trash } from "./Trash";
 
 const POLL_MS = 5000;
 const ROW = "min-h-11 flex-row items-center gap-3 py-2";
-
-const WHAT = "A voice memo, a PDF or a photo, up to 500 MB.";
-const hint = () => (platform.idiom === "terminal" ? `${WHAT} Add one in Laelaps in your browser.` : platform.desktop ? `${WHAT} Drop it here, or press Add a file.` : WHAT);
 
 /** A sound that plays here: play, pause, and a line to drag anywhere in it. */
 function Player(props: { file: IdeaFile }) {
@@ -77,7 +75,7 @@ function Player(props: { file: IdeaFile }) {
   return (
     <View class="gap-1">
       <View class="flex-row items-center gap-3">
-        <Button testID={`file-play-${props.file.id}`} size={isWide() ? "sm" : "md"} label={playing() ? "Pause" : "Play"} accessibilityLabel={`${playing() ? "Pause" : "Play"} ${props.file.name}`} disabled={!!recording()} onPress={() => void press()} />
+        <Button testID={`file-play-${props.file.id}`} action="play-file" about={props.file.name} size={isWide() ? "sm" : "md"} label={playing() ? "Pause" : "Play"} accessibilityLabel={`${playing() ? "Pause" : "Play"} ${props.file.name}`} disabled={!!recording()} onPress={() => void press()} />
         <If when={length() > 0}>
           <Slider
             testID={`file-seek-${props.file.id}`}
@@ -116,13 +114,13 @@ function FileRow(props: { file: IdeaFile; onAsk?: () => void; onText?: () => voi
   const buttons = () => (
     <>
       <If when={!!props.onAsk && teumiReads(props.file)}>
-        <Button testID={`file-ask-${props.file.id}`} variant="ghost" size={size()} label="Ask Teumi" accessibilityLabel={`Ask Teumi about ${props.file.name}`} onPress={() => props.onAsk?.()} />
+        <Button testID={`file-ask-${props.file.id}`} action="ask-about-file" about={props.file.name} variant="ghost" size={size()} label="Ask Teumi" accessibilityLabel={`Ask Teumi about ${props.file.name}`} onPress={() => props.onAsk?.()} />
       </If>
       <If when={!!props.onText && isRecording(props.file.mime_type) && !props.file.reading}>
-        <Button testID={`file-text-${props.file.id}`} variant="ghost" size={size()} label="Get its text" accessibilityLabel={`Get the text of ${props.file.name}`} onPress={() => props.onText?.()} />
+        <Button testID={`file-text-${props.file.id}`} action="file-text" about={props.file.name} variant="ghost" size={size()} label="Get its text" accessibilityLabel={`Get the text of ${props.file.name}`} onPress={() => props.onText?.()} />
       </If>
-      <Button testID={`file-open-${props.file.id}`} variant="ghost" size={size()} label="Open" accessibilityLabel={`Open ${props.file.name}`} onPress={() => void openUrl(props.file.url).catch(() => {})} />
-      <Button testID={`file-delete-${props.file.id}`} variant="ghost" size={size()} label="Delete" accessibilityLabel={`Delete ${props.file.name}`} onPress={props.onDelete} />
+      <Button testID={`file-open-${props.file.id}`} action="open-file" about={props.file.name} variant="ghost" size={size()} label="Open" accessibilityLabel={`Open ${props.file.name}`} onPress={() => void openUrl(props.file.url).catch(() => {})} />
+      <Button testID={`file-delete-${props.file.id}`} action="delete-file" about={props.file.name} variant="ghost" size={size()} label="Delete" accessibilityLabel={`Delete ${props.file.name}`} onPress={props.onDelete} />
     </>
   );
   const small = () => platform.idiom !== "terminal" && drawn() && thumbnail(props.file);
@@ -159,10 +157,10 @@ export function Sending(props: { upload: Upload; again: boolean; onAgain: () => 
         <Text class={`text-meta tabular-nums ${props.upload.error ? "text-destructive" : "text-muted-foreground"}`}>{sendingText(props.upload)}</Text>
       </View>
       <If when={props.again}>
-        <Button testID={`again-${props.upload.picked.name}`} size={isWide() ? "sm" : "md"} label="Try again" onPress={props.onAgain} />
+        <Button testID={`again-${props.upload.picked.name}`} action="send-again" about={props.upload.picked.name} size={isWide() ? "sm" : "md"} label="Try again" onPress={props.onAgain} />
       </If>
       <If when={!!props.upload.error || !!props.upload.progress}>
-        <Button testID={`drop-${props.upload.picked.name}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Remove" onPress={props.onDrop} />
+        <Button testID={`drop-${props.upload.picked.name}`} action="stop-sending" about={props.upload.picked.name} variant="ghost" size={isWide() ? "sm" : "md"} label="Remove" onPress={props.onDrop} />
       </If>
     </View>
   );
@@ -179,20 +177,19 @@ function Stopped(props: { file: Arriving; now: number; onDrop: () => void }) {
         <Text class="text-meta text-muted-foreground tabular-nums">{fresh() ? `On its way from another page: ${far()}` : `It stopped at ${far()}. Add the same file again and it goes on from there.`}</Text>
       </View>
       <If when={!fresh()}>
-        <Button testID={`arriving-drop-${props.file.id}`} variant="ghost" size={isWide() ? "sm" : "md"} label="Remove" accessibilityLabel={`Remove ${props.file.name}`} onPress={props.onDrop} />
+        <Button testID={`arriving-drop-${props.file.id}`} action="stop-sending" about={props.file.name} variant="ghost" size={isWide() ? "sm" : "md"} label="Remove" accessibilityLabel={`Remove ${props.file.name}`} onPress={props.onDrop} />
       </If>
     </View>
   );
 }
 
-export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void }) {
+export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void; onPull?: (files: string[]) => void }) {
   const sending = uploadsOf(props.id);
   const { files, reader } = sending;
   const gone = signal<Gone[]>([]);
   const arriving = signal<Arriving[]>([]);
   /** What says how long ago something was heard of goes on with this. */
   const now = signal(Date.now());
-  const over = signal(false);
   const note = signal("");
   let alive = true;
   const read = async () => {
@@ -234,58 +231,33 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
     note.set("");
     try {
       await readTalk(props.id, file.id);
-      note.set(`${file.name} is being turned into text. It will be under Talks.`);
+      note.set(`${file.name} is being turned into text. It will be under Notes and recordings.`);
     } catch (error) {
       note.set(fileFailure(error));
     }
     await read();
   };
-  const pick = async () => {
-    note.set("");
-    try {
-      await sending.add(await pickFiles());
-    } catch {
-      note.set("Adding files is not available here.");
-    }
-  };
-  /** The recordings that go up for their words are shown with the talks (Recordings.tsx). */
-  const list = () => sending.list().filter((u) => !u.talk);
+  /** What Teumi can open, the newest first. */
+  const readable = () => (files() ?? []).filter((f) => teumiReads(f));
   /** Those that this page is not sending itself. A recording has no size yet. */
   const unknown = () => arriving().filter((a) => !files()?.some((f) => f.id === a.id));
   const lost = () => unknown().filter((a) => a.size === null && recording()?.idea !== props.id && unsaved()?.idea !== props.id);
   const elsewhere = () => unknown().filter((a) => a.size !== null && !sending.list().some((u) => u.id === a.id || (!u.id && u.picked.name === a.name)));
+  /** Nothing here, and nothing to say about it: the section takes no room. */
+  const any = () => !!note() || (files()?.length ?? 0) > 0 || lost().length > 0 || elsewhere().length > 0 || gone().length > 0;
   return (
-    <View
-      testID="idea-files"
-      class={`gap-1 border-t border-border pt-5 ${over() ? "bg-raised" : ""}`}
-      onFileDragEnter={() => over.set(true)}
-      onFileDragLeave={() => over.set(false)}
-      onFileDrop={(e) => {
-        over.set(false);
-        if (e.files.length > 0) void sending.add(e.files);
-        else if (e.uris.length > 0) note.set("Use Add a file for that here.");
-      }}
-    >
-      <View class="flex-row items-center gap-2">
-        <SectionLabel class="flex-1">Files</SectionLabel>
-        <If when={platform.idiom !== "terminal"}>
-          <RecordButton id={props.id} />
-          <Button testID="file-add" size={isWide() ? "sm" : "md"} icon="plus" label="Add a file" onPress={() => void pick()} />
-        </If>
-      </View>
-      <If when={note()}>
+    <If when={any()}>
+    <View testID="idea-files" class="gap-1 border-t border-border pt-5">
+      <SectionLabel>Files</SectionLabel>
+      <If when={!!note()}>
         <Meta testID="files-note">{note()}</Meta>
       </If>
-      <RecordNote id={props.id} />
-      <If when={files()?.length === 0 && list().length === 0 && arriving().length === 0}>
-        <Note class="py-2">{hint()}</Note>
+      <If when={!!props.onPull && readable().length > 0}>
+        <Button testID="files-pull" action="pull-out" size={isWide() ? "sm" : "md"} class="my-1 self-start" label={readable().length > GIVEN_MAX ? `Pull out what matters from the newest ${GIVEN_MAX}` : "Pull out what matters"} onPress={() => props.onPull!(readable().slice(0, GIVEN_MAX).map((f) => f.id))} />
       </If>
       <If when={reader() === false && !!files()?.some((f) => isRecording(f.mime_type))}>
-        <Meta testID="files-no-reader">Recordings can't be turned into text yet. Until then, you can paste the text of one under Talks.</Meta>
+        <Meta testID="files-no-reader">Recordings can't be turned into text yet. Until then, you can add the text of one with Add, Paste notes.</Meta>
       </If>
-      <Each of={list()} key={(u) => u.key}>
-        {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => void sending.remove(u())} />}
-      </Each>
       <Each of={lost()} key={(a) => a.id}>
         {(a) => <LostRecording id={props.id} file={a()} now={now()} onChanged={() => void read()} />}
       </Each>
@@ -297,5 +269,6 @@ export function IdeaFiles(props: { id: string; onAsk?: (file: IdeaFile) => void 
       </Each>
       <Trash what="file" gone={gone()} onRestore={(file) => restoreFile(props.id, file)} onDelete={(file) => deleteFileForGood(props.id, file)} onChanged={read} />
     </View>
+    </If>
   );
 }

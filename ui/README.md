@@ -38,6 +38,7 @@ nsh check                                   # type check (from ui/)
 nsh test tests/address.test.ts              # one of the app's own tests (from ui/)
 node --test ui/sw.test.mjs                  # the service worker (from the repo root)
 node --test ui/web-host.test.mjs            # the page's host module (from the repo root)
+node --test ui/worksteps.test.mjs           # the rules for a task's steps and files (from the repo root)
 bash ui/e2e/run.sh                          # tests against a local hub, headless (from the repo root)
 bash ui/e2e/run.sh --target tui             # the same in nsh's terminal host
 bash ui/e2e/run.sh --target web --browser "$(command -v google-chrome)"
@@ -53,8 +54,8 @@ job of `.github/workflows/rust.yml`.
 | Path | What |
 | --- | --- |
 | `App.tsx` | the entry: routes, the shell, sign-in |
-| `screens/` | Home, Session, Approval, Machine, Device (Add a computer), Members, Settings, Customize, Mods, SignIn, NewTask (with `draft` and `signins`), Setup (the first visit, Your computer), Workspaces (the task copies, a copy), Terminal (signing in, a copy's programs), Ideas, Idea, Sketches (the web pages on an idea), Ask (the conversation beside an idea), IdeaFiles, Trash (Recently deleted), Wordings (the earlier ones, what changed, undo) |
-| `components/` | the standard's components: Button, Field, List, Overlay, Shell, Status, Transcript, Type |
+| `screens/` | Home, Session, Approval, Machine, Device (Add a computer), Members, Settings, Customize, Mods, SignIn, TaskBox (the home's box) and NewTask, two views of one form (`draft`, with `signins`), Starting, Files (picked photos and files), Setup (the first visit, Your computer), Workspaces (the task copies, a copy), Context (what is kept per repo, its cards and form), Terminal (signing in, a copy's programs), Ideas, Idea, Sketches (the web pages on an idea), Ask (the conversation beside an idea), IdeaFiles, Trash (Recently deleted), Wordings (the earlier ones, what changed, undo) |
+| `components/` | the standard's components: Button, Field, List, Overlay, Shell, Status, Transcript, Type, Work (a task's steps and files) |
 | `hub.ts` | the hub client (client-api.md): requests, the session, the shapes the screens read |
 | `ideas.ts` | the ideas: their requests, and the words a person has not saved yet, kept on the device |
 | `ideaFiles.ts`, `trash.ts` | the files of an idea; what was deleted and can be brought back |
@@ -62,6 +63,8 @@ job of `.github/workflows/rust.yml`.
 | `store.ts` | shared state: the route, machines and threads |
 | `terminal.ts` | a workspace terminal's output as plain lines (escape sequences applied and dropped, URLs found) and the frames a typed line sends |
 | `transcript.ts` | builds a thread's transcript from its event log (turn-event.md) |
+| `worksteps.ts`, `filekinds.ts` | a task's work cut into steps, and its files sorted into those to read and those that only got the shared change (docs/ux/steps.md; no screen in them) |
+| `workview.ts` | what is open in a task's steps and files: one state for the panel, the page and the conversation's lines |
 | `follow.ts` | follows one task's conversation live, for a panel beside something else |
 | `outbox.ts` | the outbound prompt queue with idempotency keys |
 | `attachments.ts`, `push.ts`, `address.ts`, `status.ts` | files in prompts, Web Push, links into the app, the status vocabulary |

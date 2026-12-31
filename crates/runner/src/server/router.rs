@@ -24,7 +24,7 @@ use super::project::{LastSession, Projects};
 use super::session::{SessionCommands, SessionSink, SessionState};
 use super::signin;
 use super::worktree::Worktree;
-use super::{PermissionMode, Sink, SpawnMode, names, session_dir};
+use super::{PICKS_RECORD, PermissionMode, Sink, SpawnMode, names, session_dir};
 use crate::harness::{self, Found};
 use crate::omp_bridge;
 use crate::qr;
@@ -66,6 +66,8 @@ struct Session {
     worktree: Option<Worktree>,
     /// Where the session runs.
     cwd: PathBuf,
+    /// The agent's last stderr line, masked (Dec 30).
+    stderr: sidecar::acp::stderr::StderrTail,
 }
 
 type Reject = (CommandErrorCode, String);
@@ -395,17 +397,49 @@ impl Router {
             agent,
             workspace,
             permission_mode,
+            parent_thread_id,
+            again,
             ..
         } = &incoming.command
         else {
             return Ok(());
         };
+        // Dec 29: the hub sends a thread's message again after this process started. With no
+        // record of the thread (a computer brought back with only its files), a new session would
+        // start without the conversation; refused, the hub sends it once more with the earlier
+        // turns as a note.
+        if *again
+            && !self.sessions.contains_key(thread_id)
+            && !super::session_dir(&self.ctx.state_dir, thread_id).is_dir()
+        {
+            return Err((
+                CommandErrorCode::UnknownThread,
+                format!("no record of thread {thread_id} on this machine"),
+            ));
+        }
+        // Dec 29: a delegated child shares its parent's workspace; its run must not push the
+        // parent's unfinished work (the pull request flow skips it).
+        if parent_thread_id.is_some() {
+            crate::pulls::mark_child(&self.ctx.state_dir.join("repos"), thread_id);
+        }
         let found = self.find(agent)?;
         self.check_capacity(thread_id)?;
         let mut command = incoming.command.clone();
         if !self.sessions.contains_key(thread_id) {
             let requested = PathBuf::from(&workspace.path);
             if !requested.is_dir() {
+                // Dec 30: its repo could not be cloned. The person is told which and why, and the
+                // task ends with that, not with a missing folder.
+                if let (Some(launch), Command::Dispatch { task_id, .. }) =
+                    (&self.ctx.launch, &incoming.command)
+                    && let Some((message, event)) =
+                        launch.missing_clone(thread_id, task_id, &requested)
+                {
+                    if let Err(error) = self.sink.send_events(&[event]) {
+                        tracing::warn!(%error, "could not report the repo that was not cloned");
+                    }
+                    return Err((CommandErrorCode::Invalid, message));
+                }
                 return Err((
                     CommandErrorCode::Invalid,
                     format!("workspace {} is not a directory", requested.display()),
@@ -473,7 +507,14 @@ impl Router {
         }
         // M4-007b: the launch thread's first prompt starts with the repos' issues.
         if let Some(launch) = &self.ctx.launch {
-            command = launch.seeded(command);
+            let (seeded, failures) = launch.seeded_with_failures(command);
+            command = seeded;
+            // Dec 29: the person is told which repos could not be cloned, not only the agent.
+            if !failures.is_empty()
+                && let Err(error) = self.sink.send_events(&failures)
+            {
+                tracing::warn!(%error, "could not report the repos that were not cloned");
+            }
         }
         self.send(thread_id, incoming, command)
     }
@@ -778,6 +819,10 @@ impl Router {
         // M4-014a: bypassPermissions asks no one, whichever agent runs: the bridge answers its
         // permission requests with their allow option.
         config.auto_approve = mode == PermissionMode::BypassPermissions;
+        // Step 3, piece 32: what a person changes while the session runs stays within the
+        // machine's own mode, and holds after a restart.
+        config.allowed_modes = self.ctx.permission_mode.allows();
+        config.picks_file = Some(session_dir(&self.ctx.state_dir, thread_id).join(PICKS_RECORD));
         config.file_policy = self.ctx.file_policy.clone();
         // M4-014e: in a cloud workspace a yes to an AGENTS.md or CLAUDE.md write is recorded,
         // for the task's commit and the image's commit hook.
@@ -789,7 +834,19 @@ impl Router {
         let mcp_cwd = cwd.clone();
         // The hub's fleet MCP server, with the thread's newest token (M5-014c).
         let fleet = self.fleet_token(thread_id);
-        let hub = signin::http_base(&self.ctx.hub).ok();
+        let hub = match signin::tools_base(crate::host::mode(), &self.ctx.hub) {
+            Ok(hub) => Some(hub),
+            // Not quietly: a session without them can do nothing on the hub, and its agent does not
+            // know why.
+            Err(error) => {
+                tracing::error!(%thread_id, "the session gets no tools of the hub: {error:#}");
+                self.ctx.audit.record(
+                    "session_without_tools",
+                    json!({ "thread_id": thread_id, "reason": "hub_address" }),
+                );
+                None
+            }
+        };
         config.mcp_provider = Some(McpProvider::new(move |_thread, caps| {
             let local = match harness::local_mcp_servers(
                 &home,
@@ -825,9 +882,17 @@ impl Router {
         };
         let spawn_found = found.clone();
         let spawn_cwd = cwd.clone();
-        let bridge = Bridge::spawn_with(
+        // Dec 30: the agent's last stderr line, for the reason a task ends with if it dies.
+        let stderr = sidecar::acp::stderr::StderrTail::default();
+        let spawn_tail = stderr.clone();
+        let bridge = Bridge::connect_with(
             config,
-            move || tokio::process::Command::from(harness::spawn_command(&spawn_found, &spawn_cwd)),
+            Box::new(move || {
+                sidecar::acp::client::Transport::spawn_tailed(
+                    tokio::process::Command::from(harness::spawn_command(&spawn_found, &spawn_cwd)),
+                    &spawn_tail,
+                )
+            }),
             store,
             Arc::new(UlidIds::new()),
             sink,
@@ -853,6 +918,7 @@ impl Router {
                 task,
                 worktree,
                 cwd,
+                stderr,
             },
         );
         self.announce(thread_id);
@@ -876,6 +942,23 @@ impl Router {
         if let Some(error) = &error {
             tracing::warn!(%thread_id, "session stopped: {error}");
         }
+        // The bridge said it ended as its last act, so its task is about to finish. Waiting for
+        // that keeps the checks below from missing it (Dec 29: sorting-visualizer's task waited
+        // for ever because its session's task had not finished yet when this ran). A session
+        // started again under the same id does not finish: the wait gives up on it.
+        if let Some(session) = self.sessions.get_mut(thread_id)
+            && !session.task.is_finished()
+        {
+            let _ = tokio::time::timeout(ENDED_GRACE, &mut session.task).await;
+        }
+        // Dec 30: what the agent last said on stderr, masked, once its stderr has ended.
+        let said = match self.sessions.get(thread_id) {
+            Some(session) if error.is_some() => {
+                session.stderr.settled(STDERR_GRACE).await;
+                session.stderr.last()
+            }
+            _ => None,
+        };
         // Commands handed to the bridge that it never read (its agent did not start, Dec 27):
         // answer each, so the hub ends its task with the reason instead of waiting for ever.
         let unread = self
@@ -895,11 +978,25 @@ impl Router {
                 }),
             );
         }
+        // What the person reads: a plain reason, never the error's text, which can quote the agent.
+        // The page knows the start of these texts (Dec 29); the rest is ours, never the error's.
+        let refused = error
+            .as_deref()
+            .into_iter()
+            .chain(said.as_deref())
+            .any(sidecar::bridge::signin::looks_like_sign_in);
+        let ours = session_ended_reason(
+            session_end_code(error.as_deref()),
+            super::login_missing(&self.ctx.state_dir),
+            refused,
+        );
+        // Our words first; then, where it said something, the agent's own last line, masked.
+        let reason = match &said {
+            Some(said) => format!("{ours} The agent said: {said}"),
+            None => ours.to_owned(),
+        };
         for (seq, key) in unread {
-            let message = format!(
-                "the agent's session ended before it read this: {}",
-                error.as_deref().unwrap_or("it stopped")
-            );
+            let message = format!("the agent's session ended before it read this: {reason}");
             tracing::warn!(%thread_id, %key, "{message}");
             if let Err(error) = self
                 .sink
@@ -914,6 +1011,33 @@ impl Router {
             }
             if seq != 0 {
                 self.commands.processed(seq, &key).await;
+            }
+        }
+        // Dec 29: commands the bridge read and whose run never ended (its agent failed or went
+        // away): each task ends with a plain reason, so the person can send it again. Nothing of
+        // the error itself goes in it, since it can quote the agent.
+        let open = match &error {
+            Some(_) => self
+                .sessions
+                .get(thread_id)
+                .filter(|session| session.task.is_finished())
+                .map(|session| session.state.take_open())
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        for (key, task) in open {
+            let message = format!("the agent's session ended before it answered this: {reason}");
+            tracing::warn!(%thread_id, %task, %key, "{message}");
+            if let Err(error) = self
+                .sink
+                .command_result(CommandFailure {
+                    idempotency_key: key,
+                    code: CommandErrorCode::HarnessMissing,
+                    message,
+                })
+                .await
+            {
+                tracing::warn!(%error, "could not end a task whose session ended");
             }
         }
         // A session started again under the same id is not the one that ended.
@@ -1013,6 +1137,28 @@ fn session_end_code(error: Option<&str>) -> &'static str {
         Some(_) => "other",
     }
 }
+
+/// What the person reads when the session of their message ended before its answer: no text of
+/// the error, which can quote the agent. `login_missing`: the workspace lost the sign-in it was
+/// given and could not copy it again ([`super::login_missing`]), or the agent refused it.
+fn session_ended_reason(code: &str, missing: bool, refused: bool) -> &'static str {
+    use sidecar::bridge::signin::{SIGN_IN_MISSING, SIGN_IN_REFUSED};
+    if missing {
+        SIGN_IN_MISSING
+    } else if refused {
+        SIGN_IN_REFUSED
+    } else if code == "start_timeout" {
+        "the agent did not start in time. Send it again to try once more."
+    } else {
+        "the agent stopped. Send it again to try once more."
+    }
+}
+
+/// How long [`Router::ended`] waits for a dead agent's stderr to end, for its last line.
+const STDERR_GRACE: Duration = Duration::from_millis(500);
+
+/// How long [`Router::ended`] waits for a session's task to finish after its bridge said so.
+const ENDED_GRACE: Duration = Duration::from_secs(2);
 
 async fn released(launch: &mut Option<Launch>) -> Vec<IncomingCommand> {
     match launch {

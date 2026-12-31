@@ -73,6 +73,7 @@ function pair() {
   const asked: (ExportLoginRequest | undefined)[] = [];
   const logins: LoginSource = {
     self: COPY,
+    filesFrom: async () => ({ ok: false, error: { code: "invalid_state", message: "no files" } }),
     exportFrom: async (_name, req) => {
       asked.push(req);
       return source.exportLogin(req ?? {});

@@ -99,7 +99,7 @@ impl<S: ThreadStore> ThreadCore<S> {
         })
     }
 
-    fn stored_links(&self) -> Result<Vec<Link>, ApiError> {
+    pub(super) fn stored_links(&self) -> Result<Vec<Link>, ApiError> {
         match self.store.get_meta(LINKS_KEY)? {
             None | Some(Value::Null) => Ok(Vec::new()),
             Some(value) => serde_json::from_value(value)
@@ -329,7 +329,13 @@ impl<S: ThreadStore> ThreadCore<S> {
             .and_then(Value::as_str)
             .ok_or_else(|| ApiError::invalid_request("parent.subagent_run_id is required"))?;
         let key = format!("delegate:{run}");
-        let reply = self.create_thread(&body.actor, &key, body.create, now_ms)?;
+        let mut create = body.create;
+        create.parent_thread_id = body
+            .parent
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let reply = self.create_thread(&body.actor, &key, create, now_ms)?;
         let mut info = Map::new();
         info.insert("parent".to_owned(), Value::Object(body.parent));
         self.init_thread(&info, now_ms)?;

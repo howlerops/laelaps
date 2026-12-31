@@ -6,7 +6,11 @@
 //! | `GET /v1/github/accounts`             | a member's session: their accounts, the install URL  |
 //! | `DELETE /v1/github/accounts/{id}`     | a member's session: their own account only           |
 //! | `GET /v1/github/repos`                | a member's session: the repos their accounts reach   |
+//! | `POST /v1/github/repos`               | a member's session: a new private repo (`new_repo`)  |
 //! | `GET /v1/github/branches?repo=o/n`    | a member's session: that repo's branches             |
+//! | `GET /v1/github/users/{login}`        | an admin's session: who that is, for an invite       |
+//! | `GET /v1/threads/{id}/pulls`          | a member's session: the task's pull requests (`pulls`) |
+//! | `POST /v1/threads/{id}/pulls/merge`   | a member's session: merges one, as themselves        |
 //!
 //! Config on the A2A Worker: the master key (as the org credentials, `secrets::routes::keyring`),
 //! the GitHub App's client id and secret (`auth::github`, for refreshes and revokes), and the
@@ -27,6 +31,7 @@ use worker::{Env, Fetch, Headers, Method, RequestInit, RequestRedirect};
 
 use super::accounts::{self, AccountsHttp, Call, Linked, OauthClient, SLUG_VAR};
 use super::app::GithubResponse;
+use super::{new_repo, pulls};
 use crate::a2a::forward::DEV_FIXTURES_HEADER;
 use crate::auth::github::{CLIENT_ID_VAR, CLIENT_SECRET_VAR, parse_query};
 use crate::auth::{authenticate, dev_fixtures_enabled};
@@ -44,6 +49,9 @@ pub fn account_routes() -> Router<AppState> {
         .route("/v1/github/accounts/{id}", any(run))
         .route("/v1/github/repos", any(run))
         .route("/v1/github/branches", any(run))
+        .route("/v1/github/users/{login}", any(run))
+        .route("/v1/threads/{thread_id}/pulls", any(run))
+        .route("/v1/threads/{thread_id}/pulls/merge", any(run))
 }
 
 fn now_ms() -> i64 {
@@ -97,13 +105,26 @@ fn header(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// One handler for the four routes (one axum handler keeps the bundle small).
+async fn json_body(body: axum::body::Body) -> Result<Value, ApiError> {
+    let bytes = axum::body::to_bytes(body, 4096).await.ok();
+    bytes
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or_else(|| ApiError::invalid_request("the body is JSON"))
+}
+
+fn no_method(path: &str) -> ApiError {
+    let words = format!("{path} does not take this method");
+    ApiError::new(405, "method_not_allowed", words)
+}
+
+/// One handler for all of them (one axum handler keeps the bundle small).
 #[worker::send]
 async fn run(State(env): State<AppState>, req: Request) -> Response {
     let method = req.method().clone();
     let path = req.uri().path().to_owned();
     let query = parse_query(req.uri().query().unwrap_or(""));
     let headers = req.headers().clone();
+    let body = req.into_body();
     let result = async {
         let database = database(&env)?;
         let db = D1::new(&database);
@@ -136,6 +157,15 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 let url = install_url(&env).await;
                 accounts::list_repos(&linked, &caller, url.as_deref(), now).await
             }
+            (HttpMethod::POST, "/v1/github/repos", _) => {
+                let body = json_body(body).await?;
+                let what = new_repo::Wanted {
+                    owner: body["owner"].as_str().unwrap_or_default(),
+                    title: body["title"].as_str().unwrap_or_default(),
+                };
+                let app = super::app_worker::from_env(&env);
+                new_repo::make(&linked, app.as_ref(), &caller, what, now).await
+            }
             (HttpMethod::GET, "/v1/github/branches", _) => {
                 let repo = query
                     .iter()
@@ -144,11 +174,29 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                     .unwrap_or_default();
                 accounts::branches(&linked, &caller, repo, now).await
             }
-            _ => Err(ApiError::new(
-                405,
-                "method_not_allowed",
-                format!("{path} does not take this method"),
-            )),
+            (HttpMethod::GET, _, _) if let Some(login) = path.strip_prefix("/v1/github/users/") => {
+                accounts::person(&linked, &caller, login, now).await
+            }
+            _ if let Some(rest) = path.strip_prefix("/v1/threads/") => {
+                let (thread_id, what) = rest.split_once('/').unwrap_or_default();
+                match (method.clone(), what) {
+                    (HttpMethod::GET, "pulls") => {
+                        pulls::list(&linked, &caller, thread_id, now).await
+                    }
+                    (HttpMethod::POST, "pulls/merge") => {
+                        let body = json_body(body).await?;
+                        let what = pulls::Merge {
+                            thread_id,
+                            repo: body["repo"].as_str().unwrap_or_default(),
+                            number: body["number"].as_i64().unwrap_or_default(),
+                            head: body["head"].as_str().unwrap_or_default(),
+                        };
+                        pulls::merge(&linked, &caller, what, now).await
+                    }
+                    _ => Err(no_method(&path)),
+                }
+            }
+            _ => Err(no_method(&path)),
         }
     }
     .await;
@@ -179,6 +227,24 @@ impl AccountsHttp for FetchAccounts {
                     .set("x-github-api-version", "2022-11-28")
                     .map_err(other)?;
                 init.with_method(Method::Get);
+                format!("https://api.github.com{path}")
+            }
+            Call::Change {
+                method,
+                path,
+                token,
+                body,
+            } => {
+                for (name, value) in [
+                    ("authorization", format!("Bearer {token}")),
+                    ("accept", "application/vnd.github+json".to_owned()),
+                    ("x-github-api-version", "2022-11-28".to_owned()),
+                    ("content-type", "application/json".to_owned()),
+                ] {
+                    headers.set(name, &value).map_err(other)?;
+                }
+                init.with_method(Method::from(method.to_owned()))
+                    .with_body(Some(JsValue::from_str(&body.to_string())));
                 format!("https://api.github.com{path}")
             }
             Call::Refresh { .. } => {

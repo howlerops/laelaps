@@ -2,7 +2,7 @@
 
 _Rewritten by `scripts/ledger-status.py` on every ledger commit._
 
-done 352/419 (61 dropped) · in-flight M4-001c, M4-008b, M4-008c, M2-003g, UX-001, UX-002, UX-003, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e, M4-001h, M0-011d, M4-014e, M7-017, M1A-018d, M7-018, M4-014f · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
+done 387/458 (61 dropped) · in-flight M4-001c, M4-008b, M4-008c, M2-003g, UX-001, UX-002, UX-003, TALK-004, UX-005, M7-016, UX-004, UX-006, UX-006b, UX-006c, UX-006e, M4-001h, M0-011d, M1A-017c, M1A-017d, M4-014e, M7-017, M1A-018d, M7-018, M7-019, M4-014f · blocked 7 (human: M0-014, M0-020, M2B-020, M6-002, M2-003h, M7-005a) · attempts 179/400
 
 Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M4-004 todo → M1A-010b ✓ → M4-003 ✓ → M6-001 ✓ → M6-001b ✓ → M1A-012 ✓ → M1A-011 todo → M4-008b review → M4-008c review → M4-007b ✓ → M7-012a ✓ → M4-009a ✓ → M4-009b ✓ → M4-009c ✓ → M7-012 todo
 
@@ -14,7 +14,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | P1 | 37 | 37 | 0 |
 | P2 | 81 | 78 | 0 |
 | P3 | 69 | 68 | 1 |
-| P4 | 148 | 110 | 20 |
+| P4 | 187 | 145 | 24 |
 | P5 | 36 | 28 | 0 |
 | P6 | 28 | 14 | 0 |
 | P7 | 8 | 5 | 0 |
@@ -59,6 +59,7 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | UX-001 | worker | client | review | UI rebuild phase 1: the standard's tokens, fonts and components, the two-pane shell and phone home, sign-in |
 | UX-002 | worker | client | review | UI rebuild phase 2: session, approvals, machines, approve a computer, members, settings, keyboard |
 | UX-003 | worker | client | review | UI rebuild phase 3: load and apply the UI profile (hub, cache, local folder), safe mode, reset |
+| TALK-004 | worker | ops | review | The reader on Fly.io: asleep between talks, put live by one workflow |
 | UX-005 | worker | client | review | UI mods on the local hosts: mods/<slot>/<name>.js in a QuickJS sandbox of their own (an nshm in ui/ext), five slots, local only |
 | M7-011 | worker | rust | todo | Workspace image ships omp (Bun) and hc; a sandbox shows up as a Herdr machine via sm connect |
 | M7-012 | worker | client | todo | nsh app: sandbox screens (checkpoint timeline, terminal, files, preview and lifecycle, credentials and egress allowlist); was M4-011a-e |
@@ -70,10 +71,13 @@ Goal **cloud-only** (docs/goals/cloud-only.md): M4-002 ✓ → M1A-010 ✓ → M
 | UX-006e | worker | client | review | The final Laelaps mark: the owner's sitting wolfhound sprite (16 × 16, 8 × 8, 6 × 2 badge) in the sidebar, on the sign-in card, as the web icons and as the terminal badge |
 | M4-001h | worker | rust | in_progress | Existing workspaces move to the newest default image at their next start or wake |
 | M0-011d | worker | rust | in_progress | A message to a woken workspace is never lost silently: the runner answers a message its session never read, an agent start that never answers times out, the workspace stays awake while a message is held, and the hold is traced |
+| M1A-017c | worker | rust | in_progress | Photos and files reach the agent in a cloud workspace: the hub's own attachment links are fetched through hub.internal |
+| M1A-017d | worker | rust | in_progress | A refused push is plain: GitHub's reason (a CI file in words), the task shown as Not pushed, and two agent messages not run together |
 | M4-014e | worker | rust | in_progress | No questions, but a write to AGENTS.md or CLAUDE.md is the person's to allow, and an unapproved change stays out of the task's commit |
 | M7-017 | worker | rust | in_progress | A test-model task: the whole cloud path (start, write, commit, draft PR, sleep, wake, delete) with no model, marked as a test |
 | M1A-018d | worker | rust | in_progress | Teumi 0.1.20 in the image, and the AGENTS.md cases against a real Teumi playing a script |
 | M7-018 | worker | ui | in_progress | A task's page always names its step, with a time limit for each and a way to try again |
+| M7-019 | worker | ui | in_progress | The home's box starts a task by itself, with photos and files; the full form is a button away |
 | M4-014f | worker | rust | in_progress | The credential check's off switch: on by default, the workspace creator can turn it off |
 
 ## P5 open items

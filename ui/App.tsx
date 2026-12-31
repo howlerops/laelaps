@@ -24,27 +24,32 @@ import "./fonts/GeistMono-Regular.woff2";
 import "./fonts/GeistMono-Medium.woff2";
 import { cleanup, computed, effect, lifecycle, mount, platform, signal, UrlScheme, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { onScreen } from "./actions";
 import { AppShell, CommandPalette, isWide, Meta, type PaletteCommand } from "./components";
-import { forgetProfile, loadUi, paletteCommands, runCommand, safeMode, setAppearance, startProfileSync } from "./config/profile";
-import { bindKey, keyOf, loadSidePanel, setSidePanel, sidebarHidden, sidePanel } from "./config/ui";
+import { forgetProfile, loadUi, paletteCommands, runCommand, safeMode, setAppearance, setView, startProfileSync } from "./config/profile";
+import { backFromIdea } from "./detours";
+import { bindKey, focused, keyOf, loadSidePanel, setSidePanel, sidebarHidden, sidePanel } from "./config/ui";
 import { clearSession, hub, load, notice, pageOrigin, session, signOut } from "./hub";
 import { addressTarget } from "./address";
-import { ideasOn, loadIdeas } from "./ideas";
+import { contextOn } from "./context";
+import { ideasOn, loadAskPlace, loadIdeas } from "./ideas";
 import { clearOutbox, startOutbox } from "./outbox";
 import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
-import { computerUnread, go, listError, loadComputer, loaded, machines, machineName, page, refresh, route, setupNeeded, threads, titleOf } from "./store";
+import { computerUnread, go, listed, listError, loadComputer, loaded, machines, machineName, openTask, page, refresh, route, setupNeeded, signinBack, titleOf } from "./store";
 import { ApproveDevice } from "./screens/Device";
-import { loadLastTask, openTask } from "./screens/draft";
+import { launching, loadLastTask, openBox, clearForm } from "./screens/draft";
 import { HomeSidebar, homeUndecided, MainHome, PhoneHome } from "./screens/Home";
 import { Idea } from "./screens/Idea";
 import { Ideas } from "./screens/Ideas";
 import { Machine } from "./screens/Machine";
 import { Members } from "./screens/Members";
+import { Repos } from "./screens/Repos";
 import { Session } from "./screens/Session";
 import { Settings } from "./screens/Settings";
 import { Terminal } from "./screens/Terminal";
 import { NewTask } from "./screens/NewTask";
+import { Context, readAsks } from "./screens/Context";
 import { Starting } from "./screens/Starting";
 import { Computer, Setup } from "./screens/Setup";
 import { WorkspacePage, Workspaces } from "./screens/Workspaces";
@@ -69,8 +74,10 @@ const githubLanding = computed(() => {
   return r.name === "github" ? r.params : "";
 });
 const POLL_MS = 5000;
+/** How often the count of suggestions that wait is read. */
+const ASKS_MS = 60_000;
 
-const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(signOut);
+const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(clearForm).then(signOut);
 
 /** On the web, the screen the page's address names (address.ts). A sign-in token or GitHub's return
  * is used once, so the address is set back to the page's own at once (it leaves the address bar and
@@ -95,6 +102,8 @@ function openAddress(): void {
     go({ name: "thread", id: target.id });
   } else if (target.kind === "members") {
     if (session()) go({ name: "members" });
+  } else if (target.kind === "repos") {
+    if (session()) go({ name: "repos" });
   }
 }
 
@@ -116,9 +125,11 @@ function Page() {
   if (r.name === "thread") return <Session id={r.id} />;
   if (r.name === "machine") return <Machine id={r.id} />;
   if (r.name === "members") return <Members />;
+  if (r.name === "repos") return <Repos />;
   if (r.name === "settings") return <Settings onSignOut={signOutNow} />;
+  if (r.name === "context") return <Context />;
   if (r.name === "ideas") return <Ideas />;
-  if (r.name === "idea") return <Idea id={r.id} fresh={r.fresh} />;
+  if (r.name === "idea") return <Idea id={r.id} fresh={r.fresh} ask={r.ask} />;
   if (r.name === "workspaces") return <Workspaces />;
   if (r.name === "new-workspace") return <NewTask />;
   if (r.name === "starting") return <Starting />;
@@ -136,14 +147,14 @@ function Page() {
 function backOf(): (() => void) | undefined {
   const r = route();
   if (r.name === "home" || r.name === "device") return undefined;
-  if (r.name === "members") return () => go({ name: "settings" });
-  if (r.name === "idea") return () => go({ name: "ideas" });
+  if (r.name === "members" || r.name === "repos") return () => go({ name: "settings" });
+  if (r.name === "idea") return () => go(backFromIdea());
   if (r.name === "workspace") return () => go({ name: "workspaces" });
   if (r.name === "workspaces") return () => go({ name: "computer" });
   if (r.name === "terminal") {
     const id = r.id;
     const back = r.back;
-    if (back) return () => go({ name: back });
+    if (back) return () => go(signinBack(back));
     return () => go({ name: "workspace", id });
   }
   return () => go({ name: "home" });
@@ -151,12 +162,12 @@ function backOf(): (() => void) | undefined {
 
 /** The sessions that need a person, in the sidebar's order; `step` 1 is the next after the open one. */
 function nextNeedingYou(step: 1 | -1): void {
-  const list = threads().filter((t) => threadStatus(t) === "needs_you");
+  const list = listed().filter((t) => threadStatus(t) === "needs_you");
   if (list.length === 0) return;
   const r = route();
-  const at = r.name === "thread" ? list.findIndex((t) => t.thread_id === r.id) : -1;
+  const at = list.findIndex((t) => (r.name === "thread" ? t.thread_id === r.id : r.name === "idea" && !!t.idea?.now && t.idea.id === r.id));
   const next = at < 0 ? (step === 1 ? 0 : list.length - 1) : (at + step + list.length) % list.length;
-  go({ name: "thread", id: list[next].thread_id });
+  openTask(list[next]);
 }
 
 function SignedIn() {
@@ -166,6 +177,9 @@ function SignedIn() {
   void loadIdeas();
   const timer = setInterval(() => void refresh(), POLL_MS);
   cleanup(() => clearInterval(timer));
+  void readAsks();
+  const asksTimer = setInterval(() => void readAsks(), ASKS_MS);
+  cleanup(() => clearInterval(asksTimer));
   const palette = signal(false);
   cleanup(startProfileSync(lifecycle));
   // Bound again whenever the keys change (a profile arrives, the folder is saved).
@@ -182,7 +196,7 @@ function SignedIn() {
   });
   const commands = (): PaletteCommand[] => [
     // Sessions that need you first, then the rest in the hub's order.
-    ...[...threads()]
+    ...listed()
       .sort((a, b) => Number(threadStatus(b) === "needs_you") - Number(threadStatus(a) === "needs_you"))
       .map((t) => ({
       id: `thread:${t.thread_id}`,
@@ -190,9 +204,9 @@ function SignedIn() {
       detail: `${machineName(t.machine_id)} · ${STATUS[threadStatus(t)].label}`,
       keywords: [machineName(t.machine_id), t.workspace ?? "", threadStatus(t) === "needs_you" ? "needs you" : ""].filter(Boolean),
       group: "Tasks",
-      run: () => go({ name: "thread", id: t.thread_id }),
+      run: () => openTask(t),
     })),
-    ...machines().map((m) => ({
+    ...machines().filter((m) => m.mine !== false).map((m) => ({
       id: `machine:${m.machine_id}`,
       label: machineName(m.machine_id),
       keywords: ["machine", "computer"],
@@ -214,15 +228,19 @@ function SignedIn() {
     { id: "needs-you.prev", label: "Previous waiting for you", group: "Actions", shortcut: keyOf("needs-you.prev") || undefined, run: () => nextNeedingYou(-1) },
     { id: "home", label: "Go home", group: "Actions", run: () => go({ name: "home" }) },
     { id: "device", label: "Add a computer", group: "Actions", keywords: ["approve", "laelaps login", "sm login", "code"], run: () => go({ name: "device", code: "" }) },
-    { id: "new-workspace", label: "New task", group: "Actions", keywords: ["cloud", "workspace", "repo", "start"], run: () => openTask("") },
+    { id: "new-workspace", label: "New task", group: "Actions", keywords: ["cloud", "workspace", "repo", "start"], run: openBox },
     { id: "computer", label: "Your computer", group: "Actions", keywords: ["cloud", "sign in", "claude", "chatgpt", "github"], run: () => go({ name: "computer" }) },
     { id: "workspaces", label: "Task copies", group: "Actions", keywords: ["cloud", "sandbox", "workspaces"], run: () => go({ name: "workspaces" }) },
+    ...(contextOn() ? [{ id: "context", label: "Context", group: "Actions", keywords: ["decisions", "plans", "ideas", "knowledge"], run: () => go({ name: "context" }) }] : []),
     ...(ideasOn() ? [{ id: "ideas", label: "Ideas", group: "Actions", keywords: ["page", "talk", "think"], run: () => go({ name: "ideas" }) }] : []),
     { id: "members", label: "Members", group: "Actions", run: () => go({ name: "members" }) },
     { id: "settings", label: "Settings", group: "Actions", run: () => go({ name: "settings" }) },
     { id: "notifications", label: "Notifications", group: "Actions", keywords: ["push"], run: () => go({ name: "settings" }) },
     { id: "sidebar.toggle", label: "Show or hide the sidebar", group: "Actions", shortcut: keyOf("sidebar.toggle") || undefined, run: () => sidebarHidden.set(!sidebarHidden()) },
     { id: "side-panel.toggle", label: sidePanel() ? "Hide the side panel" : "Show the side panel", group: "Actions", keywords: ["steps", "files"], run: () => setSidePanel(!sidePanel()) },
+    focused()
+      ? { id: "view-full", label: "Show everything", group: "Actions", keywords: ["full", "focused", "more", "view"], run: () => void setView("full") }
+      : { id: "view-focused", label: "Show less: ideas first", group: "Actions", keywords: ["focused", "full", "simple", "view"], run: () => void setView("focused") },
     { id: "appearance-dark", label: "Appearance: dark", group: "Actions", keywords: ["theme"], run: () => void setAppearance("dark") },
     { id: "appearance-light", label: "Appearance: light", group: "Actions", keywords: ["theme"], run: () => void setAppearance("light") },
     { id: "appearance-system", label: "Appearance: system", group: "Actions", keywords: ["theme"], run: () => void setAppearance("system") },
@@ -247,7 +265,7 @@ function SignedIn() {
       onSwipeBack={backOf()}
       overlays={
         <>
-          <CommandPalette open={palette()} onClose={() => palette.set(false)} commands={commands()} />
+          <CommandPalette open={palette()} onClose={() => palette.set(false)} commands={palette() ? [...onScreen(false), ...commands(), ...onScreen(true)] : commands()} />
           {() => (device() ? <ApproveDevice code={device()!.code} onClose={() => go(page())} /> : null)}
         </>
       }
@@ -258,13 +276,17 @@ function SignedIn() {
 function App() {
   // The UI profile (cached, or the local folder) applies before the hub answers anything.
   void loadSidePanel();
-  void Promise.all([loadUi(), load(), loadLastTask()]).then(() => {
+  void Promise.all([loadUi(), load(), loadLastTask(), loadAskPlace()]).then(() => {
     openAddress();
     ready.set(true);
   });
   // Queued messages go out every few seconds while any wait; a 401 leaves them for the next sign-in.
   const stopOutbox = startOutbox();
   cleanup(stopOutbox);
+  // A start that waits on its person ends with their session.
+  effect(() => {
+    if (!session()) launching.set(null);
+  });
   const resetting = signal(false);
   return (
     <View class="flex-1 bg-background font-sans text-foreground">

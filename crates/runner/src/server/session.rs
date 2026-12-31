@@ -97,6 +97,27 @@ impl SessionState {
         unread.into_iter().map(|(seq, key, _)| (seq, key)).collect()
     }
 
+    /// The commands the bridge read whose task has not ended, as `(key, task)`, oldest key
+    /// first; their tasks end here. A bridge that dies holding one would leave its task waiting
+    /// for ever: the router answers each instead (Dec 29, sorting-visualizer's wake).
+    pub fn take_open(&self) -> Vec<(String, String)> {
+        let mut inner = self.lock();
+        let mut open: Vec<(String, String)> = inner
+            .key_task
+            .iter()
+            .filter(|(_, task)| inner.tasks.contains(*task))
+            .map(|(key, task)| (key.clone(), task.clone()))
+            .collect();
+        open.sort();
+        for (_, task) in &open {
+            inner.tasks.remove(task);
+        }
+        inner
+            .key_task
+            .retain(|_, task| !open.iter().any(|(_, t)| t == task));
+        open
+    }
+
     /// The bridge refused the command with `key`: the task it would have started never runs.
     fn fail_key(&self, key: &str) {
         let task = self.lock().key_task.get(key).cloned();
@@ -149,7 +170,11 @@ impl CommandSource for SessionCommands {
         self.state.taken(&command.idempotency_key);
         // After the hub restored a checkpoint into the sandbox, the harness hears of it with the
         // thread's next prompt (M1A-012; nothing in local mode).
+        // What the person asked, before any note goes in: a pull request's words (Dec 29).
+        crate::pulls::remember_ask(&command.command);
         crate::checkpoint::sandbox::note_restore(&mut command);
+        // After a wake, what the sleep stopped (Dec 29; nothing unless this runner woke).
+        crate::wake_note::add_note(&mut command);
         Some(command)
     }
 
@@ -158,5 +183,26 @@ impl CommandSource for SessionCommands {
         if seq != 0 {
             let _ = self.processed.send((seq, idempotency_key.to_owned()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SessionState;
+
+    #[test]
+    fn a_command_the_bridge_read_whose_task_never_ended_is_taken_once() {
+        let state = SessionState::default();
+        state.begin("idk_1", "tk_1");
+        state.begin("idk_2", "tk_2");
+        state.taken("idk_1");
+        state.taken("idk_2");
+        state.end_task("tk_1");
+        assert_eq!(
+            state.take_open(),
+            vec![("idk_2".to_owned(), "tk_2".to_owned())]
+        );
+        assert!(!state.active());
+        assert!(state.take_open().is_empty());
     }
 }

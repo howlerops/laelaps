@@ -1,0 +1,23 @@
+# Dec 30: the smallest Worker with a Rust server, built by images/workspace/build.sh to check
+# worker-build, wasm-bindgen and esbuild in the image. Locked to the image's wasm-bindgen.
+[package]
+name = "worker-check"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+# wasm-opt is not in the image (318 MB); without this worker-build downloads it from GitHub.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
+[dependencies]
+worker = "=0.8.7"
+wasm-bindgen = "=0.2.129"
+
+# Its own workspace, not the repository's.
+[workspace]
+
+[profile.release]
+opt-level = "s"

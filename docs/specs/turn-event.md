@@ -127,6 +127,10 @@ that ended with the interrupt), or re-runs a failed turn (reason `retry`).
 
 **`RunFinished`** (scope: run). ACP: `session/prompt` response with `stopReason`
 `end_turn` / `max_tokens` / `max_turn_requests` / `refusal`; or the run pauses on interrupts.
+`stop_reason: needs_person` is not ACP's: the agent stopped itself and waits for the person's word
+(Teumi 0.1.21 and later, when its model goes round in circles; it says so in its last message part and
+ends with `end_turn`). The task is over and the next message goes on, but until then its thread's
+status is `waiting`, not `done`.
 
 | Field     | Type                                                                            | Req | Notes                                                                      |
 | --------- | ------------------------------------------------------------------------------- | --- | -------------------------------------------------------------------------- |
@@ -312,6 +316,9 @@ event. Known names:
   worked (tunnel.md §3.5). `value`: `{task_id, message_id, parts, author}`, as the command had
   them, so the message can be shown about where the agent took it (what the agent said since may
   come first). Said once per message, before the end of the task.
+- `steer_refused` (piece 34): the hub's own word that a `steer` command was refused, or expired
+  before its machine came back. Thread-scoped. `value`: `{task_id, command, code}`, `command` being
+  the command's idempotency key. The message it carried waits for its turn.
 
 ### 4.9 Mapper decisions (settled by M1A-006a, SPEC-001a)
 

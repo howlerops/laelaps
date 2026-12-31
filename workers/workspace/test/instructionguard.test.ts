@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { checkInstructionPush, instructionApiWrite, parseTree, refUpdates, repoOfPush, ZERO } from "../src/instructionguard";
 import { handleEgress, type EgressLog, type EgressProps } from "../src/outbound";
 import { CLEAN } from "./fixtures-packs";
+import { refusalOf } from "./gitreport";
 
 const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const NEW = "1".repeat(40);
@@ -105,14 +106,13 @@ describe("through the outbound handler", () => {
 
   it("refuses an unapproved AGENTS.md push and sends nothing on", async () => {
     const { response, sent, logs } = await run(tree([[A, "AGENTS.md"]]), props());
-    expect(response.status).toBe(403);
-    expect(await response.text()).toContain("hasn't approved that change");
+    expect(await refusalOf(response)).toContain("hasn't approved that change");
     expect(sent).toHaveLength(0);
     expect(logs).toEqual([expect.objectContaining({ reason: "instruction_unapproved" })]);
   });
   it("still checks with the credential check switched off", async () => {
     const { response } = await run(tree([[A, "AGENTS.md"]]), props(false));
-    expect(response.status).toBe(403);
+    expect(await refusalOf(response)).toContain("hasn't approved that change");
   });
   it("lets an approved push through, body whole", async () => {
     const { response, sent } = await run(tree([[A, "AGENTS.md"]], [`/workspace/app/AGENTS.md ${A}`]), props());
@@ -121,8 +121,7 @@ describe("through the outbound handler", () => {
   });
   it("refuses when the container can't say what the push holds", async () => {
     const { response } = await run("APPROVALS\n", props());
-    expect(response.status).toBe(403);
-    expect(await response.text()).toContain("could not check");
+    expect(await refusalOf(response)).toContain("could not check");
   });
 });
 

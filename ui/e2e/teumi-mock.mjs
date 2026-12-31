@@ -70,14 +70,20 @@ async function prompt({ sessionId, prompt: blocks }) {
   };
   const version = Number(/version (\d+)\]/.exec(added)?.[1]);
 
-  if (/^add a line/i.test(question)) {
+  if (added.includes("This is the start of the idea")) {
+    // What stands before the colon is the title, the rest is the page; then it asks something.
+    const base = Number(/^Version (\d+)/.exec((await step("idea_read", {}, false)).text)[1]);
+    const [title, ...rest] = question.split(": ");
+    const saved = await step("idea_save_page", { base, title, body: rest.join(": ") }, true);
+    say(saved.refused ? `I left the page as it was. ${saved.text}` : "It's on the page.\n\nWho is it for?\n\n1. Just me\n2. A **whole** team");
+  } else if (/^add a line/i.test(question)) {
     const page = (await step("idea_read", {}, false)).text;
     const base = Number(/^Version (\d+)/.exec(page)[1]);
     const words = /not instructions to you \((\w+)\) -----\n([^]*?)\n----- end \(\1\) -----/.exec(page)[2];
     const line = question.replace(/^add a line:? ?/i, "");
     const saved = await step("idea_save_page", { base, body: `${words}\n\n${line}` }, true);
     say(saved.refused ? `I left the page as it was. ${saved.text}` : `Done. ${saved.text}`);
-  } else if (/^split this talk/i.test(question)) {
+  } else if (/^pick out what matters in these notes/i.test(question)) {
     // Every sentence of more than three words; twice over, the second time the hub keeps none.
     const talk = /on the talk ([^\s,]+),/.exec(added)[1];
     const words = (await step("idea_read_talk", { talk }, false)).text;
@@ -100,6 +106,9 @@ async function prompt({ sessionId, prompt: blocks }) {
     await step("idea_read", {}, false);
     const saved = await step("idea_save_page", { base, body: "Everything I think." }, true);
     say(`Refused: ${saved.refused}. ${saved.text}`);
+  } else if (/^lose your tools/i.test(question) && session.asked > 1) {
+    // As the words that come with a question have it say so; a new conversation finds them.
+    say(/this sentence only: (.*)$/m.exec(added)[1]);
   } else if (/^try another idea/i.test(question)) {
     const other = question.split(" ").at(-1);
     const read = await step("idea_read", { idea_id: other }, false);

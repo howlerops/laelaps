@@ -4,7 +4,8 @@
 # when the image started, its agents run (`sm`, `teumi`, `claude --version`), its commit check
 # refuses a made-up token, the outbound handler refuses a push with one and lets a clean push on
 # (M4-014d), curl reaches
-# api.anthropic.com over HTTPS and over the plain-HTTP leg, and Teumi reaches it over that leg.
+# api.anthropic.com over HTTPS and over the plain-HTTP leg, Teumi reaches it over that leg, and the
+# hub's tools answer at hub.internal.
 # A placeholder key is used, so "reaches" means Anthropic's own 401. With WAKE_JSON (wake-probe.sh),
 # also that a workspace on the image sleeps, wakes and gets its files back (M0-011c). Prints what failed.
 set -euo pipefail
@@ -29,6 +30,7 @@ check "a commit that adds a credential is refused in the workspace" "$(case_out 
 check "a commit that changes AGENTS.md without a yes is refused" "$(case_out instruction_check) | test(\"changes AGENTS.md\")"
 check "a push that carries a credential is refused before it leaves" "$(case_out push_check) | test(\"Laelaps refused this push\")"
 check "a clean push goes on to GitHub" "$(case_out push_clean) | test(\"^(401|403|404)\")"
+check "the hub's tools can be reached from the workspace" "$(case_out hub_tools) | test(\"\\n401\")"
 # M0-011c: the wake probe's JSON (WAKE_JSON), when given: a sleep then a runner-mode wake.
 if [[ -n "${WAKE_JSON:-}" ]]; then
   wake=$(cat "$WAKE_JSON")
@@ -38,6 +40,7 @@ if [[ -n "${WAKE_JSON:-}" ]]; then
   wcheck "a workspace on the image goes to sleep" '.steps[] | select(.step == "asleep") | .answer.asleep == true'
   wcheck "it wakes, with every sleep folder restored" '.steps[] | select(.step == "wake") | .status == 200'
   wcheck "its files come back after the wake" '.steps[] | select(.step == "files_back") | (.answer.stdout // "") | test("hello")'
-  if [[ $fail -ne 0 ]]; then jq -c '.steps[] | select(.step == "wake" or .step == "status") | .answer' <<<"$wake" | head -c 3000; echo; fi
+  wcheck "a full copy of it starts with its files (M4-013a)" '[.steps[] | select(.step == "fork_files") | (.answer.stdout // "") | test("hello")] | any'
+  if [[ $fail -ne 0 ]]; then jq -c '.steps[] | select(.step == "wake" or .step == "status" or .step == "fork_start" or .step == "fork_files") | .answer' <<<"$wake" | head -c 3000; echo; fi
 fi
 exit "$fail"

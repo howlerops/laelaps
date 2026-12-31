@@ -26,6 +26,8 @@ export type Step = {
   /** What the line says when late. */
   lateText?: string;
   retry?: Retry;
+  /** Past the limit, its sign-in is worth a look: the line offers the page it is on. */
+  signin?: boolean;
 };
 
 export const LIMITS: Record<StepKey, number | null> = {
@@ -48,6 +50,10 @@ export type StepInput = {
   inCloud: boolean;
   /** The workspace's run_state, for cloud work. */
   runState?: string | null;
+  /** When "Wake it again" was last pressed and taken, for cloud work: it has the usual time from then. */
+  wokenAt?: number;
+  /** Its cloud copy was archived: nothing can run there any more. */
+  gone?: boolean;
   /** The runner's computer is online. */
   online: boolean;
   agent: string;
@@ -78,26 +84,34 @@ export function currentStep(input: StepInput): Step | null {
   const t = input.transcript;
   const task = t.task;
   if (!task) return null;
+  // Late from the start: no wait helps.
+  if (input.gone)
+    return step(input, "connecting", "Its copy is gone", time(t.items.filter((item) => item.kind === "user").at(-1)?.at, input.now), {
+      late: true,
+      lateText: "It was removed, so this can't go on there. Stop it, then start the task again in a new copy.",
+      retry: "stop",
+    });
   const agent = input.agent || "the agent";
   const items = t.items.filter((item) => item.taskId === task);
   const asked = items.find((item) => item.kind === "user");
   const run = items.filter((item) => item.kind === "run").at(-1);
   const lastAt = time(t.lastAt, input.now);
   if (!run) {
-    const since = time(asked?.at, lastAt);
-    if (input.inCloud && input.runState && input.runState !== "running")
+    const since = Math.max(time(asked?.at, lastAt), input.wokenAt ?? 0);
+    // A copy that sleeps has the run state `running` too: it is its computer that is away.
+    if (input.inCloud && (!input.online || (input.runState && input.runState !== "running")))
       return step(input, "waking", "Waking this task's copy", since, {
-        lateText: "Its copy hasn't woken up after a minute.",
+        lateText: "Its copy hasn't woken up yet.",
         retry: "wake",
       });
     if (!input.online)
       return step(input, "connecting", "Connecting to it", since, {
-        lateText: input.inCloud ? "Its copy is up but hasn't connected yet." : "Its computer isn't connected.",
-        retry: input.inCloud ? "wake" : undefined,
+        lateText: "Its computer isn't connected.",
       });
     return step(input, "starting", `Starting ${agent}`, since, {
-      lateText: `${agent[0]!.toUpperCase()}${agent.slice(1)} hasn't started after a minute and a half.`,
+      lateText: `${agent[0]!.toUpperCase()}${agent.slice(1)} hasn't started yet. ${input.inCloud ? "Its sign-in may be missing or over. Stop the task, check the sign-in, then send your message again." : "Check on that computer that it is signed in, or stop the task and send your message again."}`,
       retry: "stop",
+      signin: input.inCloud,
     });
   }
   if (run.status !== "running") return null;

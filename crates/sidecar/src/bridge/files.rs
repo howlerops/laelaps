@@ -4,7 +4,7 @@
 //! fetches each one and turns it into ACP content:
 //!
 //! - an image (`image/png`, `image/jpeg`, `image/gif`, `image/webp`) becomes an ACP `image`
-//!   block with the bytes base64-encoded, once its magic bytes match the declared type
+//!   block with the bytes base64-encoded, by the type its magic bytes say
 //!   ([`AttachmentError::ImageMismatch`] otherwise), and made smaller when agents take none so
 //!   large ([`readable::fit`]);
 //! - any other file is written to `<workspace>/.sm/attachments/<sanitized name>` and the
@@ -56,6 +56,12 @@ pub const DEFAULT_MAX_BYTES: u64 = 20 * 1024 * 1024;
 /// The workspace directory non-image attachments are written to.
 pub const ATTACHMENT_DIR: &str = ".sm/attachments";
 
+/// What `.sm/.gitignore` holds (written beside the attachments): everything in `.sm/` stays out of
+/// git, so a file someone attached is never committed, pushed or put in a pull request, whoever
+/// commits (the pull request step's `git add -A`, or the agent itself).
+pub const SM_GITIGNORE: &str =
+    "# Laelaps keeps attached files here. They are never committed.\n*\n";
+
 /// The `RunError` code of a failed attachment.
 pub const ATTACHMENT_CODE: &str = "attachment";
 
@@ -93,6 +99,14 @@ pub struct FilePolicy {
     /// `repo::GithubIssues`). [`FilePolicy::default`] takes it from `SSL_CERT_FILE`; a path that
     /// does not exist adds nothing.
     pub ca_file: Option<PathBuf>,
+    /// A cloud workspace's own way to the hub (`http://hub.internal`, M1A-016). Its sandbox has
+    /// no open internet, and its names resolve to private addresses, so the hub's public
+    /// attachment links can never be fetched there (Dec 27 live test: "host resolves to a
+    /// non-public address"). With this set, a link in the hub's own attachment form
+    /// (`/v1/attachments/{org}/{id}?exp&sig`) is fetched from this base instead: only that path,
+    /// still checked by the hub's signature and by the size and SHA-256 checks here. Every
+    /// other link keeps the https and public-address rules. `None` everywhere but a sandbox.
+    pub hub_attachments: Option<Url>,
 }
 
 impl Default for FilePolicy {
@@ -103,6 +117,7 @@ impl Default for FilePolicy {
             insecure_loopback_for_tests: false,
             resolver: None,
             ca_file: std::env::var_os("SSL_CERT_FILE").map(PathBuf::from),
+            hub_attachments: None,
         }
     }
 }
@@ -118,6 +133,7 @@ impl std::fmt::Debug for FilePolicy {
             )
             .field("resolver", &self.resolver.is_some())
             .field("ca_file", &self.ca_file)
+            .field("hub_attachments", &self.hub_attachments)
             .finish()
     }
 }
@@ -240,12 +256,13 @@ async fn file_block(
         });
     }
     if let Some(image) = image_mime(mime_type) {
-        // The declared type is what the harness is told; the bytes must agree with it.
-        if !has_image_magic(image, &bytes) {
+        // What the harness is told is what the bytes are: a phone or a chat app can call a JPEG a PNG.
+        let is = |mime: &&str| has_image_magic(mime, &bytes);
+        let Some(image) = [image].into_iter().chain(IMAGE_TYPES).find(is) else {
             return Err(AttachmentError::ImageMismatch {
                 name: name.to_owned(),
             });
-        }
+        };
         let (image, bytes) = readable::fit(image, bytes).await;
         return Ok(json!({
             "type": "image",
@@ -274,17 +291,14 @@ fn is_pdf(mime_type: &str, bytes: &[u8]) -> bool {
     mime.eq_ignore_ascii_case("application/pdf") || bytes.starts_with(b"%PDF-")
 }
 
+/// The image types that ACP image blocks carry.
+const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
 /// The canonical image MIME type, if `mime_type` names one of the four image types ACP
 /// image blocks carry. Parameters (`; charset=…`) and case are ignored.
 pub fn image_mime(mime_type: &str) -> Option<&'static str> {
     let essence = mime_type.split(';').next()?.trim().to_ascii_lowercase();
-    match essence.as_str() {
-        "image/png" => Some("image/png"),
-        "image/jpeg" => Some("image/jpeg"),
-        "image/gif" => Some("image/gif"),
-        "image/webp" => Some("image/webp"),
-        _ => None,
-    }
+    IMAGE_TYPES.into_iter().find(|mime| *mime == essence)
 }
 
 /// Whether `bytes` start with the magic number of the image type `mime` (one of the four
@@ -316,6 +330,24 @@ pub async fn fetch(name: &str, url: &str, policy: &FilePolicy) -> Result<Vec<u8>
         name: name.to_owned(),
     };
     let parsed = Url::parse(url).map_err(|_| invalid())?;
+    if let Some(internal) = policy
+        .hub_attachments
+        .as_ref()
+        .and_then(|base| hub_attachment_url(&parsed, base))
+    {
+        // The hub's own link, through the workspace's own way to the hub: no lookup and no
+        // proxy, and no redirect, so it cannot lead anywhere else.
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(policy.timeout)
+            .build()
+            .map_err(|error| AttachmentError::Download {
+                name: name.to_owned(),
+                message: error.without_url().to_string(),
+            })?;
+        return download(name, &client, internal, policy).await;
+    }
     match parsed.scheme() {
         "https" => {}
         "http" if policy.insecure_loopback_for_tests => {}
@@ -383,12 +415,53 @@ pub async fn fetch(name: &str, url: &str, policy: &FilePolicy) -> Result<Vec<u8>
         name: name.to_owned(),
         message: error.without_url().to_string(),
     })?;
+    download(name, &client, parsed, policy).await
+}
 
+/// The hub's own link to a file, moved onto `base`: an attachment's
+/// (`https://<hub>/v1/attachments/{org}/{id}?exp=..&sig=..`, as `hub::attachments` signs it) or that of
+/// a file on an idea (`/v1/ideas/{idea}/files/{file}/content`, as `hub::ideas::files` does). `None` for
+/// any other link.
+pub fn hub_attachment_url(url: &Url, base: &Url) -> Option<Url> {
+    if url.scheme() != "https" || url.fragment().is_some() {
+        return None;
+    }
+    let segments: Vec<&str> = url.path_segments()?.collect();
+    let (one, two) = match segments.as_slice() {
+        ["v1", "attachments", org, id] => (org, id),
+        ["v1", "ideas", idea, "files", file, "content"] => (idea, file),
+        _ => return None,
+    };
+    let id_like = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 128
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    if !id_like(one) || !id_like(two) {
+        return None;
+    }
+    let keys: Vec<String> = url.query_pairs().map(|(key, _)| key.into_owned()).collect();
+    if keys.len() != 2 || !keys.iter().any(|k| k == "exp") || !keys.iter().any(|k| k == "sig") {
+        return None;
+    }
+    let mut moved = base.join(url.path()).ok()?;
+    moved.set_query(url.query());
+    Some(moved)
+}
+
+/// GETs `url` with `client`: a success status and at most `policy.max_bytes` of body.
+async fn download(
+    name: &str,
+    client: &reqwest::Client,
+    url: Url,
+    policy: &FilePolicy,
+) -> Result<Vec<u8>, AttachmentError> {
     let download = |error: reqwest::Error| AttachmentError::Download {
         name: name.to_owned(),
         message: error.without_url().to_string(),
     };
-    let mut response = client.get(parsed.clone()).send().await.map_err(download)?;
+    let mut response = client.get(url).send().await.map_err(download)?;
     let status = response.status();
     if !status.is_success() {
         return Err(AttachmentError::Status {
@@ -514,6 +587,12 @@ async fn store(name: &str, bytes: &[u8], workspace: &Workspace) -> Result<String
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|error| store_error(error.to_string()))?;
+    // Before the file is there: `.sm/` is ignored by git, so nothing attached gets committed.
+    if let Some(sm) = dir.parent() {
+        keep_out_of_git(sm)
+            .await
+            .map_err(|error| store_error(error.to_string()))?;
+    }
 
     let base = sanitize_name(name);
     let (stem, extension) = split_extension(&base);
@@ -544,6 +623,23 @@ async fn store(name: &str, bytes: &[u8], workspace: &Workspace) -> Result<String
         }
     }
     Err(store_error("too many files with this name".to_owned()))
+}
+
+/// Writes [`SM_GITIGNORE`] as `sm/.gitignore` unless one is there.
+pub async fn keep_out_of_git(sm: &Path) -> io::Result<()> {
+    let opened = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(sm.join(".gitignore"))
+        .await;
+    match opened {
+        Ok(mut file) => {
+            file.write_all(SM_GITIGNORE.as_bytes()).await?;
+            file.flush().await
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// A file name that is safe to create inside the attachments directory: the last path

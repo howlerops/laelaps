@@ -1,0 +1,10 @@
+[package]
+name = "shared-text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "One text that several people write at once: changes, and how two made at the same time go together (IDEA-044)."
+
+[dependencies]
+serde_json.workspace = true

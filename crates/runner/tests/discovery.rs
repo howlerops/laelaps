@@ -227,7 +227,7 @@ fn capabilities_match_the_hello_in_tunnel_spec() {
             "harnesses": ["claude", "opencode"],
             "max_sessions": 32,
             "spawn": ["same_dir", "worktree"],
-            "features": ["workspace_here", "reads_files", "steers"]
+            "features": ["workspace_here", "reads_files", "steers", "child_dispatch", "picks", "dispatch_again"]
         })
     );
 }
@@ -793,6 +793,34 @@ fn in_a_sandbox_the_harness_runs_as_the_harness_user_without_the_machine_credent
             .any(|(k, v)| k.to_str() == Some(MACHINE_CREDENTIAL_ENV) && v.is_none())
     );
 
+    // What it installs goes to the kept tools folder, whose bin/ is first on its PATH (M4-012a).
+    assert_eq!(
+        &args[6..8],
+        [
+            "/usr/bin/env".to_owned(),
+            format!("PATH={}", harness::HARNESS_PATH)
+        ]
+    );
+    assert!(
+        harness::HARNESS_PATH
+            .split(':')
+            .next()
+            .is_some_and(|first| first == format!("{}/bin", harness::HARNESS_KEPT_TOOLS_DIR))
+    );
+    for (name, value) in harness::HARNESS_TOOLS_ENV {
+        assert!(
+            cmd.get_envs()
+                .any(|(k, v)| k.to_str() == Some(*name)
+                    && v.and_then(|v| v.to_str()) == Some(*value)),
+            "{name}"
+        );
+    }
+    assert!(
+        harness::HARNESS_TOOLS_ENV
+            .iter()
+            .any(|(k, v)| *k == "NPM_CONFIG_PREFIX" && *v == harness::HARNESS_KEPT_TOOLS_DIR)
+    );
+
     // A driven harness never reads the person's own Claude sign-in (M4-008b).
     assert!(
         cmd.get_envs()
@@ -803,6 +831,12 @@ fn in_a_sandbox_the_harness_runs_as_the_harness_user_without_the_machine_credent
 
     let local = harness::spawn_command_in(HostMode::Local, &found, cwd);
     assert_eq!(local.get_program(), "/usr/local/bin/omp");
+    // Nor are the person's own tools moved on their own machine.
+    assert!(
+        !local
+            .get_envs()
+            .any(|(k, _)| k.to_str() == Some("NPM_CONFIG_PREFIX"))
+    );
     // On the person's own machine nothing is redirected: their logins are theirs to use there.
     assert!(
         !local
@@ -849,11 +883,19 @@ fn claude_code_runs_through_the_runner_on_the_owners_config_dir() {
         &args[..6],
         strings(&["-n", "-E", "-H", "-u", HARNESS_USER, "--"])
     );
+    // The harness user's PATH, with the kept tools first (M4-012a), past sudo's secure_path.
+    assert_eq!(
+        &args[6..8],
+        [
+            "/usr/bin/env".to_owned(),
+            format!("PATH={}", harness::HARNESS_PATH)
+        ]
+    );
     // This program, as the ACP adapter for the unmodified binary.
     let sm = std::env::current_exe().unwrap();
-    assert_eq!(args[6], sm.to_string_lossy());
+    assert_eq!(args[8], sm.to_string_lossy());
     assert_eq!(
-        &args[7..],
+        &args[9..],
         strings(&["claude-acp", "--claude", "/usr/local/bin/claude"])
     );
     let env: Vec<(String, Option<String>)> = cmd
@@ -908,7 +950,12 @@ fn teumi_is_found_as_its_native_acp_mode() {
                     "--allow",
                     "mcp__fleet__idea_read",
                     "--allow",
-                    "mcp__fleet__idea_read_talk"
+                    "mcp__fleet__idea_read_talk",
+                    "--allow",
+                    "mcp__fleet__idea_read_sketch",
+                    // The live check is hub/tests/context_teumi.rs.
+                    "--allow",
+                    "mcp__fleet__context_search"
                 ])
             ),
         ]
@@ -925,6 +972,52 @@ fn env_changes(cmd: &Command) -> Vec<(String, Option<String>)> {
             )
         })
         .collect()
+}
+
+#[test]
+fn teumi_hears_that_the_cloud_filters_its_network_and_nowhere_else() {
+    use runner::host::HostMode;
+    let teumi = Found {
+        harness: "teumi",
+        program: PathBuf::from("/usr/local/bin/teumi"),
+        args: strings(&["acp"]),
+    };
+    let set = (
+        harness::TEUMI_EGRESS_FILTERED_ENV.to_owned(),
+        Some("1".to_owned()),
+    );
+    let cloud = env_changes(&harness::spawn_command_in(
+        HostMode::Sandbox,
+        &teumi,
+        Path::new("/workspace"),
+    ));
+    assert!(cloud.contains(&set), "{cloud:?}");
+    let own = env_changes(&harness::spawn_command_in(
+        HostMode::Local,
+        &teumi,
+        Path::new("/tmp"),
+    ));
+    assert!(
+        !own.iter()
+            .any(|(k, _)| k == harness::TEUMI_EGRESS_FILTERED_ENV),
+        "{own:?}"
+    );
+    let omp = Found {
+        harness: "omp",
+        program: PathBuf::from("/usr/local/bin/omp"),
+        args: strings(&["acp"]),
+    };
+    let other = env_changes(&harness::spawn_command_in(
+        HostMode::Sandbox,
+        &omp,
+        Path::new("/workspace"),
+    ));
+    assert!(
+        !other
+            .iter()
+            .any(|(k, _)| k == harness::TEUMI_EGRESS_FILTERED_ENV),
+        "{other:?}"
+    );
 }
 
 #[test]
@@ -1302,4 +1395,38 @@ fn a_test_model_workspace_runs_teumi_on_its_test_model_with_no_sign_in_wrapper()
         .last()
         .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
     assert_eq!(provider.as_deref(), Some("mock"));
+}
+
+#[test]
+fn teumi_in_a_cloud_workspace_starts_under_the_token_limit_and_nowhere_else() {
+    use runner::host::HostMode;
+    let args = |harness: &'static str, mode: HostMode| -> Vec<String> {
+        let found = Found {
+            harness,
+            program: PathBuf::from(format!("/usr/local/bin/{harness}")),
+            args: strings(&["acp"]),
+        };
+        harness::spawn_command_in(mode, &found, Path::new("/workspace"))
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    };
+    let cloud = args("teumi", HostMode::Sandbox);
+    let at = cloud
+        .iter()
+        .position(|a| a == "teumi-limit")
+        .unwrap_or_else(|| panic!("{cloud:?}"));
+    assert_eq!(cloud[at + 1], "--");
+    // Teumi itself comes after it, through `sm claude-plan` where the workspace has a sign-in.
+    assert!(
+        cloud[at + 2..].iter().any(|a| a == "/usr/local/bin/teumi"),
+        "{cloud:?}"
+    );
+    for (harness, mode) in [("teumi", HostMode::Local), ("omp", HostMode::Sandbox)] {
+        let other = args(harness, mode);
+        assert!(
+            !other.iter().any(|a| a == "teumi-limit"),
+            "{harness}: {other:?}"
+        );
+    }
 }

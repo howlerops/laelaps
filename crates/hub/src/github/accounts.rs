@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 
 use crate::audit::{self, Event};
 use crate::auth::Principal;
-use crate::auth::github::{Grant, parse_grant, pct_encode};
+use crate::auth::github::{Grant, parse_grant, parse_user, pct_encode};
 use crate::auth::token::new_id;
 use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::github::app::GithubResponse;
@@ -58,7 +58,7 @@ fn db_failure(error: DbError) -> ApiError {
     ApiError::internal(format!("github accounts: {error}"))
 }
 
-fn upstream(message: impl Into<String>) -> ApiError {
+pub(super) fn upstream(message: impl Into<String>) -> ApiError {
     ApiError::new(502, "upstream_error", message)
 }
 
@@ -113,6 +113,14 @@ impl OauthClient {
 pub enum Call<'a> {
     /// `GET https://api.github.com{path}` with the person's access token.
     Get { path: &'a str, token: &'a str },
+    /// `{method} https://api.github.com{path}` with the person's access token and a JSON body
+    /// (`pulls`, APP-005).
+    Change {
+        method: &'static str,
+        path: &'a str,
+        token: &'a str,
+        body: &'a Value,
+    },
     /// `POST https://github.com/login/oauth/access_token` (form [`Call::refresh_form`],
     /// `Accept: application/json`).
     Refresh {
@@ -131,6 +139,11 @@ impl fmt::Debug for Call<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Get { path, .. } => f.debug_struct("Get").field("path", path).finish(),
+            Self::Change { method, path, .. } => f
+                .debug_struct("Change")
+                .field("method", method)
+                .field("path", path)
+                .finish(),
             Self::Refresh { client, .. } => {
                 f.debug_struct("Refresh").field("client", client).finish()
             }
@@ -618,10 +631,21 @@ impl<D: Db, H: AccountsHttp> Linked<'_, D, H> {
 
     /// `GET path` as `account`, with a fresh token; `None` when the account has none (it then
     /// needs a reconnect). A `401` forgets the tokens.
-    async fn get(
+    pub(super) async fn get(
         &self,
         account: &Account,
         path: &str,
+        now_ms: i64,
+    ) -> Result<Option<GithubResponse>, ApiError> {
+        self.call(account, ("GET", path, &Value::Null), now_ms)
+            .await
+    }
+
+    /// [`Linked::get`], for any method: `(method, path, JSON body)`.
+    pub(super) async fn call(
+        &self,
+        account: &Account,
+        (method, path, body): (&'static str, &str, &Value),
         now_ms: i64,
     ) -> Result<Option<GithubResponse>, ApiError> {
         let token = match self.token(account, now_ms).await? {
@@ -631,9 +655,18 @@ impl<D: Db, H: AccountsHttp> Linked<'_, D, H> {
         };
         let answer = self
             .http
-            .send(Call::Get {
-                path,
-                token: &token,
+            .send(if method == "GET" {
+                Call::Get {
+                    path,
+                    token: &token,
+                }
+            } else {
+                Call::Change {
+                    method,
+                    path,
+                    token: &token,
+                    body,
+                }
             })
             .await
             .map_err(|_| upstream("GitHub could not be reached"))?;
@@ -724,6 +757,41 @@ pub async fn list_accounts(
     }))
 }
 
+/// `GET /v1/github/users/{login}` (admin): `{id, login, name}` of the account GitHub has by that
+/// login now, for an invite: the inviter sees whom they are about to let in, and the invite keeps
+/// the id. Asked as the caller's own connected account; `404` when GitHub has no such person,
+/// `409 no_account` when the caller has no account to ask with.
+pub async fn person<D: Db, H: AccountsHttp>(
+    linked: &Linked<'_, D, H>,
+    caller: &Principal,
+    login: &str,
+    now_ms: i64,
+) -> Result<Value, ApiError> {
+    caller.require(Role::Admin)?;
+    if !crate::members::is_valid_login(login) {
+        return Err(ApiError::invalid_request("that is not a GitHub login"));
+    }
+    for account in accounts_of(linked.db, &caller.user_id).await? {
+        let path = format!("/users/{login}");
+        let Some(answer) = linked.get(&account, &path, now_ms).await? else {
+            continue;
+        };
+        return match answer.status {
+            200 if answer.body["type"] == "User" => {
+                let user = parse_user(&answer)?;
+                Ok(json!({ "id": user.id, "login": user.login, "name": user.name }))
+            }
+            200 | 404 => Err(ApiError::not_found("GitHub has no person by that login")),
+            _ => Err(upstream("GitHub did not answer")),
+        };
+    }
+    Err(ApiError::new(
+        409,
+        "no_account",
+        "connect your GitHub account in Settings to look people up",
+    ))
+}
+
 /// `DELETE /v1/github/accounts/{id}` (the person's own rows only): revokes the token at GitHub
 /// (a failure there is ignored) and drops the row. Audited.
 pub async fn delete_account<D: Db, H: AccountsHttp>(
@@ -807,6 +875,8 @@ struct Installation {
     owner: String,
     owner_type: String,
     selection: String,
+    /// Whether the app may make a repo there (`new_repo`).
+    can_create: bool,
 }
 
 fn installation_of(entry: &Value) -> Option<Installation> {
@@ -829,6 +899,9 @@ fn installation_of(entry: &Value) -> Option<Installation> {
             .and_then(Value::as_str)
             .unwrap_or("selected")
             .to_owned(),
+        // An app makes repos in organizations alone.
+        can_create: account.get("type").and_then(Value::as_str) == Some("Organization")
+            && entry.pointer("/permissions/repository_creation") == Some(&json!("write")),
     })
 }
 
@@ -988,6 +1061,7 @@ pub async fn list_repos<D: Db, H: AccountsHttp>(
                 "owner": i.owner,
                 "owner_type": i.owner_type,
                 "repository_selection": i.selection,
+                "can_create": i.can_create,
                 "manage_url": manage_url(&i.owner, &i.owner_type, i.id),
             })
         })
@@ -1000,6 +1074,32 @@ pub async fn list_repos<D: Db, H: AccountsHttp>(
         "master_key": linked.keys.is_some(),
         "truncated": truncated,
     }))
+}
+
+/// The app's installation on the organization `owner`, when one of `user_id`'s own accounts sees it and the
+/// app may make repos there.
+pub(super) async fn makes_repos_in<D: Db, H: AccountsHttp>(
+    linked: &Linked<'_, D, H>,
+    user_id: &str,
+    owner: &str,
+    now_ms: i64,
+) -> Result<Option<u64>, ApiError> {
+    let mut problem = None;
+    for account in accounts_of(linked.db, user_id).await? {
+        let path = "/user/installations";
+        match pages(linked, &account, path, "installations", now_ms).await {
+            Ok(found) => {
+                let found = found.map(|(all, _)| all).unwrap_or_default();
+                let mut all = found.iter().filter_map(installation_of);
+                let it = all.find(|i| i.can_create && i.owner.eq_ignore_ascii_case(owner));
+                if let Some(it) = it {
+                    return Ok(Some(it.id));
+                }
+            }
+            Err(error) => problem = Some(error),
+        }
+    }
+    problem.map_or(Ok(None), Err)
 }
 
 /// Splits `owner/name`, both valid GitHub names; `None` otherwise.
@@ -1112,6 +1212,40 @@ pub async fn push_check<D: Db, H: AccountsHttp>(
 
 /// What workspace creation asks before it gives a workspace GitHub App access to a repo: can the
 /// creator's own GitHub access push to it? Object safe, so `credentials::Sources` can carry it.
+/// Whether one of `user_id`'s connected GitHub accounts is an admin of `repo` (M1A-017e: the CI
+/// file switch follows the repository's own admins). An account GitHub can't be reached for is
+/// skipped; the error is returned only when no account answered.
+pub async fn admin_check<D: Db, H: AccountsHttp>(
+    linked: &Linked<'_, D, H>,
+    user_id: &str,
+    repo: &str,
+    now_ms: i64,
+) -> Result<bool, ApiError> {
+    let Some((owner, name)) = split_repo(repo) else {
+        return Ok(false);
+    };
+    let mut unreachable = None;
+    for account in accounts_of(linked.db, user_id).await? {
+        match linked
+            .get(&account, &format!("/repos/{owner}/{name}"), now_ms)
+            .await
+        {
+            Ok(Some(answer))
+                if answer.status == 200
+                    && answer.body.pointer("/permissions/admin") == Some(&json!(true)) =>
+            {
+                return Ok(true);
+            }
+            Ok(_) => {}
+            Err(error) => unreachable = Some(error),
+        }
+    }
+    match unreachable {
+        Some(error) => Err(error),
+        None => Ok(false),
+    }
+}
+
 /// What [`RepoAccess::push_check`] answers: see [`push_check`].
 pub type PushCheck<'a> = Pin<Box<dyn Future<Output = Result<Option<Option<bool>>, ApiError>> + 'a>>;
 
@@ -1128,6 +1262,18 @@ pub trait RepoAccess {
     fn push_check<'a>(&'a self, user_id: &'a str, repo: &'a str, now_ms: i64) -> PushCheck<'a> {
         Box::pin(async move { Ok(self.can_push(user_id, repo, now_ms).await?.then_some(None)) })
     }
+
+    /// [`admin_check`]: whether one of the person's GitHub accounts is an admin of `repo`. None
+    /// is, unless an implementation says otherwise.
+    fn is_admin<'a>(
+        &'a self,
+        user_id: &'a str,
+        repo: &'a str,
+        now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        let _ = (user_id, repo, now_ms);
+        Box::pin(std::future::ready(Ok(false)))
+    }
 }
 
 impl<D: Db, H: AccountsHttp> RepoAccess for Linked<'_, D, H> {
@@ -1142,6 +1288,15 @@ impl<D: Db, H: AccountsHttp> RepoAccess for Linked<'_, D, H> {
 
     fn push_check<'a>(&'a self, user_id: &'a str, repo: &'a str, now_ms: i64) -> PushCheck<'a> {
         Box::pin(push_check(self, user_id, repo, now_ms))
+    }
+
+    fn is_admin<'a>(
+        &'a self,
+        user_id: &'a str,
+        repo: &'a str,
+        now_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ApiError>> + 'a>> {
+        Box::pin(admin_check(self, user_id, repo, now_ms))
     }
 }
 

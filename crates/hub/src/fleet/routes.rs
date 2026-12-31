@@ -15,6 +15,7 @@ use fleet_mcp::{
 use serde_json::{Value, json};
 use worker::{Env, Method};
 
+use crate::apps::routes::ask as app_tools;
 use crate::auth::authenticate;
 use crate::auth::dev_fixtures_enabled;
 use crate::db::d1::D1;
@@ -238,7 +239,12 @@ impl HubBackend {
         Ok(())
     }
 
-    async fn agents_for(&self, caller: &Caller) -> Result<(Vec<AgentInfo>, Value), BackendError> {
+    /// The agents the caller may delegate to, its fleet context, and its machine's stored
+    /// `hello` capabilities.
+    async fn agents_for(
+        &self,
+        caller: &Caller,
+    ) -> Result<(Vec<AgentInfo>, Value, Option<String>), BackendError> {
         self.check_org(caller).await?;
         let context = self
             .thread(
@@ -258,7 +264,7 @@ impl HubBackend {
             None => None,
         };
         let own = context.get("agent").and_then(Value::as_str);
-        Ok((agents(capabilities.as_deref(), own), context))
+        Ok((agents(capabilities.as_deref(), own), context, capabilities))
     }
 
     async fn link(&self, caller: &Caller, task_id: &str) -> Result<Option<Value>, BackendError> {
@@ -312,6 +318,27 @@ impl HubBackend {
 }
 
 impl Backend for HubBackend {
+    fn offers_context(&self) -> bool {
+        let dev = self.env.var("DEV_FIXTURES").ok().map(|v| v.to_string());
+        crate::context::on(&self.env, dev_fixtures_enabled(dev.as_deref()))
+    }
+
+    async fn search_context(
+        &mut self,
+        caller: &Caller,
+        query: &str,
+    ) -> Result<Value, BackendError> {
+        let ask = serde_json::json!({
+            "op": "search",
+            "org_id": caller.org_id,
+            "thread_id": caller.thread_id,
+            "query": query,
+        });
+        crate::context::routes::ask(&self.env, &ask)
+            .await
+            .map_err(|error| backend_error("unavailable", error.message))
+    }
+
     /// A thread token (the one the runner gets, M5-014c) has no task: it speaks for the task
     /// running now. Depth and budget come from the thread as it is now; a token can only narrow
     /// them (the larger depth, the smaller budget).
@@ -337,7 +364,12 @@ impl Backend for HubBackend {
         caller: &Caller,
         request: ChildRequest,
     ) -> Result<ChildTask, BackendError> {
-        let (agents, _) = self.agents_for(caller).await?;
+        let (agents, _, capabilities) = self.agents_for(caller).await?;
+        // Dec 29: a cloud runner too old to know a child (PR 200) would open the parent's pull
+        // request with its unfinished work when the child ends first.
+        if let Some(reason) = super::delegation_refusal(capabilities.as_deref()) {
+            return Err(backend_error("delegation_unavailable", reason));
+        }
         if !agents.iter().any(|a| a.id == request.agent_id) {
             return Err(backend_error(
                 "unknown_agent",
@@ -460,15 +492,16 @@ impl Backend for HubBackend {
         ))
     }
 
-    /// The idea tools of a task about an idea (IDEA-003); a failure leaves the fleet's own.
+    /// The idea tools of a task about an idea (IDEA-003), and the one of a cloud task that shows an app
+    /// (APP-003); a failure leaves the fleet's own.
     async fn more_tools(&mut self, caller: &Caller) -> Vec<Value> {
         let ask = json!({ "org_id": caller.org_id, "thread_id": caller.thread_id });
-        match idea_tools(&self.env, &ask).await {
+        match self.tools_beside(&ask).await {
             Ok(answer) => answer
                 .and_then(|answer| answer["tools"].as_array().cloned())
                 .unwrap_or_default(),
             Err(error) => {
-                worker::console_error!("idea tools of {}: {error}", caller.thread_id);
+                worker::console_error!("more tools of {}: {error}", caller.thread_id);
                 Vec::new()
             }
         }
@@ -487,13 +520,21 @@ impl Backend for HubBackend {
             "name": name,
             "arguments": arguments,
         });
-        idea_tools(&self.env, &ask)
+        self.tools_beside(&ask)
             .await
             .map_err(|error| backend_error("unavailable", error.to_string()))
     }
 }
 
 impl HubBackend {
+    /// The tools other Workers have for a task, or a call of one.
+    async fn tools_beside(&self, ask: &Value) -> worker::Result<Option<Value>> {
+        match idea_tools(&self.env, ask).await? {
+            Some(answer) => Ok(Some(answer)),
+            None => app_tools(&self.env, ask).await,
+        }
+    }
+
     /// Maps the child thread to the caller's org and machine, then creates it in its DO.
     async fn create_child(
         &self,

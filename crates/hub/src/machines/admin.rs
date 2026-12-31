@@ -56,6 +56,9 @@ pub struct MachineRow {
     pub presence_since: Option<String>,
     /// The runner's capabilities as its last `hello` sent them (JSON text), if it has said hello.
     pub capabilities: Option<String>,
+    /// Who paired it or made it (`machines::owner`), and their name.
+    pub person_id: Option<String>,
+    pub person: Option<String>,
 }
 
 impl MachineRow {
@@ -71,6 +74,8 @@ impl MachineRow {
             presence: text(row, "presence")?,
             presence_since: opt_text(row, "presence_since")?,
             capabilities: opt_text(row, "capabilities")?,
+            person_id: opt_text(row, "approved_by_user_id")?,
+            person: opt_text(row, "person")?,
         })
     }
 
@@ -90,8 +95,10 @@ impl MachineRow {
 
     /// The client-api §5.1 shape of one machine in `GET /v1/machines`. `since` falls back to the
     /// creation time for a machine whose presence was never mirrored (it has been offline since).
-    pub fn to_client_json(&self) -> Value {
-        json!({
+    /// A person's own computer also says whether it is `caller`'s (`mine`: only they may run and
+    /// answer tasks there, `machines::owner`) and whose it is (`person`, a name or `null`).
+    pub fn to_client_json(&self, caller: &Principal) -> Value {
+        let mut machine = json!({
             "machine_id": self.id,
             "name": self.name,
             "kind": self.kind,
@@ -100,7 +107,12 @@ impl MachineRow {
                 "since": self.presence_since.as_deref().unwrap_or(&self.created_at),
             },
             "capabilities": client_capabilities(self.capabilities.as_deref()),
-        })
+        });
+        if self.kind == "local" {
+            machine["mine"] = json!(super::owner::is_theirs(caller, self.person_id.as_deref()));
+            machine["person"] = json!(self.person);
+        }
+        machine
     }
 }
 
@@ -126,6 +138,16 @@ fn client_capabilities(stored: Option<&str>) -> Value {
     if let Some(mode) = mode {
         capabilities["permission_mode"] = json!(mode);
     }
+    // What its runner can do that a client has to know before it offers it (tunnel.md §3.1).
+    let known = stored["features"].as_array().map(|features| {
+        ["picks", "steers"]
+            .into_iter()
+            .filter(|name| features.iter().any(|feature| feature == name))
+            .collect::<Vec<_>>()
+    });
+    if let Some(known) = known.filter(|known| !known.is_empty()) {
+        capabilities["features"] = json!(known);
+    }
     // The agents the machine relays (M2B-018), which an admin may register `via_machine_id`.
     if stored["relays"]
         .as_array()
@@ -137,7 +159,8 @@ fn client_capabilities(stored: Option<&str>) -> Value {
 }
 
 const COLUMNS: &str = "id, org_id, name, kind, created_at, revoked_at, last_seen_at, presence, \
-                       presence_since, capabilities";
+                       presence_since, capabilities, approved_by_user_id, \
+                       (SELECT u.display_name FROM users u WHERE u.id = approved_by_user_id) AS person";
 
 pub(crate) async fn find(
     db: &impl Db,
@@ -208,13 +231,15 @@ pub async fn create_machine(
     )
     .await?;
     db.execute(
-        "INSERT INTO machines (id, org_id, name, kind, credential_hash) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO machines (id, org_id, name, kind, credential_hash, approved_by_user_id) \
+         VALUES (?, ?, ?, ?, ?, (SELECT id FROM users WHERE id = ?))",
         &[
             id.as_str().into(),
             caller.org_id.as_str().into(),
             name.as_str().into(),
             kind.into(),
             credential_hash.as_str().into(),
+            caller.user_id.as_str().into(),
         ],
     )
     .await
@@ -328,7 +353,7 @@ pub async fn rename_machine(
     let row = find(db, &caller.org_id, machine_id)
         .await?
         .ok_or_else(|| ApiError::internal("machine row vanished"))?;
-    Ok(row.to_client_json())
+    Ok(row.to_client_json(caller))
 }
 
 /// `GET /v1/machines`: viewer. The org's machines in the client-api §5.1 shape, newest first.
@@ -347,7 +372,7 @@ pub async fn list_machines(db: &impl Db, caller: &Principal) -> Result<Value, Ap
         .map_err(db_failure)?;
     let machines = rows
         .iter()
-        .map(|row| MachineRow::from_row(row).map(|m| m.to_client_json()))
+        .map(|row| MachineRow::from_row(row).map(|m| m.to_client_json(caller)))
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_failure)?;
     Ok(json!({ "machines": machines }))

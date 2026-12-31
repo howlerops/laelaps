@@ -14,6 +14,7 @@ export type InstanceType = (typeof INSTANCE_TYPES)[number];
 export const RPC_METHODS = [
   "start",
   "stop",
+  "forget",
   "status",
   "snapshot",
   "restore",
@@ -75,6 +76,16 @@ export const HUB_INTERNAL_HOST = "hub.internal";
 export const HUB_INTERNAL_URL = `http://${HUB_INTERNAL_HOST}`;
 
 /**
+ * The harness user's kept tools folder (M4-012a): what an agent or the person installs for
+ * themselves outside the project (`npm i -g`, `bun add -g`, `cargo install`, a binary dropped in
+ * `~/.local/bin`) goes here, and it is in SLEEP_DIRS, so it comes back after sleep and wake like
+ * the project files. Its `bin/` is first on the harness user's PATH (HARNESS_PATH), never on the
+ * runner's. The image ships nothing in it. It holds no credential by design, but it is the
+ * person's own disk like /workspace: never in a checkpoint and never in a copied setup.
+ */
+export const HARNESS_KEPT_TOOLS_DIR = "/home/harness/.local";
+
+/**
  * Sleep / wake (plan §4.3, M0-011). After `sleepAfterMs` with no activity the DO backs up these
  * directories, then stops the container. `wake` starts it again, restores them, and only then
  * lets the runner go on (it waits for WAKE_MARKER), so its tunnel resumes with the resume token
@@ -90,7 +101,29 @@ export const SLEEP_DIRS: readonly string[] = [
   "/home/harness/.teumi",
   "/home/harness/.config/teumi",
   "/home/harness/.config/laelaps/claude-driven",
+  // Not HARNESS_KEPT_TOOLS_DIR for now: on Dec 28 a wake that restored it stopped the container
+  // right after (sandbox-spike image-check on 2026.12.27-2fe098926605), while the same check
+  // without it passed. It comes back once a wake with it passes there.
 ];
+
+/**
+ * The harness user's PATH: the kept tools' `bin/` first, then the image's own
+ * (images/workspace/Dockerfile `ENV PATH`; the runner's `harness::HARNESS_PATH` is the same).
+ */
+export const HARNESS_PATH = `${HARNESS_KEPT_TOOLS_DIR}/bin:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
+/**
+ * Where installers put things for the harness user, so they land in the kept tools folder:
+ * npm's global prefix, Bun's global installs (its cache stays out, in ~/.cache), and
+ * `cargo install`'s root. CARGO_HOME (registry and git caches) is the harness user's own, which it
+ * can write (the image's /opt/cargo is read-only to it); it is not kept.
+ */
+export const HARNESS_TOOLS_ENV: Readonly<Record<string, string>> = {
+  NPM_CONFIG_PREFIX: HARNESS_KEPT_TOOLS_DIR,
+  BUN_INSTALL: HARNESS_KEPT_TOOLS_DIR,
+  BUN_INSTALL_CACHE_DIR: "/home/harness/.cache/bun",
+  CARGO_INSTALL_ROOT: HARNESS_KEPT_TOOLS_DIR,
+  CARGO_HOME: "/home/harness/.cargo",
+};
 
 /**
  * Where the other agents keep their state, their ChatGPT sign-in made in the workspace terminal
@@ -126,7 +159,7 @@ export const HARNESS_CODEX_HOME = "/home/harness/.codex";
  */
 export const SLEEP_PREPARE_SCRIPT = [
   "mkdir -p /workspace /home/runner/.sm",
-  `for d in /home/harness/.claude /home/harness/.config ${HARNESS_AGENT_DIRS.join(" ")} /home/harness/.config/laelaps ${HARNESS_DRIVEN_CLAUDE_DIR}; do [ -d "$d" ] || install -d -o harness -g harness -m 0700 "$d"; done`,
+  `for d in /home/harness/.claude /home/harness/.config ${HARNESS_AGENT_DIRS.join(" ")} /home/harness/.config/laelaps ${HARNESS_DRIVEN_CLAUDE_DIR} ${HARNESS_KEPT_TOOLS_DIR}; do [ -d "$d" ] || install -d -o harness -g harness -m 0700 "$d"; done`,
 ].join("; ");
 
 /**
@@ -191,6 +224,51 @@ export const MAX_SLEEP_AFTER_MS = 24 * 3_600_000;
 export const SLEEP_RETRY_MS = 60_000;
 
 /**
+ * How long Cloudflare keeps a container up after its Durable Object goes quiet
+ * (`ctx.container.setInactivityTimeout`, Dec 29). Without it the container stops shortly after
+ * the DO does, before the sleep alarm can back anything up; the DO's own alarm, not this
+ * timeout, is what puts a workspace to sleep. The runtime takes at most 6 hours.
+ */
+export const KEEP_MAX_MS = 6 * 3_600_000;
+/** Past the sleep time, how long the container stays up for a late or retried sleep alarm. */
+export const KEEP_MARGIN_MS = 15 * 60_000;
+/**
+ * While a container runs, the DO's alarm comes at least this often. A deploy restarts the DO,
+ * which then has no inactivity timeout until it runs again; the alarm makes it run again soon and
+ * set the timeout, so a deploy does not stop the awake workspaces (Dec 29).
+ */
+export const KEEP_CHECK_MS = 30_000;
+
+/** The inactivity timeout for a workspace that sleeps after `sleepAfterMs` (0: never). */
+export function keepFor(sleepAfterMs: number | undefined): number {
+  if (!sleepAfterMs) return KEEP_MAX_MS;
+  return Math.min(KEEP_MAX_MS, sleepAfterMs + KEEP_MARGIN_MS);
+}
+
+/**
+ * Where the sleep records what was running (Dec 29), in the runner's state folder, which the
+ * sleep backs up: the runner reads it once after the wake and tells each thread what stopped
+ * (crates/runner/src/wake_note.rs, SLEEP_RECORD).
+ */
+export const SLEEP_RECORD_PATH = "/home/runner/.sm/sleep-programs";
+/**
+ * Run before a sleep backup (Dec 29): the harness user's program names (`/proc/<pid>/comm`, never
+ * a command line, which can hold a key) and the TCP ports it listens on, one `program <name>` or
+ * `port <n>` a line, the agents and shells left out. Owned by the runner, 0600. Best effort.
+ */
+export const SLEEP_RECORD_SCRIPT = [
+  'u=$(id -u harness 2>/dev/null) || exit 0',
+  `f=${SLEEP_RECORD_PATH}`,
+  't="$f.tmp"',
+  '{',
+  'for p in /proc/[0-9]*; do [ "$(stat -c %u "$p" 2>/dev/null)" = "$u" ] || continue; n=$(cat "$p/comm" 2>/dev/null) || continue; case "$n" in teumi|claude|codex|omp|sh|bash|dash|sleep|sudo|sm) continue ;; esac; echo "program $n"; done | sort -u',
+  `for h in $(awk -v u="$u" 'FNR > 1 && $4 == "0A" && $8 == u { split($2, a, ":"); print a[2] }' /proc/net/tcp /proc/net/tcp6 2>/dev/null | sort -u); do printf 'port %d\\n' "0x$h"; done`,
+  '} > "$t" && chown runner:runner "$t" && chmod 600 "$t" && mv "$t" "$f"',
+].join("\n");
+/** Run after a wake from older backups (a container that stopped on its own): its record is old. */
+export const SLEEP_RECORD_DROP = ["rm", "-f", SLEEP_RECORD_PATH];
+
+/**
  * Run on a wake after the restores (Dec 27): whatever a restore left owned by another user goes
  * back to its user, so the runner reads its state and the agent its own (a Teumi that cannot
  * read /home/harness/.config/teumi never starts, and the message for it waited with no answer).
@@ -211,7 +289,14 @@ export type SleepEventKind =
   | "wake_start"
   | "wake_restore"
   | "wake_owners"
-  | "wake_ready";
+  | "wake_ready"
+  /**
+   * Dec 29: on a wake of a workspace that was given a sign-in (`loginFrom`), what became of it:
+   * `kept` (it was there), `copied` (copied again from its source), `missing` (it could not be).
+   */
+  | "wake_login"
+  /** The container had stopped on its own (no sleep, no stop): the DO made it a sleep (Dec 29). */
+  | "lost";
 export interface SleepEvent {
   event: SleepEventKind;
   at: number;
@@ -220,7 +305,21 @@ export interface SleepEvent {
   error?: string;
   /** wake_owners: how many restored entries had another owner and were given back. */
   fixed?: number;
+  /** wake_login: what became of the copied sign-in. */
+  login?: WakeLogin;
 }
+
+/** What a wake did with a workspace's copied sign-in (Dec 29). */
+export type WakeLogin = "kept" | "copied" | "missing";
+
+/**
+ * Dec 29: written into the runner's state when a wake could not bring back the sign-in the
+ * workspace was given; the runner then ends a task whose agent cannot start with a plain "sign
+ * in again" (crates/runner/src/server/mod.rs `LOGIN_MISSING_FILE`). Removed once one is there.
+ */
+export const LOGIN_MISSING_FILE = "/home/runner/.sm/login-missing";
+export const LOGIN_MISSING_SET_SCRIPT = `install -o runner -g runner -m 0600 /dev/null ${LOGIN_MISSING_FILE}`;
+export const LOGIN_MISSING_CLEAR_SCRIPT = `rm -f ${LOGIN_MISSING_FILE}`;
 
 /**
  * One credential the outbound handler injects (M4-004): for HTTPS requests from the sandbox to
@@ -346,6 +445,14 @@ export interface StartRequest {
    * wake. The AGENTS.md check is separate and stays on.
    */
   credentialCheck?: boolean;
+  /**
+   * The DO name of the workspace this one is a fork of (M4-013a): before the runner starts its
+   * work, the DO asks that workspace's DO for its files (`exportFiles`: FORK_DIRS, the project
+   * files and the kept tools) and restores them into this container. The hub checked that both
+   * are the same person's, in one org. Sign-ins and settings come with `loginFrom` and
+   * `copySetup` as usual, never with the files. A source that is stopped fails the start.
+   */
+  forkFrom?: string;
 }
 /** What a start with `copySetup` did (M4-008d): counts only, never a path or a file's contents. */
 export interface SetupCopied {
@@ -361,6 +468,22 @@ export interface StartResponse {
   instance: InstanceType;
   /** Only with `copySetup`. */
   setup?: SetupCopied;
+  /** Only with `forkFrom`: how many of the source's directories were restored. */
+  forked?: { dirs: number };
+}
+
+/**
+ * Dec 30: the workspace is deleted. `also`: the hub's checkpoint backups of it, deleted with its
+ * own sleep backups.
+ */
+export interface ForgetRequest {
+  also?: BackupHandle[];
+}
+export interface ForgetResponse {
+  /** Backups deleted now. */
+  deleted: number;
+  /** Backups that wait: lent to a copy or fork a moment ago, or a delete that failed. */
+  waiting: number;
 }
 
 export type StopRequest = Record<string, never>;
@@ -384,6 +507,10 @@ export interface StatusResponse {
   idleAt: number | null;
   /** The last sleep and wake steps, oldest first. */
   sleepLog: SleepEvent[];
+  /** Dec 30: backups waiting to be deleted (a delete that failed is tried again by the alarm). */
+  backupsToDelete: number;
+  /** Dec 30: the workspace was deleted (`forget`): it starts, wakes and lends nothing again. */
+  deleted: boolean;
 }
 
 export type TouchRequest = Record<string, never>;
@@ -412,6 +539,8 @@ export interface WakeRequest {
 export interface WakeResponse {
   state: "running";
   restored: number;
+  /** Dec 29: what became of the workspace's copied sign-in; absent for one that was given none. */
+  login?: WakeLogin;
   /** From the wake request to the restores being done. */
   wakeMs: number;
 }
@@ -519,6 +648,23 @@ export interface ExportLoginRequest {
  * copier deletes once it has restored it; otherwise it is the source's own sleep backup, which
  * the copier must leave alone.
  */
+/**
+ * What a fork copies from its source (M4-013a): the project files and the kept tools folder, the
+ * person's own disk. Never the runner's state (`~/.sm`, the source's threads) and never an
+ * agent's or Claude Code's directory (sign-ins move only with `loginFrom`).
+ */
+export const FORK_DIRS: readonly string[] = ["/workspace"];
+/**
+ * A fork's copy of the source's files (M4-013a): backup handles in the shared R2 bucket, one per
+ * directory of FORK_DIRS the source has. `temporary`: backups made for this fork, which the fork
+ * deletes once it has restored them; otherwise they are the source's own sleep backups, which
+ * the fork must leave alone.
+ */
+export interface ExportFilesResponse {
+  handles: BackupHandle[];
+  temporary: boolean;
+}
+
 export interface ExportLoginResponse {
   handle: BackupHandle;
   temporary: boolean;
@@ -555,6 +701,7 @@ export interface BorrowRefreshResponse {
 export interface RpcMap {
   start: [StartRequest, StartResponse];
   stop: [StopRequest, StopResponse];
+  forget: [ForgetRequest, ForgetResponse];
   status: [StatusRequest, StatusResponse];
   snapshot: [SnapshotRequest, SnapshotResponse];
   restore: [RestoreRequest, RestoreResponse];

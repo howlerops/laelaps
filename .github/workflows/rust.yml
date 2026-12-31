@@ -44,8 +44,14 @@ jobs:
         run: cargo build -p a2a-worker --target wasm32-unknown-unknown
       - name: Sketch Worker builds for wasm32 (IDEA-026)
         run: cargo build -p sketch-worker --target wasm32-unknown-unknown
+      - name: Desk and app Workers build for wasm32 (APP-003)
+        run: cargo build -p desk-worker --target wasm32-unknown-unknown && cargo build -p app-worker --target wasm32-unknown-unknown
+      - name: Page Worker builds for wasm32 (IDEA-044)
+        run: cargo build -p page-worker --target wasm32-unknown-unknown
+      - name: A copy of shared context restores (scripts/context_backup.py, CTX-005)
+        run: python3 scripts/context_backup_test.py
       - name: No tokio runtime in the hub
-        run: bash scripts/check-no-tokio-runtime.sh hub && bash scripts/check-no-tokio-runtime.sh flows-worker && bash scripts/check-no-tokio-runtime.sh a2a-worker
+        run: bash scripts/check-no-tokio-runtime.sh hub && bash scripts/check-no-tokio-runtime.sh flows-worker && bash scripts/check-no-tokio-runtime.sh a2a-worker && bash scripts/check-no-tokio-runtime.sh desk-worker && bash scripts/check-no-tokio-runtime.sh page-worker
 
   macos:
     runs-on: macos-latest
@@ -98,8 +104,17 @@ jobs:
         run: cargo run -p cli -- e2e wake
       - name: ideas, saves at the same moment through a real hub (IDEA-001)
         run: bash scripts/hub-test.sh ideas
+      - name: an app a task shows opens for whoever is signed in, and for nobody else (APP-003)
+        run: bash scripts/hub-test.sh apps
       - name: ideas are off without their switch (IDEA-001)
         run: HUB_DEV_FIXTURES=0 bash scripts/hub-test.sh ideas
+      - name: the workspace image's Teumi searches shared context through a real hub (CTX-004)
+        # The release the image pins, by its sha256. A stand-in plays its model: no key is used.
+        run: |
+          bash scripts/pinned-teumi.sh "$RUNNER_TEMP/teumi"
+          TEUMI_BIN="$RUNNER_TEMP/teumi/teumi" bash scripts/hub-test.sh context_teumi
+      - name: that Teumi has the idea's tools in the cloud, through the real runner and hub (Dec 29)
+        run: TEUMI_BIN="$RUNNER_TEMP/teumi/teumi" bash scripts/cloud-tools-test.sh
 
   ui:
     # M7-009: the nsh app (ui/) against a local hub (wrangler dev --local, DEV_FIXTURES=1, random
@@ -162,6 +177,12 @@ jobs:
       - name: The page's host module (node tests on fake browser objects)
         if: matrix.host == 'headless'
         run: node --test ui/web-host.test.mjs
+      - name: The shared list of actions (every button on an idea's pages is on it)
+        if: matrix.host == 'headless'
+        run: node --test ui/actions.test.mjs
+      - name: The rules for a task's steps and files (docs/ux/steps-examples.json, shared with Teumi)
+        if: matrix.host == 'headless'
+        run: node --test ui/worksteps.test.mjs
       - name: Package the app for the hub (fails loudly if nsh cannot)
         run: SM_REQUIRE_UI=1 bash scripts/hub-assets.sh
       - name: App tests against a local hub (headless)
@@ -178,6 +199,10 @@ jobs:
           for file in tests/*.test.ts tests/*.test.tsx; do
             nsh test "$file" --target web --browser "$(command -v google-chrome || command -v chromium)"
           done
+      # APP-007: what a build of an idea makes with nsh has to open in a preview, which has no origin.
+      - name: An nsh app in the frame of a preview
+        if: matrix.host == 'browser'
+        run: bash scripts/preview-nsh.sh "$(command -v google-chrome || command -v chromium)"
       # M7-009b: the hub tests (ui/e2e) in the same browser. The page is on nsh's dev server, another
       # origin than the local hub; the hub allows loopback origins only with DEV_FIXTURES=1 (cors.rs).
       - name: App tests against a local hub in a browser (headless Chrome)

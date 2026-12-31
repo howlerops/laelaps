@@ -49,6 +49,19 @@ pub enum Command {
         /// As for [`Command::Prompt`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fleet_token: Option<String>,
+        /// The thread that delegated this one (a child of a delegation, M5-014b). A runner that
+        /// opens pull requests leaves them to the parent's task (Dec 29). The hub sends it only
+        /// to a runner that lists the `child_dispatch` feature, since older ones refuse fields
+        /// they do not know.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_thread_id: Option<String>,
+        /// The thread had a session before: the hub sends its next message again after the
+        /// runner process changed (Dec 29). A runner with no record of the thread refuses it as
+        /// `unknown_thread`, so the hub sends it once more with the earlier turns as a note,
+        /// instead of the agent starting over without them. Sent only to a runner that lists the
+        /// `dispatch_again` feature.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
     },
     /// Cancel the running task.
     Cancel { thread_id: String, task_id: String },

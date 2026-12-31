@@ -6,11 +6,13 @@
 pub mod a2a;
 pub mod agents;
 pub mod agui;
+pub mod apps;
 pub mod attachments;
 pub mod audit;
 pub mod auth;
 pub mod backups;
 pub mod checkpoints;
+pub mod context;
 pub mod cors;
 pub mod credentials;
 pub mod db;

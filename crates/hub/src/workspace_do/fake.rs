@@ -7,14 +7,15 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use super::{
     BackupHandle, BackupRequest, BackupResponse, DeleteBackupRequest, DeleteBackupResponse,
-    ErrorCode, ExecRequest, ExecResponse, InstanceType, PreviewRequest, PreviewResponse,
-    RestoreBackupRequest, RestoreBackupResponse, RestoreRequest, RestoreResponse, SnapshotRequest,
-    SnapshotResponse, StartRequest, StartResponse, StatusRequest, StatusResponse, StopRequest,
-    StopResponse, TouchRequest, TouchResponse, WakeRequest, WakeResponse, WorkspaceControl,
-    WorkspaceError, WorkspaceState,
+    ErrorCode, ExecRequest, ExecResponse, ForgetRequest, ForgetResponse, InstanceType,
+    PreviewRequest, PreviewResponse, RestoreBackupRequest, RestoreBackupResponse, RestoreRequest,
+    RestoreResponse, SnapshotRequest, SnapshotResponse, StartRequest, StartResponse, StatusRequest,
+    StatusResponse, StopRequest, StopResponse, TouchRequest, TouchResponse, WakeLogin, WakeRequest,
+    WakeResponse, WorkspaceControl, WorkspaceError, WorkspaceState,
 };
 
 /// The instance size used when a request does not name one (`DEFAULT_INSTANCE` in `core.ts`).
@@ -53,12 +54,31 @@ struct State {
     egress: Option<Vec<String>>,
     /// The credential rules of the last start or wake (the outbound handler's props, M4-004).
     credentials: Option<Vec<super::CredentialRule>>,
+    /// The sign-ins it says it holds (`loginStatus`); `None` refuses, as a control without it does.
+    logins: Option<super::LoginKinds>,
+    /// It takes a while to say so once: others get their turn meanwhile.
+    slow: bool,
+    /// The sign-in it is to copy cannot be read, so it does not start.
+    no_login: bool,
+    /// The workspace whose sign-in the last start copied.
+    login_from: Option<String>,
+    /// The `fork_from` of the last start (M4-013a).
+    fork_from: Option<String>,
+    /// What the last wake was told of the workspace's sign-in: its source, and whether it borrows.
+    woke_login: Option<(Option<String>, bool, bool)>,
+    /// Whether the sign-in is missing in the container: a wake then copies it again.
+    lost_login: bool,
+    /// Dec 30: `forget` calls, each with the ids of its `also`.
+    forgets: Vec<Vec<String>>,
+    /// The next `forget` fails.
+    fail_forget: bool,
 }
 
-/// One in-memory workspace. Methods take `&self` (interior mutability), as the trait requires.
-#[derive(Debug, Default)]
+/// One in-memory workspace. Methods take `&self` (interior mutability), as the trait requires. A
+/// clone is another handle to the same one.
+#[derive(Debug, Clone, Default)]
 pub struct FakeWorkspace {
-    state: RefCell<State>,
+    state: Rc<RefCell<State>>,
 }
 
 impl FakeWorkspace {
@@ -82,6 +102,41 @@ impl FakeWorkspace {
         self.state.borrow().credentials.clone()
     }
 
+    /// Signs in there, as a person does in its terminal.
+    pub fn sign_in(&self, logins: super::LoginKinds) {
+        self.state.borrow_mut().logins = Some(logins);
+    }
+
+    /// Takes a while the next time it is asked for its sign-ins.
+    pub fn be_slow(&self) {
+        self.state.borrow_mut().slow = true;
+    }
+
+    /// Whether a start finds no sign-in to copy where it looks for one.
+    pub fn find_no_login(&self, none: bool) {
+        self.state.borrow_mut().no_login = none;
+    }
+
+    /// The workspace whose sign-in the last start copied.
+    pub fn login_from(&self) -> Option<String> {
+        self.state.borrow().login_from.clone()
+    }
+
+    /// What the last wake was told of the sign-in: `(login_from, borrow_chatgpt, login_lost)`.
+    pub fn woke_login(&self) -> Option<(Option<String>, bool, bool)> {
+        self.state.borrow().woke_login.clone()
+    }
+
+    /// The container lost its sign-in (a lost container comes back with /workspace only).
+    pub fn lose_login(&self) {
+        self.state.borrow_mut().lost_login = true;
+    }
+
+    /// The DO name the last start forked from (M4-013a; `None`: not a fork).
+    pub fn started_fork_from(&self) -> Option<String> {
+        self.state.borrow().fork_from.clone()
+    }
+
     /// How many times the workspace was started.
     pub fn starts(&self) -> u64 {
         self.state.borrow().starts
@@ -95,6 +150,11 @@ impl FakeWorkspace {
             state.started_at = None;
             state.asleep = true;
         }
+    }
+
+    /// When it says it was started or woken last (tests with a clock of their own).
+    pub fn say_started(&self, at_ms: u64) {
+        self.state.borrow_mut().started_at = Some(at_ms);
     }
 
     /// The `sleep_after_ms` the last start asked for.
@@ -125,6 +185,16 @@ impl FakeWorkspace {
     /// The backup ids `deleteBackup` removed, in order.
     pub fn deleted_backups(&self) -> Vec<String> {
         self.state.borrow().deleted.clone()
+    }
+
+    /// The `forget` calls (Dec 30), each with the ids of the checkpoints it was given.
+    pub fn forgets(&self) -> Vec<Vec<String>> {
+        self.state.borrow().forgets.clone()
+    }
+
+    /// The next `forget` fails, as one the DO cannot finish does.
+    pub fn fail_next_forget(&self) {
+        self.state.borrow_mut().fail_forget = true;
     }
 
     /// The backup ids `restoreBackup` restored, in order.
@@ -264,9 +334,13 @@ impl WorkspaceControl for FakeWorkspace {
                 "workspace is asleep; call wake, or stop to forget the sleep",
             ));
         }
+        if state.no_login && req.login_from.is_some() {
+            return Err(invalid_state("the source has no Claude token to copy"));
+        }
         state.env = req.env.map(|env| env.0);
         state.credentials = req.credentials;
         state.sleep_after_ms = req.sleep_after_ms;
+        state.login_from = req.login_from.clone();
         if req.egress.is_some() {
             state.egress = req.egress.clone();
         }
@@ -285,11 +359,18 @@ impl WorkspaceControl for FakeWorkspace {
                 skipped: Some(0),
             },
         );
+        // M4-013a: the Workspace Worker restores the source's project files and kept tools.
+        let forked = req
+            .fork_from
+            .is_some()
+            .then_some(crate::workspace_do::Forked { dirs: 2 });
+        state.fork_from.clone_from(&req.fork_from);
         Ok(StartResponse {
             state: WorkspaceState::Running,
             image: req.image,
             instance,
             setup,
+            forked,
         })
     }
 
@@ -458,6 +539,34 @@ impl WorkspaceControl for FakeWorkspace {
         })
     }
 
+    async fn forget(&self, req: ForgetRequest) -> Result<ForgetResponse, WorkspaceError> {
+        let mut state = self.state.borrow_mut();
+        if std::mem::take(&mut state.fail_forget) {
+            return Err(WorkspaceError::new(
+                ErrorCode::SandboxError,
+                "the workspace could not be stopped",
+            ));
+        }
+        if req.also.len() > super::FORGET_BATCH {
+            return Err(invalid_argument(
+                "also must be a list of at most 200 backups",
+            ));
+        }
+        state.running = false;
+        state.started_at = None;
+        state.asleep = false;
+        let ids: Vec<String> = req.also.iter().map(|h| h.id.clone()).collect();
+        for id in &ids {
+            state.backups.remove(id);
+            state.deleted.push(id.clone());
+        }
+        state.forgets.push(ids.clone());
+        Ok(ForgetResponse {
+            deleted: ids.len() as u32,
+            waiting: 0,
+        })
+    }
+
     async fn preview(&self, req: PreviewRequest) -> Result<PreviewResponse, WorkspaceError> {
         if req.port == 0 {
             return Err(invalid_argument("port must be an integer in 1..65535"));
@@ -467,6 +576,23 @@ impl WorkspaceControl for FakeWorkspace {
         Ok(PreviewResponse {
             port: req.port,
             path: format!("/preview/{}/", req.port),
+        })
+    }
+
+    async fn login_present(&self) -> Result<bool, WorkspaceError> {
+        Ok(self.logins().await?.claude)
+    }
+
+    async fn logins(&self) -> Result<super::LoginKinds, WorkspaceError> {
+        std::future::poll_fn(
+            |_| match std::mem::take(&mut self.state.borrow_mut().slow) {
+                true => std::task::Poll::Pending,
+                false => std::task::Poll::Ready(()),
+            },
+        )
+        .await;
+        self.state.borrow().logins.ok_or_else(|| {
+            WorkspaceError::new(ErrorCode::Internal, "this fake was given no sign-ins")
         })
     }
 
@@ -505,10 +631,23 @@ impl WorkspaceControl for FakeWorkspace {
         state.asleep = false;
         let now = Self::tick(&mut state);
         state.started_at = Some(now);
+        let given = req.login_from.is_some() || req.login_lost;
+        state.woke_login =
+            given.then(|| (req.login_from.clone(), req.borrow_chatgpt, req.login_lost));
+        // As the DO does: one that is there stays, a missing one is copied again from its source.
+        let login = given.then(|| match (state.lost_login, req.login_from.is_some()) {
+            (false, _) => WakeLogin::Kept,
+            (true, true) => {
+                state.lost_login = false;
+                WakeLogin::Copied
+            }
+            (true, false) => WakeLogin::Missing,
+        });
         Ok(WakeResponse {
             state: WorkspaceState::Running,
             restored: 2,
             wake_ms: 0,
+            login,
         })
     }
 }

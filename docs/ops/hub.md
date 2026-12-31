@@ -30,6 +30,7 @@ the D1 `database_id` printed by `d1 create` into `wrangler.toml` under `[env.pro
 | D1 | `sm-hub` | `database_id = "6b65194f-4317-471b-a718-f89d8fdcfbeb"` (region ENAM) |
 | R2 | `sm-hub-blobs` | hub attachments, and the files of ideas under `orgs/<org>/ideas/` (`BLOBS` on the hub and on sm-hub-a2a); ideas stop at 5 GB, R2 stores 10 GB for free |
 | R2 | `sm-workspace-backups` | Workspace DO backups (`workers/workspace`, `BACKUPS`) |
+| R2 | `sm-hub-backups` | org backups of the thread logs under `dr/` (`BACKUPS`), and the weekly copies of shared context under `context/`, deleted after 56 days (`context-backup.yml`, [dr.md](dr.md)) |
 | Queue | `sm-hub-notify` | push notifications (`NOTIFY` producer + consumer) |
 
 The `[env.production]` section of `crates/hub/wrangler.toml` that binds these (bindings are not
@@ -55,7 +56,7 @@ workflow pushed on another branch cannot read them. While a repository secret of
 still exists, a job uses the environment's copy when there is one and the repository's otherwise;
 delete the repository copies once a deploy has worked with the environment's.
 
-- Secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Queues edit on the account),
+- Secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Queues and R2 Storage edit on the account),
   `CLOUDFLARE_ACCOUNT_ID`. Without them the job prints a notice and ends green, deploying nothing.
 - `HUB_URL` (variable or secret): the hub's https origin, for the health check. Unset: the check is skipped.
 
@@ -101,12 +102,11 @@ like `THREAD` left out of `bootstrap`) to reach agents on a runner's own network
 (`laelaps relay add`, tunnel.md §3.9); until the last step of a first deploy those relayed agents fail too.
 
 **Recordings into text (TALK-003).** The A2A Worker sends recordings to the reader (`services/talks`), a
-server of its own, and its cron (every minute) asks again for one the reader has gone quiet about. It is off
-until three things are there: `TALKS_URL` (the reader's `https` address) and `HUB_PUBLIC_URL` in
-`[env.production.vars]` of `crates/a2a-worker/wrangler.toml`, and the secret `TALKS_KEY`, 32 characters or
-more, the same value the reader has:
-`cd crates/a2a-worker && wrangler secret put TALKS_KEY --env production`. Until then the app says that
-recordings can't be turned into text yet.
+server of its own on Fly.io, and its cron (every minute) asks again for one the reader has gone quiet about.
+It is on while `TALKS_URL` and `HUB_PUBLIC_URL` are in `[env.production.vars]` of
+`crates/a2a-worker/wrangler.toml` and the secret `TALKS_KEY` is there, the same value the reader has; the
+workflow `talks-deploy` sets both ([deploy/fly/talks](../../deploy/fly/talks/README.md)). Without them the app
+says that recordings can't be turned into text yet.
 
 The agent registry (client-api.md §5.16, M2-004) also runs there. It is the only part of the hub
 that fetches URLs an admin gives: outside agents' cards and key sets, after asking
@@ -303,8 +303,9 @@ Removed with it: GitHub sign-in (`/v1/auth/github/authorize`, `/v1/auth/github/t
 browser device-code sign-in (`/v1/auth/device/code`, `/approve`, `/token`) and the sign-in links
 `laelaps rc` printed (`/v1/devices/signin-links`, `/v1/auth/links/redeem`; `laelaps rc` now prints the hub's
 address). Their D1 tables (`signin_links`, `browser_pairings` from 0011, `oauth_requests` and
-`oauth_codes` from 0014) are left in place, unused; no migration drops them. `org_invites` and
-`POST /v1/invites` remain, but nothing accepts an invite any more.
+`oauth_codes` from 0014) are left in place, unused; no migration drops them. An invite
+(`POST /v1/invites`) is accepted by signing in with the GitHub account it names, through the GitHub
+App (client-api.md §5.9).
 
 UI profiles (`laelaps ui push`, client-api.md §5.17, migration 0036 `ui_profiles`): one row per user,
 at most 256 KB, checked before it is stored; they need no secret. The routes run in the A2A
@@ -324,18 +325,65 @@ route is a `404` and the app shows nothing of them. Turning it off hides the ide
 A person deletes the words of one version, or a whole idea, with the `DELETE` routes; the row stays with
 who did it and when, and the table refuses any other change (triggers `idea_versions_only_wiped` and
 `idea_versions_no_delete`). D1 Time Travel can still bring deleted words back for 30 days (7 on
-the free plan), and an export to R2 ([dr.md](dr.md)) for as long as it is kept. A restore from either
+the free plan), and an export somebody made by hand ([dr.md](dr.md)) for as long as it is kept. A restore from either
 undoes the deletion, so delete them again after one.
+
+**Writing together (IDEA-044).** The Worker `laelaps-page` (`crates/page-worker`, no public URL) has the room
+of each idea's page, a Durable Object with SQLite storage. `deploy-hub.yml` deploys it before the A2A Worker
+and the hub, which bind it as `PAGE`. It binds the hub's D1 and has no secret. To turn it off, take the
+`PAGE` binding out of `crates/hub/wrangler.toml` and `crates/a2a-worker/wrangler.toml` and deploy: the page is
+then written by one person at a time, and nothing is lost, since every version is in D1. Rooms hold only what
+isn't saved yet, for five minutes at most while somebody types. It costs Durable Object requests (20 messages
+count as one) and time while messages come in; an open page that nobody types on sleeps.
 
 Sketches (IDEA-026) open on the Worker `laelaps-sketch` (`crates/sketch-worker`), deployed after the
 A2A Worker by `deploy-hub.yml`. A sketch is a page an agent wrote, so it is served from an address of
 its own, `https://laelaps-sketch.jacobbeck-dev.workers.dev`: never put a route of the app's domain on
 it, and never loosen its sandbox, since the hub answers on the same workers.dev account. The address is `SKETCH_URL` in `[env.production.vars]` of
-`crates/a2a-worker/wrangler.toml`; without it no link can be turned on. The Worker has no database, no
-secret and no cookie: it asks the A2A Worker for the one page a link opens, on every visit. To close
-every link at once, deploy with `IDEAS = "0"`, or from `crates/hub` run `wrangler d1 execute DB --remote
+`crates/a2a-worker/wrangler.toml`; without it no link can be turned on. The Worker has no database and no
+secret: it asks the A2A Worker for the one page a link opens, on every visit. Its one cookie is for one
+sketch and one signed-in person (IDEA-043), and closes when they sign out; `DELETE FROM sketch_passes`
+closes them all. To close every link at once, deploy with `IDEAS = "0"`, or from `crates/hub` run `wrangler d1 execute DB --remote
 --env production --command "UPDATE idea_sketches SET link = NULL, link_by = NULL, link_at_ms = NULL
 WHERE link IS NOT NULL"`.
+
+Apps (APP-003, client-api.md §5.22, migration 0074): what a cloud task built, for people to try before
+anything goes live. The Worker `laelaps-desk-production` (`crates/desk-worker`, no public URL) keeps the
+copies: rows in `app_views`, files in the bucket `sm-hub-blobs` under `apps/`. The Worker `laelaps-app`
+(`crates/app-worker`) opens them on an address of its own,
+`https://laelaps-app.jacobbeck-dev.workers.dev`: like the sketches', never put a route of the app's domain
+on it, and never loosen its sandbox. `deploy-hub.yml` deploys the desk before the hub, which binds it, and
+the app Worker last. The address is `APP_URL` in `[env.production.vars]` of
+`crates/desk-worker/wrangler.toml`; without it no task has the tool and nothing opens. To close every open
+app at once, from `crates/hub` run `wrangler d1 execute DB --remote --env production --command "DELETE FROM
+app_passes"`.
+
+An app's own server (APP-008, migration 0081) runs in the app Worker too, in a Durable Object `AppServer` for
+each version that was opened, with the app's code in a Worker that the binding `LOADER` (Cloudflare's Worker
+Loader, "Dynamic Workers") makes for it: no network, no bindings, no keys. Never give it any. It needs the
+paid Workers plan, which the Containers need as well; 1,000 of these Workers a month are part of it, and each
+one more is $0.002 for each day it was used. What such an app keeps is deleted by an alarm a week after its
+last use. Switching it off: take `server` out of the tool in `crates/hub/src/apps/tools.rs`. To take the whole
+of it out again, a plain revert is refused by Cloudflare, since the class has objects: revert it with a second
+`[[migrations]]` that has `deleted_classes = ["AppServer"]`, which deletes what previews kept.
+
+Going live (APP-004, migration 0075): off until the desk Worker has the two secrets below. They are of a
+**Cloudflare account that has these apps and nothing else**: a token that may make a Worker may change every
+Worker of its account, so never use the one Laelaps is in. No agent and no cloud computer can read them; the
+desk alone calls Cloudflare, on a person's press.
+
+1. Cloudflare dashboard → **Accounts** → **Create Account**: a second free account under the same sign-in.
+2. In it, open **Workers & Pages** once: pick its `workers.dev` name (it is in every app's address), and copy
+   the **Account ID**.
+3. **Manage account** → **Settings** → **Account API tokens** → **Create token** → **Start from scratch**, scope
+   **Entire Account**, **Workers**: **Admin** (making a Worker needs it), nothing else.
+4. In the account Laelaps is in: **Workers & Pages** → `laelaps-desk-production` → **Settings** → **Variables and
+   Secrets** → **Add**, type **Secret**, for both, then **Deploy**: `APPS_CLOUDFLARE_ACCOUNT_ID` and
+   `APPS_CLOUDFLARE_API_TOKEN`. Or, from `crates/desk-worker`, `wrangler secret put <name> --env production`.
+
+Each app is one Worker there without code. On the free plan its files cost nothing to serve, an account has
+100 Workers, and an undo reaches the 100 newest versions. To switch going live off, delete the token's
+secret: what is live stays, and is taken off in that account's dashboard.
 
 Then set the secrets below. Recovery: [dr.md](dr.md). Alerts: [alerts.md](alerts.md).
 

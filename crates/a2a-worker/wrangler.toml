@@ -105,6 +105,12 @@ name = "RATE_LIMIT_A2A_PUSH"
 namespace_id = "1003"
 simple = { limit = 600, period = 60 }
 
+# IDEA-044: the room of an idea's page saves before an agent reads it, and hears when it wrote on it
+# (hub::ideas::live).
+[[services]]
+binding = "PAGE"
+service = "laelaps-page"
+
 # ---- Production --------------------------------------------------------------------------------
 
 [env.production]
@@ -118,12 +124,13 @@ build = { cwd = "../a2a-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TAR
 HUB_PUBLIC_URL = "https://laelaps.howlerops.com"
 # Ideas (IDEA-001, crates/hub/src/ideas): "1" turns them on. Off, every /v1/ideas route is a 404.
 IDEAS = "1"
+# Shared context (CTX-001, crates/hub/src/context): "1" turns it on, here and on the hub.
+SHARED_CONTEXT = "1"
 # Where a sketch opens (IDEA-026): the sketch Worker's own address, never one under the app's domain.
 SKETCH_URL = "https://laelaps-sketch.jacobbeck-dev.workers.dev"
-
-# The reader of recordings (TALK-003, services/talks) is not set up yet: it needs TALKS_URL here, its
-# https address, and the secret TALKS_KEY, the same one the reader has (docs/ops/hub.md). Without
-# them the app offers nothing of it.
+# The reader of recordings (TALK-003, deploy/fly/talks). Without the secret TALKS_KEY, the same one the
+# reader has, the app offers nothing of it.
+TALKS_URL = "https://laelaps-talks.fly.dev"
 
 [env.production.triggers]
 crons = ["* * * * *"]
@@ -147,6 +154,10 @@ script_name = "sm-hub-flows-production"
 name = "WORKSPACE"
 class_name = "WorkspaceDO"
 script_name = "sm-workspace"
+
+[[env.production.services]]
+binding = "PAGE"
+service = "laelaps-page-production"
 
 [[env.production.d1_databases]]
 binding = "DB"

@@ -199,7 +199,8 @@ impl<S: EventSink, C: CommandSource> Bridge<S, C> {
         reply: oneshot::Sender<RequestPermissionResponse>,
     ) -> Result<(), BridgeError> {
         let session = request.session_id.0.to_string();
-        if self.config.auto_approve
+        let thread_id = self.by_session.get(&session).cloned();
+        if thread_id.is_some_and(|thread_id| self.answers_itself(&thread_id))
             && let Some(answer) = auto_answer(&request)
         {
             // M4-014a: no one is asked. The agent's own tool events still show what it does.

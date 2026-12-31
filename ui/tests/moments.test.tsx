@@ -115,7 +115,7 @@ for (const size of [undefined, { width: 390, height: 844 }]) {
     const { app, state } = await start({ size });
     if (!heardOf(app)) return;
     await app.press("id:thought-open-ih_1");
-    await says(app, "Press a sentence to hear it, or to keep it as a thought.");
+    await says(app, "Press a sentence to hear it, or to keep it.");
     await app.press("text:你好吗？");
     await app.waitFor("id:talk-bar");
     expect(sentTo(app)).toBe(9.7);
@@ -127,15 +127,15 @@ for (const size of [undefined, { width: 390, height: 844 }]) {
     await app.press("id:talk-more");
     state.full = true;
     await app.press("id:talk-keep");
-    await says(app, "Some of this is a thought already.");
+    await says(app, "Some of this is kept already.");
     state.full = false;
     await app.press("id:talk-keep");
-    await says(app, "Kept. It's under Thoughts, on the idea's page.");
+    await says(app, "Kept. It's under What stood out, on the idea's page.");
     expect(state.marked).toEqual([{ talk: "it_1", from: 2, to: 3 }, { talk: "it_1", from: 2, to: 3 }]);
     expect(app.shows("id:talk-keep")).toBe(false);
-    await says(app, "2 thoughts so far");
+    await says(app, "2 picked out so far");
     await app.press("text:Héllo there.");
-    await says(app, "This is a thought already.");
+    await says(app, "This is kept already.");
     expect(sentTo(app)).toBe(0);
     await app.press("id:talk-close");
     expect(app.shows("id:talk-bar")).toBe(false);
@@ -154,7 +154,7 @@ test("a pasted talk has no sound, and its sentences are kept all the same", asyn
   const { app, state } = await start({ heard: false });
   expect(app.shows("id:thought-hear-ih_1")).toBe(false);
   await app.press("id:thought-open-ih_1");
-  await says(app, "Press a sentence to keep it as a thought.");
+  await says(app, "Press a sentence to keep it on the idea.");
   if (!heardOf(app)) return;
   await app.press("text:Now what?");
   await app.waitFor("id:talk-keep");

@@ -161,6 +161,10 @@ impl RunnerStart {
         if let Some(setup) = self.start.setup {
             out["setup"] = json!(setup);
         }
+        // M4-013a: how many of the source's directories a fork restored.
+        if let Some(forked) = self.start.forked {
+            out["forked"] = json!(forked);
+        }
         out
     }
 }
@@ -346,6 +350,7 @@ pub async fn start_runner(
         login_from: None,
         borrow_chatgpt: false,
         copy_setup: false,
+        fork_from: None,
     };
     start_runner_with(
         db,
@@ -381,6 +386,9 @@ pub struct RunnerOptions<'a> {
     pub borrow_chatgpt: bool,
     /// With `login_from` (M4-008d): the start also copies the source's settings files.
     pub copy_setup: bool,
+    /// The DO name of the workspace whose files this start copies first (M4-013a), checked by
+    /// the caller (`workspaces::login::owned_fork_source`).
+    pub fork_from: Option<String>,
 }
 
 /// [`start_runner`] with the egress allowlist too (M4-002, `workspaces::create`).
@@ -405,6 +413,7 @@ pub async fn start_runner_with(
         login_from,
         borrow_chatgpt,
         copy_setup,
+        fork_from,
     } = options;
     let sources = Sources {
         keys,
@@ -450,6 +459,7 @@ pub async fn start_runner_with(
         copy_setup: copy_setup && login_from.is_some(),
         login_from,
         credential_check,
+        fork_from,
     };
     let Issued {
         machine_id,
@@ -567,6 +577,106 @@ pub async fn wake_runner_with<'s>(
     .await
 }
 
+/// What a wake is told of the sign-in the workspace was given (`login_from`, Dec 29).
+#[derive(Debug, Default)]
+struct WakeLoginOf {
+    from: Option<String>,
+    borrow: bool,
+    lost: bool,
+}
+
+/// The sign-in a workspace was given at its start, for its wake to copy again if a lost
+/// container took it (Dec 29). The same checks as a start's: the source is a cloud workspace of
+/// the same org, not archived, and the same person's as this one. Otherwise the wake is told it
+/// is lost, so the runner asks the person to sign in again instead of the agent failing.
+async fn wake_login(
+    db: &impl Db,
+    org_id: &str,
+    workspace_id: &str,
+) -> Result<WakeLoginOf, ApiError> {
+    let rows = db
+        .query(
+            "SELECT login_from, borrows_chatgpt, owner_user_id FROM workspaces \
+             WHERE id = ? AND org_id = ?",
+            &[workspace_id.into(), org_id.into()],
+        )
+        .await
+        .map_err(db_failure)?;
+    let Some(row) = rows.first() else {
+        return Ok(WakeLoginOf::default());
+    };
+    let Some(source) = row.get("login_from").and_then(Value::as_str) else {
+        return Ok(WakeLoginOf::default());
+    };
+    let owner = row.get("owner_user_id").and_then(Value::as_str);
+    let sources = db
+        .query(
+            "SELECT owner_user_id, status FROM workspaces WHERE id = ? AND org_id = ? \
+             AND kind = 'cloud'",
+            &[source.into(), org_id.into()],
+        )
+        .await
+        .map_err(db_failure)?;
+    let usable = sources.first().is_some_and(|s| {
+        s.get("status").and_then(Value::as_str) != Some("archived")
+            && owner.is_some()
+            && s.get("owner_user_id").and_then(Value::as_str) == owner
+    });
+    if !usable {
+        return Ok(WakeLoginOf {
+            lost: true,
+            ..WakeLoginOf::default()
+        });
+    }
+    Ok(WakeLoginOf {
+        from: Some(workspace_object(org_id, source)),
+        borrow: crate::workspaces::login::flag(row.get("borrows_chatgpt")),
+        lost: false,
+    })
+}
+
+/// Dec 30: the sign-in a bare runner start (`POST /v1/workspaces/{id}/runner`) copies, as
+/// `POST /v1/workspaces/{id}/start` does: the source's DO name and whether it lends its ChatGPT
+/// session, for a workspace that was given one (`login_from`). Only its owner may start it then
+/// (`403`), and only from a source that is still theirs and not archived (`409`), so a start never
+/// runs an agent without the sign-in it was given. `(None, false)` for a workspace given none.
+pub async fn start_login(
+    db: &impl Db,
+    caller: &Principal,
+    workspace_id: &str,
+) -> Result<(Option<String>, bool), ApiError> {
+    let rows = db
+        .query(
+            "SELECT login_from, owner_user_id FROM workspaces WHERE id = ? AND org_id = ?",
+            &[workspace_id.into(), caller.org_id.as_str().into()],
+        )
+        .await
+        .map_err(db_failure)?;
+    let Some(row) = rows.first() else {
+        return Ok((None, false));
+    };
+    if row.get("login_from").and_then(Value::as_str).is_none() {
+        return Ok((None, false));
+    }
+    if row.get("owner_user_id").and_then(Value::as_str) != Some(caller.user_id.as_str()) {
+        return Err(ApiError::new(
+            403,
+            "forbidden",
+            "only the workspace's owner may start it: it starts with that person's own sign-in",
+        ));
+    }
+    let login = wake_login(db, &caller.org_id, workspace_id).await?;
+    if login.lost {
+        return Err(ApiError::new(
+            409,
+            "invalid_state",
+            "the workspace this one copies its sign-in from is gone or no longer yours: sign in \
+             again in a workspace of yours and copy it from there",
+        ));
+    }
+    Ok((login.from, login.borrow))
+}
+
 /// The wake itself, once the workspace is known to be asleep: the workspace's credentials, a new
 /// machine credential that keeps the resume token, then the DO's wake. A failed wake revokes the
 /// new credential.
@@ -585,6 +695,9 @@ async fn wake_asleep(
     let issued = issue(db, machines, caller, workspace_id, now_ms, true).await?;
     let credential_refresh = refresh_grant(sources, &credentials, caller, workspace_id, &issued);
     let credential_check = repos.credential_check_off.then_some(false);
+    let newest_checkpoint =
+        crate::checkpoints::backup::newest(db, &caller.org_id, workspace_id).await;
+    let login = wake_login(db, &caller.org_id, workspace_id).await?;
     let request = WakeRequest {
         mode: Some(StartMode::Runner),
         env: Some(with_repos(
@@ -596,6 +709,10 @@ async fn wake_asleep(
         credential_refresh,
         image: None,
         credential_check,
+        newest_checkpoint,
+        login_from: login.from,
+        borrow_chatgpt: login.borrow,
+        login_lost: login.lost,
     };
     let Issued {
         machine_id,

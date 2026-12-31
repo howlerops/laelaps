@@ -9,7 +9,7 @@
 import type { JSX } from "nsh";
 import { openUrl, platform, Scroll, signal, Text, UrlScheme, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { AppMark, Body, Button, Display, Field, Meta, Note } from "../components";
+import { AppMark, Body, Button, Display, Field, Meta, Note, Trail } from "../components";
 import { ApiError, hub, normalizeHub, notice, pageOrigin, request, saveSession, type Session, setHub } from "../hub";
 import { signinToken } from "../address";
 import { finishGithub, githubFailure, githubHere, githubNote, githubOffNote, signInOptions, startGithub } from "../github";
@@ -257,9 +257,14 @@ export function SigningIn(props: { token: string }) {
   return (
     <Card>
       <Display>Sign in</Display>
-      <Text testID="signing-in" class="text-body text-muted-foreground">
-        {status()}
-      </Text>
+      <View class="flex-row items-center gap-2">
+        <Text testID="signing-in" class="shrink text-body text-muted-foreground">
+          {status()}
+        </Text>
+        <If when={!failed()}>
+          <Trail />
+        </If>
+      </View>
       <If when={failed()}>
         <Button testID="signin-again" variant="primary" size="lg" block label="Back to sign in" onPress={() => go({ name: "home" })} />
       </If>
@@ -296,9 +301,14 @@ export function GithubLanding(props: { params: string }) {
   return (
     <Card>
       <Display>Sign in</Display>
-      <Text testID="github-landing" class="text-body text-muted-foreground">
-        {status()}
-      </Text>
+      <View class="flex-row items-center gap-2">
+        <Text testID="github-landing" class="shrink text-body text-muted-foreground">
+          {status()}
+        </Text>
+        <If when={!failed()}>
+          <Trail />
+        </If>
+      </View>
       <If when={failed()}>
         <Button testID="github-again" variant="primary" size="lg" block label="Back" onPress={() => go({ name: "home" })} />
       </If>

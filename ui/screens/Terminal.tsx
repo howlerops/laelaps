@@ -23,9 +23,9 @@
 import type { JSX } from "nsh";
 import { cleanup, openUrl, platform, safeArea, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
-import { Button, ButtonRow, isWide, Meta, Note, PaneHeader, StatusDot, Title } from "../components";
+import { Button, ButtonRow, isWide, Meta, Note, PaneHeader, StatusDot, Title, Trail } from "../components";
 import { getWorkspace, type TerminalProgram, terminalTicket, terminalUrl, workspaceFailure } from "../hub";
-import { go, type SigninBack } from "../store";
+import { go, type SigninBack, signinBack } from "../store";
 import { blankScreen, deviceCode, exitCode, feed, inputFrames, keyFrame, plainText, screenLinks, segments, shortUrl } from "../terminal";
 
 const TITLE: Record<TerminalProgram, string> = {
@@ -181,7 +181,11 @@ function SigninSteps(props: {
                 disabled={!props.link}
                 busy={!props.link && !props.problem}
                 onPress={() => void openUrl(props.link).catch(() => {})}
-              />
+              >
+                <If when={props.open && !props.link && !props.problem}>
+                  <Trail tone="primary-foreground" />
+                </If>
+              </Button>
             </SigninStep>
             <SigninStep n={2} title={words.then} detail={words.hint}>
               <If when={claude}>
@@ -246,7 +250,7 @@ export function Terminal(props: { id: string; program: TerminalProgram; back?: S
   const trouble = signal("");
   /** A code went off; the page waits for the program to take it. */
   const checking = signal(false);
-  const leave = () => (props.back ? go({ name: props.back }) : go({ name: "workspace", id: props.id }));
+  const leave = () => go(props.back ? signinBack(props.back) : { name: "workspace", id: props.id });
   let socket: WebSocket | null = null;
   let stopped = false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -386,7 +390,7 @@ export function Terminal(props: { id: string; program: TerminalProgram; back?: S
     <View testID={`terminal-page-${props.program}`} class="flex-1">
       <PaneHeader
         title={(props.back ? SIGNIN_TITLE[props.program] : undefined) ?? TITLE[props.program]}
-        subtitle={props.back ? "Your computer" : name() || "In this copy"}
+        subtitle={!props.back ? name() || "In this copy" : typeof props.back === "object" && "thread" in props.back ? "This task's copy" : "Your computer"}
         onBack={leave}
         status={
           <>
@@ -394,6 +398,9 @@ export function Terminal(props: { id: string; program: TerminalProgram; back?: S
             <Text testID="terminal-state" class={"text-meta text-muted-foreground"}>
               {state()}
             </Text>
+            <If when={state() === "Connecting…"}>
+              <Trail testID="connecting-trail" />
+            </If>
           </>
         }
         actions={

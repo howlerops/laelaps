@@ -5,26 +5,9 @@
 import { platform, signal, Text, View } from "nsh";
 import { Button, isWide } from "../components";
 import { fileFailure, type IdeaFile, readSoFar, readTalk, uploadsOf, whyNot } from "../ideaFiles";
-import { pickFiles } from "../uploads";
-import { Sending } from "./IdeaFiles";
 
 /** Where the hub can read recordings, and there is something to pick one with. */
 export const takesRecordings = (id: string) => uploadsOf(id).reader() === true && platform.idiom !== "terminal";
-
-export function UploadTalk(props: { id: string }) {
-  const pick = async () => {
-    try {
-      await uploadsOf(props.id).add(await pickFiles(), true);
-    } catch {
-      // Nothing was picked.
-    }
-  };
-  return (
-    <If when={takesRecordings(props.id)}>
-      <Button testID="talk-upload" size={isWide() ? "sm" : "md"} icon="plus" label="Upload a talk" onPress={() => void pick()} />
-    </If>
-  );
-}
 
 function Recording(props: { idea: string; file: IdeaFile }) {
   const busy = signal(false);
@@ -53,7 +36,7 @@ function Recording(props: { idea: string; file: IdeaFile }) {
         </Text>
       </View>
       <If when={stopped()}>
-        <Button testID={`recording-again-${props.file.id}`} size={isWide() ? "sm" : "md"} label="Try again" accessibilityLabel={`Try to read ${props.file.name} again`} disabled={busy()} onPress={() => void again()} />
+        <Button testID={`recording-again-${props.file.id}`} action="read-again" about={props.file.name} size={isWide() ? "sm" : "md"} label="Try again" accessibilityLabel={`Try to read ${props.file.name} again`} disabled={busy()} onPress={() => void again()} />
       </If>
     </View>
   );
@@ -62,12 +45,8 @@ function Recording(props: { idea: string; file: IdeaFile }) {
 export const recordings = (id: string) => (uploadsOf(id).files() ?? []).filter((f) => f.reading && f.reading.state !== "done");
 
 export function Recordings(props: { id: string }) {
-  const sending = uploadsOf(props.id);
   return (
     <>
-      <Each of={sending.list().filter((u) => u.talk)} key={(u) => u.key}>
-        {(u) => <Sending upload={u()} again={sending.again(u())} onAgain={() => void sending.retry(u())} onDrop={() => void sending.remove(u())} />}
-      </Each>
       <Each of={recordings(props.id)} key={(f) => f.id}>
         {(f) => <Recording idea={props.id} file={f()} />}
       </Each>

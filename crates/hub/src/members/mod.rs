@@ -1,10 +1,11 @@
 //! Org members and invites (M2-003b, plan §3 Settings "members", §4.2 "Auth").
 //!
 //! - `GET /v1/members` (viewer): the caller's org members.
-//! - `POST /v1/invites {github_login, role?}` (admin): invite a GitHub login. The role may not
-//!   exceed the inviter's own. GitHub sign-in, which accepted invites, is gone (the email sign-in
-//!   lets one address in), so an invite is recorded but nobody can accept it for now.
+//! - `POST /v1/invites {github_login, github_id?, role?}` (admin): invite a GitHub account. The
+//!   role may not exceed the inviter's own. The hub sends nothing: the inviter tells the person,
+//!   who joins by signing in with that GitHub account ([`accept`]).
 //! - `GET /v1/invites` (admin), `DELETE /v1/invites/{id}` (admin): open invites, revoke one.
+//! - `PATCH /v1/members/me {display_name}` (anyone): what the others see you as.
 //! - `PATCH /v1/members/{user_id} {role}`, `DELETE /v1/members/{user_id}` (admin): change a role
 //!   or remove a member. Never above your own role, never yourself (so an org keeps an owner),
 //!   and a removed member's sessions in the org are revoked at once.
@@ -20,9 +21,10 @@ use crate::audit::{self, Event};
 use crate::auth::policy::{OrgPolicy, member_policy};
 use crate::auth::token::new_id;
 use crate::auth::{Principal, authenticate};
-use crate::db::{Db, DbError, Role, Row, int, opt_text, text};
+use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::threads::ApiError;
 
+pub mod accept;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
 
@@ -125,6 +127,7 @@ pub async fn handle(
             200,
             revoke_invite(db, caller, target, now_ms, request_id).await?,
         )),
+        ("PATCH", Some("member.name")) => Ok((200, rename(db, caller, body, request_id).await?)),
         ("PATCH", Some(action)) => Ok((
             200,
             set_role(db, caller, action, target, body, request_id).await?,
@@ -170,6 +173,7 @@ fn invite_json(row: &Row) -> Result<Value, DbError> {
     Ok(json!({
         "id": text(row, "id")?,
         "github_login": text(row, "github_login")?,
+        "github_id": row.get("github_id"),
         "role": text(row, "role")?,
         "invited_by": opt_text(row, "invited_by_user_id")?,
         "created_at_ms": int(row, "created_at_ms")?,
@@ -184,7 +188,7 @@ pub async fn list_invites(
 ) -> Result<Value, ApiError> {
     let rows = db
         .query(
-            "SELECT id, github_login, role, invited_by_user_id, created_at_ms, expires_at_ms \
+            "SELECT id, github_login, github_id, role, invited_by_user_id, created_at_ms, expires_at_ms \
              FROM org_invites WHERE org_id = ? AND accepted_at_ms IS NULL \
                AND revoked_at_ms IS NULL AND expires_at_ms > ? ORDER BY created_at_ms, id",
             &[caller.org_id.as_str().into(), now_ms.into()],
@@ -230,14 +234,28 @@ pub async fn create_invite(
             ));
         }
     };
+    // The account's numeric id, as `GET /v1/github/users/{login}` gave it.
+    let github_id = match body.get("github_id") {
+        None | Some(Value::Null) => None,
+        Some(id) => Some(id.as_i64().filter(|id| *id > 0).ok_or_else(|| {
+            ApiError::invalid_request("github_id must be the GitHub account's numeric id")
+        })?),
+    };
     let role = parse_role(body.get("role"), Some(Role::Member))?;
     require_not_above(caller, role, "invite")?;
 
+    let id_param = github_id.map_or(Param::Null, Param::Int);
     let already_member = db
         .query(
             "SELECT m.user_id FROM members m JOIN users u ON u.id = m.user_id \
-             WHERE m.org_id = ? AND lower(u.github_login) = ?",
-            &[caller.org_id.as_str().into(), login.as_str().into()],
+             LEFT JOIN github_accounts g ON g.user_id = u.id \
+             WHERE m.org_id = ?1 AND (lower(u.github_login) = ?2 OR lower(g.login) = ?2 \
+               OR u.github_id = ?3 OR g.github_id = ?3)",
+            &[
+                caller.org_id.as_str().into(),
+                login.as_str().into(),
+                id_param.clone(),
+            ],
         )
         .await
         .map_err(db_failure)?;
@@ -265,7 +283,7 @@ pub async fn create_invite(
     let inserted = db
         .execute(
             "INSERT INTO org_invites (id, org_id, github_login, role, invited_by_user_id, \
-             created_at_ms, expires_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)",
+             created_at_ms, expires_at_ms, github_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             &[
                 id.as_str().into(),
                 caller.org_id.as_str().into(),
@@ -274,6 +292,7 @@ pub async fn create_invite(
                 caller.user_id.as_str().into(),
                 now_ms.into(),
                 expires_at_ms.into(),
+                id_param,
             ],
         )
         .await;
@@ -289,6 +308,7 @@ pub async fn create_invite(
         "invite": {
             "id": id,
             "github_login": login,
+            "github_id": github_id,
             "role": role.as_str(),
             "expires_at_ms": expires_at_ms,
         }
@@ -397,6 +417,40 @@ pub async fn set_role(
     .await
     .map_err(db_failure)?;
     Ok(json!({ "user_id": user_id, "role": new_role.as_str() }))
+}
+
+/// The longest name a person may give themselves.
+const MAX_NAME_CHARS: usize = 80;
+
+/// `PATCH /v1/members/me {display_name}`: the caller's own name, as the others see it beside what
+/// they write.
+async fn rename(
+    db: &impl Db,
+    caller: &Principal,
+    body: &Value,
+    request_id: &str,
+) -> Result<Value, ApiError> {
+    let name = body
+        .get("display_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| {
+            (1..=MAX_NAME_CHARS).contains(&name.chars().count()) && !name.contains(char::is_control)
+        })
+        .ok_or_else(|| {
+            ApiError::invalid_request(format!("display_name is 1-{MAX_NAME_CHARS} characters"))
+        })?;
+    let user = caller.user_id.as_str();
+    let event = Event::by(caller, "member.name", "user", user, request_id, json!({}));
+    audit::record(db, &event).await?;
+    db.execute(
+        "UPDATE users SET display_name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+         WHERE id = ?",
+        &[name.into(), user.into()],
+    )
+    .await
+    .map_err(db_failure)?;
+    Ok(json!({ "user_id": user, "display_name": name }))
 }
 
 pub async fn remove_member(
