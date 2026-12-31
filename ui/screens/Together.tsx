@@ -2,7 +2,7 @@
 // What anybody types is on everybody's screen at once, and a wording is kept whenever the writing pauses.
 // The text is plain, as in the old box: # makes a heading and - a list.
 
-import { cleanup, effect, keymap, Text, untracked, View } from "nsh";
+import { cleanup, effect, keymap, type PressEvent, Text, untracked, View } from "nsh";
 import { Editor, type EditorDecoration, type EditorRef, type EditorSelection } from "nsh/base";
 import { Button, Field, isWide, Meta } from "../components";
 import { session } from "../hub";
@@ -96,6 +96,17 @@ export function Together(props: { live: LivePage; note: string; onDone: () => vo
   effect(() => {
     if (isWide()) untracked(() => editor?.focus());
   });
+  // The Editor hears presses on its lines only. One in the room around them would leave no field in focus,
+  // and what's typed next would be the app's shortcuts. Below the last line you write on at the end.
+  const around = async (press: PressEvent) => {
+    if (!editor) return;
+    editor.focus();
+    const [end] = positions(box.text, [box.text.length]);
+    const [last] = await editor.rangeBounds({ start: end, end });
+    if (last && press.pagePosition.y >= last.pageBounds.origin.y + last.pageBounds.size.height) editor.setSelections([{ anchor: end, head: end }]);
+    // The others see where you are again: leaving the box took that away.
+    selected({ selections: await editor.selections() });
+  };
   const said = () => {
     if (props.note) return props.note;
     if (live.tooLong()) return "That was too long for one page, so it was taken back. Put some of it in notes, with Add.";
@@ -107,7 +118,7 @@ export function Together(props: { live: LivePage; note: string; onDone: () => vo
       <Field testID="idea-title" label="Title" value={live.title()} onChange={(value) => page.name(value)} />
       <View class="gap-1.5">
         <Text class="text-meta font-medium text-muted-foreground">Page</Text>
-        <View class="overflow-hidden rounded-md border border-raised bg-raised p-3">
+        <View testID="idea-paper" class="overflow-hidden rounded-md border border-raised bg-raised p-3" accessible={false} focusable={false} onPress={(press) => void around(press).catch(() => {})}>
           <Editor
             ref={editor}
             testID="idea-text-edit"
