@@ -24,6 +24,10 @@ env:
 jobs:
   reader:
     runs-on: ubuntu-latest
+    # The Cloudflare token (it sets the A2A Worker's key) is a secret of the `production`
+    # environment, open to main alone. A pull request runs with no environment, so it gets no
+    # token (it only builds the image and tries it).
+    environment: ${{ github.event_name != 'pull_request' && 'production' || '' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
