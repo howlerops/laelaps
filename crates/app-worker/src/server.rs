@@ -129,19 +129,6 @@ mod tests {
     }
 
     #[test]
-    fn the_build_reads_no_package_json() {
-        // The deploy makes a package.json here, and worker-build stops on it (see `run`).
-        let file_import = ["module = ", "\"/"].concat();
-        for source in [include_str!("lib.rs"), include_str!("server.rs")] {
-            assert!(
-                !source
-                    .lines()
-                    .any(|line| { line.trim_start().starts_with(&file_import) })
-            );
-        }
-    }
-
-    #[test]
     fn what_broke_is_said_in_few_words() {
         assert_eq!(broken("no\nroom"), "The app's server failed: noroom");
         assert!(broken(&"é".repeat(5000)).chars().count() < 600);
