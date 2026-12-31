@@ -38,6 +38,8 @@ parts work together is in [docs/how-it-works.md](docs/how-it-works.md).
 - **Flows Worker** (`crates/flows-worker`): the Flow Durable Object, one per flow run.
 - **Sketch Worker** (`crates/sketch-worker`): opens the sketches of ideas, web pages an agent built,
   on an address of their own.
+- **Page Worker** (`crates/page-worker`): the room of an idea's page, where several people write
+  at once.
 - **Workspace Worker** (`workers/workspace`, TypeScript): starts, stops, backs up and wakes
   sandbox containers.
 - **`sm`** (`crates/runner`): pairs a machine with the hub and drives agents over ACP. It

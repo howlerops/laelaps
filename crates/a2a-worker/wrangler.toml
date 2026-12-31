@@ -105,6 +105,12 @@ name = "RATE_LIMIT_A2A_PUSH"
 namespace_id = "1003"
 simple = { limit = 600, period = 60 }
 
+# IDEA-044: the room of an idea's page saves before an agent reads it, and hears when it wrote on it
+# (hub::ideas::live).
+[[services]]
+binding = "PAGE"
+service = "laelaps-page"
+
 # ---- Production --------------------------------------------------------------------------------
 
 [env.production]
@@ -148,6 +154,10 @@ script_name = "sm-hub-flows-production"
 name = "WORKSPACE"
 class_name = "WorkspaceDO"
 script_name = "sm-workspace"
+
+[[env.production.services]]
+binding = "PAGE"
+service = "laelaps-page-production"
 
 [[env.production.d1_databases]]
 binding = "DB"

@@ -299,6 +299,14 @@ pub async fn call(db: &impl Db, grant: &Grant, call: Call<'_>) -> Result<Option<
             let saved = writer(db, grant, call.now_ms)
                 .save_as(&grant.idea_id, call.agent(), read, &args)
                 .await?;
+            // Beside what people wrote meanwhile: words the agent hasn't been given yet.
+            if args.get("body") != Some(&saved["body"]) {
+                return Ok(Some(format!(
+                    "Saved: the page is at version {} now, your changes beside what people wrote there \
+                     while you worked. Read the idea again before you write on it again.",
+                    saved["version"]
+                )));
+            }
             if let Some(version) = saved["version"].as_i64() {
                 ask::has_read(db, &grant.thread_id, version).await?;
             }

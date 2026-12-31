@@ -86,6 +86,12 @@ service = "sm-hub-a2a"
 binding = "DESK"
 service = "laelaps-desk"
 
+# IDEA-044: the page Worker (crates/page-worker) has the room of an idea's page, where several people
+# write at once; the hub hands it the two routes to it.
+[[services]]
+binding = "PAGE"
+service = "laelaps-page"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["TracerHub"]
@@ -264,6 +270,10 @@ service = "sm-hub-a2a-production"
 [[env.production.services]]
 binding = "DESK"
 service = "laelaps-desk-production"
+
+[[env.production.services]]
+binding = "PAGE"
+service = "laelaps-page-production"
 
 [[env.production.migrations]]
 tag = "v1"

@@ -1588,6 +1588,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "shared-text",
  "thiserror 2.0.21",
  "tower-service",
  "worker",
@@ -2421,6 +2422,18 @@ dependencies = [
  "elliptic-curve",
  "primeorder",
  "sha2",
+]
+
+[[package]]
+name = "page-worker"
+version = "0.1.0"
+dependencies = [
+ "hub",
+ "serde",
+ "serde_json",
+ "shared-text",
+ "worker",
+ "worker-macros",
 ]
 
 [[package]]
@@ -3605,6 +3618,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
 dependencies = [
  "lazy_static",
+]
+
+[[package]]
+name = "shared-text"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

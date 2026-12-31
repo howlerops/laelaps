@@ -29,6 +29,9 @@ pub const A2A_BINDING: &str = "A2A";
 /// The service binding to the desk Worker (crates/desk-worker, APP-003), which has the apps that tasks
 /// built. Like the A2A Worker it has no public URL, and gets its requests the same way.
 pub const DESK_BINDING: &str = "DESK";
+/// The service binding to the page Worker (crates/page-worker, IDEA-044), where people write on an idea's
+/// page at once. Without it the two routes are `404`, and the page is saved by one person at a time.
+pub const PAGE_BINDING: &str = crate::ideas::live::PAGE_BINDING;
 /// Set by the hub (to `1`) when its dev fixtures are on; read by the A2A Worker only.
 pub const DEV_FIXTURES_HEADER: &str = "x-sm-dev-fixtures";
 /// Set by the hub (to `1`) on the calls its fleet MCP server makes for a task (IDEA-003,
@@ -90,7 +93,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/threads/{thread_id}/context", any(forward))
         // Ideas (IDEA-001, `ideas`).
         .route("/v1/ideas", any(forward))
-        .route("/v1/ideas/{*rest}", any(forward))
+        .route("/v1/ideas/{*rest}", any(forward_idea))
         // Connected GitHub accounts, their repos and branches (M6-001c, `github::accounts`).
         .route("/v1/github/{*rest}", any(forward))
         // A yes to one CI change where a repo's switch is off (M1A-017f, `github::ci_files`).
@@ -117,6 +120,19 @@ async fn forward(State(env): State<AppState>, req: Request) -> Response {
 #[worker::send]
 async fn forward_desk(State(env): State<AppState>, req: Request) -> Response {
     pass(&env, req, DESK_BINDING, false).await
+}
+
+/// An idea's routes, but for the room of its page (IDEA-044): a ticket for it, and its WebSocket. The router
+/// takes no `/v1/ideas/{id}/live` beside `/v1/ideas/{*rest}`.
+#[worker::send]
+async fn forward_idea(State(env): State<AppState>, req: Request) -> Response {
+    if !crate::ideas::live::of_the_room(req.uri().path()) {
+        return pass(&env, req, A2A_BINDING, false).await;
+    }
+    if env.service(PAGE_BINDING).is_err() {
+        return error_response(&ApiError::not_found("nobody writes together here"));
+    }
+    pass(&env, req, PAGE_BINDING, false).await
 }
 
 /// The sign-in routes also carry the hub's `SIGNIN_EMAIL`: the GitHub sign-in links the account
