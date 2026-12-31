@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use serde_json::{Map, Value};
 
 use super::{
-    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, builds, cloud, detours, enabled, files,
+    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, builds, cloud, detours, enabled, files, live,
     moments, readings, readings_net, sketch_passes, sketches, talks, thoughts, too_large, trash,
     uploads,
 };
@@ -246,7 +246,11 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             request_id: &request_id,
             now_ms,
         };
-        match (method.as_str(), parts.as_slice()) {
+        // What people are typing on the page is part of it for the agent that starts on it now.
+        if let ("POST", ["", id, "ask" | "builds"]) = (method.as_str(), parts.as_slice()) {
+            live::ask_room(&env, id, live::FLUSH).await;
+        }
+        let answer = match (method.as_str(), parts.as_slice()) {
             ("GET", [""]) if flag(&query, "deleted") => trash::list(&db, &caller).await,
             ("GET", [""]) => super::list(&db, &caller, cursor(&query)?).await,
             ("POST", [""]) => {
@@ -457,7 +461,16 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 "method_not_allowed",
                 format!("{path} does not take {method}"),
             )),
+        };
+        // Whoever writes on the page sees at once what was saved past them, or that the idea is gone.
+        if let ("POST" | "DELETE", ["", id] | ["", id, "versions", ..]) =
+            (method.as_str(), parts.as_slice())
+            && !id.is_empty()
+            && answer.is_ok()
+        {
+            live::ask_room(&env, id, live::LOOK).await;
         }
+        answer
     }
     .await;
     match content {
