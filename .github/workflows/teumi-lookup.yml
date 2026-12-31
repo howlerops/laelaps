@@ -1,0 +1,32 @@
+# Temporary (Dec 31): checks Teumi v0.1.22's release for the image pin. Downloads the archive,
+# SHA256SUMS and its signature, checks the signature with v0.1.21's release key; runs nothing.
+name: teumi-lookup
+on:
+  push:
+    branches: [claude/teumi-0.1.22]
+    paths: ['.github/workflows/teumi-lookup.yml']
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set -eu
+          gh api repos/howlerops/teumi/releases/tags/v0.1.22 --jq '"tag \(.tag_name) target \(.target_commitish) published \(.published_at)", (.assets[] | "  \(.name)\t\(.size)\t\(.digest)")'
+          gh api repos/howlerops/teumi/git/ref/tags/v0.1.22 --jq '.object | "ref \(.type) \(.sha)"'
+          rel=https://github.com/howlerops/teumi/releases/download/v0.1.22
+          mkdir dl && cd dl
+          for n in teumi-x86_64-unknown-linux-gnu.tar.gz SHA256SUMS SHA256SUMS.sig; do curl -fsSLO "$rel/$n"; done
+          echo "== SHA256SUMS"; cat SHA256SUMS
+          sha256sum teumi-x86_64-unknown-linux-gnu.tar.gz
+          printf 'teumi %s\n' 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPuviyEyVNCTWoHm5hoCI+cbmcTE0YoED4D8WEQJxi0B teumi-release' > signers
+          ssh-keygen -Y verify -f signers -I teumi -n teumi-release -s SHA256SUMS.sig < SHA256SUMS
+          grep ' teumi-x86_64-unknown-linux-gnu.tar.gz$' SHA256SUMS | sha256sum -c -
+          tar -tzvf teumi-x86_64-unknown-linux-gnu.tar.gz
+          mkdir x && tar -xzf teumi-x86_64-unknown-linux-gnu.tar.gz -C x teumi
+          echo "glibc: $(objdump -T x/teumi | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+          echo "== release notes"; gh api repos/howlerops/teumi/releases/tags/v0.1.22 --jq .body
