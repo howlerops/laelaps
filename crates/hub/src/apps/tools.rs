@@ -114,10 +114,12 @@ pub fn definitions() -> Value {
                         address is a file of the app. App keeps things in its own SQLite storage, one for \
                         the whole app, new with each version you show. It gets no env, no keys and no \
                         network; cookies, redirects, WebSockets and alarms don't work, and a request holds \
-                        1 MB. To build it here, the crate has wasm-bindgen pinned to what \
-                        `wasm-bindgen --version` says, and under \
-                        [package.metadata.wasm-pack.profile.release] wasm-opt = false, since that tool \
-                        can't be downloaded. For now such an app can be tried but not put live: tell the \
+                        1 MB. To build it here, Cargo.toml pins two crates with = to what is on this \
+                        computer, since newer ones don't fit it: worker to the version that \
+                        `worker-build --version` says and wasm-bindgen to the one that \
+                        `wasm-bindgen --version` says (wasm-bindgen = \"=0.2.129\", not \"0.2.129\"). \
+                        Under [package.metadata.wasm-pack.profile.release] it has wasm-opt = false, \
+                        since that tool can't be downloaded. For now such an app can be tried but not put live: tell the \
                         person."
                 }
             },
