@@ -52,6 +52,9 @@ export type Item = {
   result?: string;
   /** A tool call's diffs (Activity diff), one per path. */
   diffs?: Diff[];
+  /** Every file a tool call changed, where its diffs tell only some (ToolCallEnd.files, Teumi 0.1.22):
+   * the names, and how many more it changed past the 2,000 named. */
+  named?: { files: { path: string; new: boolean }[]; more: number };
   /** A tool call's terminal output (Activity terminal). */
   output?: string;
   /** An interrupt's tool call, and its message. */
@@ -439,9 +442,11 @@ export function apply(t: Transcript, env: Envelope): boolean {
         upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { args: clone(e.raw_input) as Record<string, unknown> });
       }
       break;
-    case "ToolCallEnd":
-      upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { status: str(e.status) ?? "completed" });
+    case "ToolCallEnd": {
+      const named = namedOf(e.files);
+      upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { status: str(e.status) ?? "completed", ...(named ? { named } : {}) });
       break;
+    }
     case "ToolCallResult": {
       const result = textOf(e.content);
       upsert(t, "tool", str(e.tool_call_id) ?? `seq${env.seq}`, env, { result });
@@ -566,7 +571,18 @@ export function lostWords(lost: NonNullable<Item["lost"]>, agent: string, files:
 // ---- what a person reads (standard §6 Transcript) ------------------------------------------------
 
 /** A file the agent changed in one turn: its diffs, and the lines they add and remove. */
-export type Changed = { path: string; diffs: Diff[]; added: number; removed: number; /** Where it was before it moved. */ from?: string; /** It is no longer there. */ gone?: boolean };
+export type Changed = {
+  path: string;
+  diffs: Diff[];
+  added: number;
+  removed: number;
+  /** Where it was before it moved. */
+  from?: string;
+  /** It is no longer there. */
+  gone?: boolean;
+  /** The agent named it as changed (or made) but sent none of its lines. */
+  unseen?: "new" | "changed";
+};
 
 /** The transcript as it is drawn: a message, an answer or a failure is its own block; the steps
  * between them fold into one; a turn's plan and changed files come after its last answer. */
@@ -593,6 +609,31 @@ export function countLines(diff: Diff): { added: number; removed: number } {
 }
 
 /** The files `items` changed, in the order first touched. */
+/** The folder that names are told from: what is left of a diff's path when a name is cut off its end. */
+function rootOf(diffs: Diff[], names: { path: string }[]): string {
+  // The longest name that ends a diff's path is that file's own: "lib.rs" may be another file than "src/lib.rs".
+  let best = "";
+  for (const diff of diffs) {
+    if (!diff.path.startsWith("/")) continue;
+    for (const named of names)
+      if (named.path.length > best.length && diff.path.endsWith(`/${named.path}`)) best = named.path;
+    if (best) return diff.path.slice(0, -best.length - 1);
+  }
+  return "";
+}
+
+/** ToolCallEnd's `files`, or undefined when it has none or not in that shape. */
+function namedOf(value: unknown): Item["named"] {
+  if (!value || typeof value !== "object") return undefined;
+  const { files, more } = value as { files?: unknown; more?: unknown };
+  if (!Array.isArray(files)) return undefined;
+  const list = files.flatMap((f) => {
+    const path = f && typeof f === "object" ? str((f as { path?: unknown }).path) : undefined;
+    return path ? [{ path, new: (f as { new?: unknown }).new === true }] : [];
+  });
+  return { files: list, more: typeof more === "number" && Number.isFinite(more) && more > 0 ? Math.floor(more) : 0 };
+}
+
 export function changedFiles(items: Item[]): Changed[] {
   const files = new Map<string, Changed>();
   for (const item of items) {
@@ -603,6 +644,15 @@ export function changedFiles(items: Item[]): Changed[] {
       const file = files.get(diff.path) ?? { path: diff.path, diffs: [], added: 0, removed: 0 };
       const { added, removed } = countLines(diff);
       files.set(diff.path, { ...file, diffs: [...file.diffs, diff], added: file.added + added, removed: file.removed + removed, gone: takes && diff.newText === "" && (diff.oldText ?? "") !== "" });
+    }
+    // The files it named past its diffs: in the list, with no lines to show. Teumi names them from its
+    // folder and tells its diffs' paths whole, so a name is put under the folder that a diff shows.
+    const names = item.named?.files ?? [];
+    const root = names.length > 0 ? rootOf(item.diffs ?? [], names) : "";
+    for (const named of names) {
+      const path = root && !named.path.startsWith("/") ? `${root}/${named.path}` : named.path;
+      if (files.has(path)) continue;
+      files.set(path, { path, diffs: [], added: 0, removed: 0, unseen: named.new ? "new" : "changed" });
     }
   }
   return [...files.values()];

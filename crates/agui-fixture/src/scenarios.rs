@@ -101,6 +101,7 @@ fn tool_end(tool_call_id: &str, status: ToolCallEndStatus) -> ToolCallEnd {
     ToolCallEnd {
         tool_call_id: tool_call_id.to_owned(),
         status,
+        files: None,
     }
 }
 

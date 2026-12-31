@@ -471,7 +471,7 @@ function FileRow(props: { view: WorkView; keys: Keys; file: Changed; under?: str
   const shown = () => (props.under && props.file.path.startsWith(`${props.under}/`) ? props.file.path.slice(props.under.length + 1) : props.file.path);
   const at = () => shown().lastIndexOf("/") + 1;
   return (
-    <PressRow id={`file:${props.file.path}`} keys={props.keys} testID={`file-${props.file.path}`} label={`${props.file.path}: ${props.file.added} added, ${props.file.removed} removed`} selected={props.view.path() === props.file.path} onPress={() => props.view.openFile(props.file.path)}>
+    <PressRow id={`file:${props.file.path}`} keys={props.keys} testID={`file-${props.file.path}`} label={props.file.unseen ? `${props.file.path}: ${props.file.unseen === "new" ? "new, " : ""}no lines sent` : `${props.file.path}: ${props.file.added} added, ${props.file.removed} removed`} selected={props.view.path() === props.file.path} onPress={() => props.view.openFile(props.file.path)}>
       <View class="w-4 shrink-0" />
       <View class="flex-1 flex-row">
         <If when={at() > 0}>
@@ -484,6 +484,9 @@ function FileRow(props: { view: WorkView; keys: Keys; file: Changed; under?: str
       </If>
       <If when={!!props.file.from && props.file.diffs.length > 0}>
         <Text class="shrink-0 text-meta leading-[1.6] text-muted-foreground">moved</Text>
+      </If>
+      <If when={!!props.file.unseen}>
+        <Text class="shrink-0 text-meta leading-[1.6] text-muted-foreground">{props.file.unseen === "new" ? "new, no lines sent" : "no lines sent"}</Text>
       </If>
       <Counts added={props.file.added} removed={props.file.removed} />
     </PressRow>
@@ -735,6 +738,7 @@ export function FileView(props: { view: WorkView; /** Where Back goes. */ backTo
   const said = () => {
     const f = file();
     if (!f) return "This file's change is no longer here.";
+    if (f.unseen) return f.unseen === "new" ? "The agent made this file, but sent none of its lines." : "A command changed this file. The agent named it, but sent none of its lines.";
     if (deleted(f)) return `Deleted. Its ${many(countLines(f.diffs.at(-1)!).removed, "line")} are gone.`;
     if (kind() === "moved") return "Not a line of it changed.";
     if (kind() === "same") return `All it got is ${swapWords(v.all()) || "the change the others got"}.`;

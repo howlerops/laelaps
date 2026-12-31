@@ -126,6 +126,28 @@ test("files a command changed beyond those that were told are counted, never lef
   assert.equal(work.unlistedOf([command("... 3 more files changed", told)]), 0);
 });
 
+test("a step's end names every file it changed: those without lines are listed as such, and only the rest is counted", () => {
+  const t = empty();
+  const send = (seq, event) => apply(t, { seq, task_id: "t", run_id: "r", ts: new Date(seq * 1000).toISOString(), event });
+  send(1, { type: "ToolCallStart", tool_call_id: "c1", kind: "execute", title: "sed", status: "in_progress" });
+  send(2, { type: "ToolCallArgs", tool_call_id: "c1", raw_input: { command: "sed -i s/a/b/ *" } });
+  send(3, { type: "Activity", activity_type: "diff", mode: "snapshot", content: { tool_call_id: "c1", path: "/workspace/src/a.rs", old_text: "a\n", new_text: "b\n" } });
+  send(4, { type: "ToolCallResult", tool_call_id: "c1", content: [{ type: "text", text: "files changed by this command:\na.rs\n... 242 more files changed" }] });
+  send(5, { type: "ToolCallEnd", tool_call_id: "c1", status: "completed", files: { files: [{ path: "a.rs" }, { path: "src/a.rs" }, { path: "src/b.rs" }, { path: "NEW.md", new: true }], more: 7 } });
+  const files = work.filesOf(t.items, work.shorten("/workspace"));
+  assert.deepStrictEqual(files.map((f) => [f.path, f.unseen ?? null, f.diffs.length]), [["src/a.rs", null, 1], ["a.rs", "changed", 0], ["src/b.rs", "changed", 0], ["NEW.md", "new", 0]]);
+  // The 242 of the old count are named now; only those past the names stay unlisted.
+  assert.equal(work.unlistedOf(t.items), 7);
+  const groups = work.fileGroups(files);
+  assert.equal(groups.count, 4);
+  assert.equal(groups.added, 1);
+});
+
+test("names alone, with no lines at all, are still named from the task's folder", () => {
+  const named = work.namedFiles([{ path: "/workspace/x.rs", diffs: [], added: 0, removed: 0, unseen: "changed" }], work.shorten("/workspace"));
+  assert.deepStrictEqual(named.map((f) => f.path), ["x.rs"]);
+});
+
 test("a thought belongs to the call it led to, and a step without words says what it did", () => {
   const item = (id, fields) => ({ id, key: id, seq: 1, ...fields });
   const [step] = work.turnSteps([item("user:m", { kind: "user", text: "go" }), item("reasoning:1", { kind: "reasoning", text: "Hm" }), item("tool:1", { kind: "tool", toolKind: "execute", args: { command: "ls" }, status: "completed" })], false);

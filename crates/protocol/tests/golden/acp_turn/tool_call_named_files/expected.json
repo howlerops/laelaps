@@ -1,0 +1,227 @@
+[
+  {
+    "v": 1,
+    "seq": 1,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": null,
+    "ts": "2026-10-27T22:00:01.000Z",
+    "event": {
+      "type": "UserMessage",
+      "message_id": "msg_1",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Rename the crate everywhere."
+        }
+      ],
+      "author": {
+        "kind": "user",
+        "id": "usr_local"
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 2,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": "run_1",
+    "ts": "2026-10-27T22:00:01.000Z",
+    "event": {
+      "type": "RunStarted",
+      "reason": "prompt"
+    }
+  },
+  {
+    "v": 1,
+    "seq": 3,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": "run_1",
+    "ts": "2026-10-27T22:00:02.000Z",
+    "event": {
+      "type": "ToolCallStart",
+      "tool_call_id": "call_r1",
+      "title": "sed -i s/modron/teumi/ in every file",
+      "kind": "execute",
+      "status": "in_progress"
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_r1",
+        "title": "sed -i s/modron/teumi/ in every file",
+        "kind": "execute",
+        "status": "in_progress",
+        "rawInput": {
+          "command": "sed -i s/modron/teumi/ $(git ls-files)"
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 4,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": "run_1",
+    "ts": "2026-10-27T22:00:02.000Z",
+    "event": {
+      "type": "ToolCallArgs",
+      "tool_call_id": "call_r1",
+      "raw_input": {
+        "command": "sed -i s/modron/teumi/ $(git ls-files)"
+      }
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_r1",
+        "title": "sed -i s/modron/teumi/ in every file",
+        "kind": "execute",
+        "status": "in_progress",
+        "rawInput": {
+          "command": "sed -i s/modron/teumi/ $(git ls-files)"
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 5,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": "run_1",
+    "ts": "2026-10-27T22:00:03.000Z",
+    "event": {
+      "type": "Activity",
+      "activity_id": "call_r1:src/lib.rs",
+      "activity_type": "diff",
+      "mode": "snapshot",
+      "content": {
+        "tool_call_id": "call_r1",
+        "path": "src/lib.rs",
+        "old_text": "use modron;\n",
+        "new_text": "use teumi;\n"
+      }
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_r1",
+        "status": "completed",
+        "content": [
+          {
+            "type": "diff",
+            "path": "src/lib.rs",
+            "oldText": "use modron;\n",
+            "newText": "use teumi;\n"
+          }
+        ],
+        "_meta": {
+          "com.howlerops.teumi/files": {
+            "files": [
+              {
+                "path": "src/lib.rs"
+              },
+              {
+                "path": "src/main.rs"
+              },
+              {
+                "path": "docs/NAME.md",
+                "new": true
+              }
+            ],
+            "more": 5
+          }
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 6,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": "run_1",
+    "ts": "2026-10-27T22:00:03.000Z",
+    "event": {
+      "type": "ToolCallEnd",
+      "tool_call_id": "call_r1",
+      "status": "completed",
+      "files": {
+        "files": [
+          {
+            "path": "src/lib.rs"
+          },
+          {
+            "path": "src/main.rs"
+          },
+          {
+            "path": "docs/NAME.md",
+            "new": true
+          }
+        ],
+        "more": 5
+      }
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_r1",
+        "status": "completed",
+        "content": [
+          {
+            "type": "diff",
+            "path": "src/lib.rs",
+            "oldText": "use modron;\n",
+            "newText": "use teumi;\n"
+          }
+        ],
+        "_meta": {
+          "com.howlerops.teumi/files": {
+            "files": [
+              {
+                "path": "src/lib.rs"
+              },
+              {
+                "path": "src/main.rs"
+              },
+              {
+                "path": "docs/NAME.md",
+                "new": true
+              }
+            ],
+            "more": 5
+          }
+        }
+      }
+    }
+  },
+  {
+    "v": 1,
+    "seq": 7,
+    "thread_id": "th_1",
+    "task_id": "tk_1",
+    "run_id": "run_1",
+    "ts": "2026-10-27T22:00:04.000Z",
+    "event": {
+      "type": "RunFinished",
+      "outcome": {
+        "type": "success",
+        "stop_reason": "end_turn"
+      }
+    },
+    "raw": {
+      "source": "acp",
+      "payload": {
+        "stopReason": "end_turn"
+      }
+    }
+  }
+]

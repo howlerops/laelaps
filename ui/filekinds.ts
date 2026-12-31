@@ -101,7 +101,8 @@ export function sharedSwaps(files: FileIn[]): Swap[] {
     for (const hunk of file.hunks) for (const swap of swapsIn(hunk)) mine.set(JSON.stringify([swap.old, swap.new]), swap);
     for (const [key, swap] of mine) count.set(key, { swap, files: (count.get(key)?.files ?? 0) + 1 });
   }
-  const enough = Math.max(SHARED_FILES, files.length * SHARED_PART);
+  // A file named with none of its lines (Teumi names up to 2,000 a step, and sends 20) can't show a swap either way.
+  const enough = Math.max(SHARED_FILES, files.filter((file) => file.hunks.length > 0 || file.deleted || file.from).length * SHARED_PART);
   return [...count.values()].filter((c) => c.files >= enough).sort((a, b) => b.files - a.files || (a.swap.old < b.swap.old ? -1 : 1)).map((c) => c.swap);
 }
 

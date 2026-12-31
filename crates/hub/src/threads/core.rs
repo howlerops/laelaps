@@ -525,6 +525,7 @@ impl<S: ThreadStore> ThreadCore<S> {
             Event::ToolCallEnd(protocol::turn_event::ToolCallEnd {
                 tool_call_id,
                 status: protocol::turn_event::ToolCallEndStatus::Failed,
+                files: None,
             })
         }));
         events.extend(open.steps.into_iter().map(|(step_id, iteration)| {

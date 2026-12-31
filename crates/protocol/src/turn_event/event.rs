@@ -378,6 +378,34 @@ pub struct ToolCallResult {
 pub struct ToolCallEnd {
     pub tool_call_id: String,
     pub status: ToolCallEndStatus,
+    /// Dec 31: every file the call changed, where its diffs tell only some (Teumi from 0.1.22,
+    /// `com.howlerops.teumi/files` in the `_meta` of the step's end). Absent: its diffs are all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<ChangedFiles>,
+}
+
+/// The names of the files a tool call changed: at most [`ChangedFiles::MOST`], then how many more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedFiles {
+    pub files: Vec<ChangedFile>,
+    #[serde(default)]
+    pub more: u64,
+}
+
+impl ChangedFiles {
+    /// The most names one end carries (Teumi names 2,000, about 100 KB).
+    pub const MOST: usize = 2000;
+    /// The most bytes of names one end carries, so that it stays well inside an envelope
+    /// (`MAX_ENVELOPE_BYTES`, 256 KiB) however long the paths are; the rest is counted.
+    pub const BYTES: usize = 128 * 1024;
+}
+
+/// One changed file: its path from the session's folder, and whether the call made it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedFile {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 /// Final tool call status.

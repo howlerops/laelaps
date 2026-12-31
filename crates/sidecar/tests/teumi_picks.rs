@@ -43,6 +43,9 @@ fn user() -> Actor {
     }
 }
 
+/// More files than Teumi tells with their text (20): from 0.1.22 it names them all at the step's end.
+const MANY: &str = "for n in $(seq 1 30); do echo x > made_$n.txt; done; echo made";
+
 /// The script: one run per prompt. Each `sleep` is the time in which the person changes something.
 fn script() -> Value {
     let wait = |run: &str| {
@@ -64,7 +67,9 @@ fn script() -> Value {
         { "prompt": "Third", "turns": [wait("third"), write("third.txt"), { "text": "And the third." }] },
         { "prompt": "Fourth", "turns": circles },
         { "prompt": "Fifth", "turns": [plan("active", "pending"), plan("done", "active"),
-            plan("done", "done"), { "text": "It passes now." }] }
+            plan("done", "done"), { "text": "It passes now." }] },
+        { "prompt": "Sixth", "turns": [{ "calls": [{ "tool": "bash", "args": { "command": MANY } }] },
+            { "text": "Made them." }] }
     ] })
 }
 
@@ -216,6 +221,12 @@ async fn what_a_person_changes_while_teumi_works_counts_at_once() {
     let state = TempDir::new().unwrap();
     let work = TempDir::new().unwrap();
     let work = work.path().canonicalize().unwrap();
+    // Teumi names the files a command changed in a git repository.
+    let git = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&work)
+        .status()
+        .is_ok_and(|status| status.success());
     let script_path = state.path().join("script.json");
     std::fs::write(&script_path, serde_json::to_vec(&script()).unwrap()).unwrap();
     let mut child = tokio::process::Command::new(&bin)
@@ -353,4 +364,33 @@ async fn what_a_person_changes_while_teumi_works_counts_at_once() {
         plan("completed", "completed"),
     ];
     assert_eq!(plans, told, "{end:#?}");
+
+    // 6. A command changes 30 files: the step's end names every one, with none counted as more.
+    // Teumi tells changes in a git repository only.
+    h.prompt("Sixth");
+    let end = h.success().await;
+    let named = end.iter().find_map(|e| match &e.event {
+        Event::ToolCallEnd(tool) => tool.files.clone(),
+        _ => None,
+    });
+    if !git {
+        eprintln!("git missing: the step's names are not checked");
+        return;
+    }
+    let Some(named) = named else {
+        let version = std::process::Command::new(&bin).arg("--version").output();
+        let version = version.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        let version = version.unwrap_or_default();
+        assert!(
+            ["0.1.20", "0.1.21"].iter().any(|v| version.contains(v)),
+            "a Teumi from 0.1.22 names the files a step changed: {version} {end:#?}"
+        );
+        eprintln!("teumi {version} names no changed files: skipping the rest");
+        return;
+    };
+    assert_eq!((named.files.len(), named.more), (30, 0), "{named:?}");
+    assert!(
+        named.files.iter().any(|f| f.path == "made_30.txt" && f.new),
+        "{named:?}"
+    );
 }

@@ -166,8 +166,9 @@ export function withMoves(files: Changed[]): Changed[] {
 const lists = new WeakMap<Diff, Map<string, Changed[]>>();
 export const filesOf = (items: Item[], name?: Short): Changed[] => namedFiles(changedFiles(items), name);
 export function namedFiles(files: Changed[], name: Short = (path) => path): Changed[] {
-  const first = files[0]?.diffs[0];
-  if (!first) return files;
+  const first = files.find((file) => file.diffs[0])?.diffs[0];
+  // Only names, no lines: nothing to pair, nothing worth keeping.
+  if (!first) return files.map((file) => ({ ...file, path: name(file.path) }));
   const mark = `${files.length} ${files.reduce((n, f) => n + f.diffs.length, 0)} ${files.reduce((n, f) => n + f.added, 0)} ${files.reduce((n, f) => n + f.removed, 0)} ${name(files[0]!.path)}`;
   const known = lists.get(first) ?? new Map<string, Changed[]>();
   const out = known.get(mark) ?? withMoves(files.map((file) => ({ ...file, path: name(file.path) })));
@@ -179,10 +180,12 @@ export function namedFiles(files: Changed[], name: Short = (path) => path): Chan
   return out;
 }
 
-/** Teumi tells the first 20 files that a command changed, and names 8 and counts the rest in its output. */
+/** Teumi before 0.1.22 tells the first 20 files that a command changed, and names 8 and counts the rest in its output.
+ * From 0.1.22 it names them all at the end of the step (up to 2,000, and counts the rest), and those are in the list. */
 const REST = /(?:^|\n)files changed by this command:\n[\s\S]*\n\.\.\. (\d+) more files changed(?=\n|$)/;
 export const unlistedOf = (items: Item[]): number =>
   items.reduce((n, item) => {
+    if (item.named) return n + item.named.more;
     const rest = isWork(item) && commandOf(item) ? REST.exec(item.result || item.output || "") : null;
     return n + (rest ? Math.max(0, 8 + Number(rest[1]) - (item.diffs ?? []).length) : 0);
   }, 0);
