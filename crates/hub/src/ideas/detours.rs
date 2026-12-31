@@ -10,7 +10,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{NEWEST, PAGE, Writer, failed, get, no_such_idea, words};
+use super::{By, NEWEST, PAGE, Writer, failed, get, no_such_idea, words};
 use crate::auth::Principal;
 use crate::db::{Db, DbError, Param, Role, Row, int, opt_text, text};
 use crate::threads::ApiError;
@@ -274,7 +274,17 @@ impl<D: Db> Writer<'_, D> {
                 let next = json!({ "title": now["title"], "body": format!("{page}{gap}{more}") });
                 let (title, page) = words(next.as_object().ok_or_else(no_such_idea)?)?;
                 let base = now["version"].as_i64().unwrap_or_default();
-                self.next(of, base, &title, &page, agent).await?
+                self.next(
+                    of,
+                    base,
+                    &title,
+                    &page,
+                    By {
+                        agent,
+                        others: None,
+                    },
+                )
+                .await?
             };
             if let Some(saved) = saved {
                 self.came_back(id, of).await?;

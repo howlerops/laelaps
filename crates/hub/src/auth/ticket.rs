@@ -205,6 +205,30 @@ pub async fn consume_terminal(
     .await
 }
 
+/// What the ticket of an idea's room (IDEA-044) is bound to, in place of a thread id.
+pub fn page_scope(idea_id: &str) -> String {
+    format!("page:{idea_id}")
+}
+
+/// [`consume`] for a ticket of an idea's room; the caller then reads the idea as that person.
+pub async fn consume_page(
+    db: &impl Db,
+    dev_fixtures: bool,
+    ticket: &str,
+    idea_id: &str,
+    now_ms: i64,
+) -> Result<Principal, ApiError> {
+    claim(db, dev_fixtures, ticket, &page_scope(idea_id), now_ms).await
+}
+
+/// Who a session is now, for a socket that stays open past its ticket: `None` once they signed out, lost
+/// the device or left the org.
+pub async fn still(db: &impl Db, session_id: &str) -> Result<Option<Principal>, ApiError> {
+    store::find_by_session_id(db, session_id)
+        .await
+        .map_err(db_failure)
+}
+
 /// The ticket's single-use claim and the principal it was minted for, still live and a viewer.
 async fn claim(
     db: &impl Db,
@@ -308,6 +332,21 @@ mod tests {
         // C expires at T0 + 90s.
         assert_eq!(block_on(purge(&db, T0 + 90_000)).expect("purge"), 1);
         assert_eq!(count(&db), 0);
+    }
+
+    #[test]
+    fn a_ticket_for_an_ideas_page_opens_that_page_once_and_nothing_else() {
+        let db = Fake::new();
+        let owner = seed_org(&db, "org_t", "usr_t");
+        let made = block_on(mint(&db, &owner, &page_scope("ide_1"), T0)).expect("mint");
+        let ticket = made["ticket"].as_str().expect("ticket");
+        for (idea, now) in [("ide_2", T0), ("ide_1", T0 + TICKET_TTL_MS)] {
+            assert!(block_on(consume_page(&db, false, ticket, idea, now)).is_err());
+        }
+        assert!(block_on(claim(&db, false, ticket, "ide_1", T0)).is_err());
+        // Without a session, only the dev person of a dev hub gets in.
+        assert!(block_on(consume_page(&db, false, ticket, "ide_1", T0)).is_err());
+        assert!(block_on(consume_page(&db, false, ticket, "ide_1", T0)).is_err());
     }
 
     #[test]

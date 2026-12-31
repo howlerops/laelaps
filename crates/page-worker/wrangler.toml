@@ -1,0 +1,58 @@
+# The laelaps-page Worker (IDEA-044, src/lib.rs): the room of an idea's page, where several people write at
+# once. No public URL: the hub and the A2A Worker (binding PAGE) are its only callers. docs/ops/hub.md,
+# "Writing together". scripts/hub-test.sh runs it in the hub's `wrangler dev` session.
+name = "laelaps-page"
+main = "build/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = false
+preview_urls = false
+
+[build]
+# The same steps as the desk Worker's [build].
+cwd = "../page-worker"
+command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm"
+
+# As on the A2A Worker: without it ideas are off, and so is their room.
+[vars]
+IDEAS = "1"
+
+# SQLite-backed: a class cannot switch storage later.
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "PageRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PageRoom"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sm-hub"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../hub/migrations"
+
+# ---- Production --------------------------------------------------------------------------------
+
+# Deployed by .github/workflows/deploy-hub.yml before the A2A Worker and the hub, which bind it.
+[env.production]
+name = "laelaps-page-production"
+workers_dev = false
+preview_urls = false
+build = { cwd = "../page-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm" }
+
+[env.production.vars]
+IDEAS = "1"
+
+[[env.production.durable_objects.bindings]]
+name = "ROOM"
+class_name = "PageRoom"
+
+[[env.production.migrations]]
+tag = "v1"
+new_sqlite_classes = ["PageRoom"]
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "sm-hub"
+database_id = "6b65194f-4317-471b-a718-f89d8fdcfbeb"
+migrations_dir = "../hub/migrations"

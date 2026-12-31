@@ -6,7 +6,8 @@ import { agentLabel, ApiError, newId, request, session } from "./hub";
 import { age } from "./status";
 
 /** Who wrote something; `agent` when an agent did, for that person. */
-export type Person = { id: string; name: string; agent?: string };
+/** `with`: who else wrote it, at the same time (IDEA-044). */
+export type Person = { id: string; name: string; agent?: string; with?: { id: string; name: string }[] };
 /** An idea as it reads now; the lists leave out `body`. */
 export type Idea = {
   id: string;
@@ -325,7 +326,7 @@ type Kept = { window?: string; kept_at?: number };
 
 /** Unsaved words on this device, per person and idea, and per window: two windows on one idea each
  * keep their own, and one that saves never clears the other's. */
-function drafts<T extends object>(kind: "page" | "talk", id: string, fits: (v: Record<string, unknown>) => boolean) {
+function drafts<T extends object>(kind: "page" | "talk" | "live", id: string, fits: (v: Record<string, unknown>) => boolean) {
   const base = `laelaps.idea.${kind}.${session()?.user?.id ?? ""}.${id}`;
   const place = (n: number) => (n === 0 ? base : `${base}.${n}`);
   const at = async (n: number): Promise<(T & Kept) | null> => {
@@ -387,6 +388,9 @@ function drafts<T extends object>(kind: "page" | "talk", id: string, fits: (v: R
 }
 const words = (v: Record<string, unknown>) => typeof v.title === "string" && typeof v.body === "string";
 export const pageDrafts = (id: string) => drafts<Draft>("page", id, (v) => words(v) && typeof v.base === "number");
+/** Words that the room of the page doesn't have yet: `body` was written over `from` (live.ts). */
+export type Left = { from: string; body: string };
+export const liveDrafts = (id: string) => drafts<Left>("live", id, (v) => typeof v.from === "string" && typeof v.body === "string");
 export const talkDrafts = (id: string) => drafts<TalkDraft>("talk", id, (v) => words(v) && typeof v.key === "string");
 export const newKey = () => newId("idk");
 
@@ -402,9 +406,13 @@ export const ago = (ms: number) => {
   return !short || short === "now" ? "just now" : `${short} ago`;
 };
 /** "you" for the person signed in, else the name. */
-const person = (by: Person) => (by.id === session()?.user?.id ? "you" : by.name);
-/** "you", "Bo", or "Teumi, for you" when an agent wrote it. */
-export const whoOf = (by: Person) => (by.agent ? `${agentLabel(by.agent)}, for ${person(by)}` : person(by));
+const person = (by: Pick<Person, "id" | "name">) => (by.id === session()?.user?.id ? "you" : by.name);
+const together = (by: Person) => {
+  const all = [by, ...(by.with ?? [])].map(person);
+  return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : all[0];
+};
+/** "you", "Bo", "Bo and you" where they wrote at once, or "Teumi, for you" when an agent wrote it. */
+export const whoOf = (by: Person) => (by.agent ? `${agentLabel(by.agent)}, for ${person(by)}` : together(by));
 /** Who to name at the start of a sentence: "You", "Bo", "Teumi". */
 export const nameOf = (by: Person) => (by.agent ? agentLabel(by.agent) : person(by) === "you" ? "You" : by.name);
 export const bytes = (text: string): number => {
