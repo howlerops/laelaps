@@ -1,0 +1,41 @@
+[package]
+name = "page-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The laelaps-page Cloudflare Worker (wasm32): the room of an idea's page, where several people write at once (IDEA-044)."
+
+# worker-build runs wasm-opt, and its default `-O` makes the bundle about 6% bigger once it is gzip'd,
+# which is what the 1 MiB budget is on. These passes only take code away
+# (docs/spikes/hub-size.md, "What wasm-opt does to gzip"; the same list in every Worker crate).
+[package.metadata.wasm-pack.profile.custom]
+wasm-opt = [
+    "--dae-optimizing",
+    "--duplicate-function-elimination",
+    "--remove-unused-brs",
+    "--remove-unused-names",
+    "--merge-blocks",
+    "--optimize-instructions",
+    "--precompute",
+    "--vacuum",
+    "--duplicate-function-elimination",
+    "--remove-unused-module-elements",
+]
+
+# cdylib for worker-build (wasm32); rlib so the workspace builds natively.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+shared-text = { path = "../shared-text" }
+serde_json.workspace = true
+
+# Never built together with the hub crate for wasm32 (`cargo build -p hub -p page-worker`): cargo
+# would turn the hub's `worker` feature on here too and both Workers' entries would be linked in.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The hub's library parts (D1, auth, the apps), without its own entries and DOs.
+hub = { path = "../hub", default-features = false }
+worker = { version = "=0.8.7", features = ["d1"] }
+worker-macros = { version = "=0.8.7" }
+serde.workspace = true

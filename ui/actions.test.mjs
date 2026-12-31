@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { ACTIONS } from "./actionList.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const SCREENS = ["AddTo", "Answers", "Ask", "Build", "Detours", "Idea", "IdeaFiles", "Ideas", "Moments", "NextStep", "Recorder", "Recordings", "Sketches", "Talk", "Trash", "Wordings"];
+const SCREENS = ["AddTo", "Answers", "Ask", "Build", "Detours", "Idea", "IdeaFiles", "Ideas", "Moments", "NextStep", "Recorder", "Recordings", "Sketches", "Talk", "Together", "Trash", "Wordings"];
 /** Screens from before the list: their commands are in App.tsx, and they move here one at a time.
  * TaskBox is a part of Home and Files one of Session (M7-019). Repos is a Settings page (M1A-017e).
  * CloudSetup only signs in, which is not on the list. Context keeps what was agreed per repo (CTX-005),

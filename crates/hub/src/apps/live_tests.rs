@@ -290,6 +290,7 @@ impl World {
             ],
             commit: None,
             changed: false,
+            server: Vec::new(),
         };
         let on = views::Showing {
             thread_id: "th_1",
@@ -512,6 +513,19 @@ fn nothing_goes_live_without_a_persons_yes_to_that() {
     let error = w.ship(&one, None, T0).unwrap_err();
     assert!(error.code == "private" && error.message.contains("has a key or a token"));
     assert!(w.cloud().calls.is_empty());
+}
+
+#[test]
+fn an_app_with_a_server_stays_a_preview() {
+    let w = World::new();
+    let view = w.show("ann/bars:dist", "Bars", "<p>one");
+    let sql = "UPDATE app_views SET server = '[\"index.js\"]'";
+    block_on(w.db.execute(sql, &[])).expect("sql");
+    let refused = w.ship(&view, None, T0).unwrap_err();
+    assert_eq!((refused.status, refused.code), (409, "has_server"));
+    assert!(w.cloud().scripts.is_empty() && w.cloud().calls.is_empty());
+    let sql = "SELECT 1 AS one FROM live_apps UNION SELECT 1 FROM live_asks";
+    assert!(block_on(w.db.query(sql, &[])).expect("rows").is_empty());
 }
 
 #[test]

@@ -143,7 +143,7 @@ export function Wording(props: {
   const back = async () => {
     const to = wording();
     if (!to || busy()) return;
-    if (props.writing) return said.set("You are still writing on the page. Save that or cancel it first.");
+    if (props.writing) return said.set("You are still writing on the page. Finish that first.");
     busy.set(true);
     said.set("");
     try {

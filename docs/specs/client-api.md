@@ -1574,6 +1574,42 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   words are kept as a version whose `number` is `null`:
   `409 {error: "conflict", message, kept, idea}`, where `kept` is that version (without `body`) and
   `idea` the idea as it reads now. The person can then save over `idea.version`.
+- **Writing at once** (IDEA-044). While people have an idea's page open, a room has its text: what each
+  types goes in beside what the others type, and everybody sees it. The room is a Durable Object of the page
+  Worker (`crates/page-worker`), one per idea. The hub forwards these two routes to it; without the binding
+  `PAGE` they are `404`, and one person writes at a time, as above.
+  - `POST /v1/ideas/{id}/live-ticket` (`viewer`): 201 `{ticket, expires_at}`, for this page only, good once and
+    for 60 seconds, like a subscribe ticket (§2).
+  - `GET /v1/ideas/{id}/live?ticket=&window=&room=&rev=`: a WebSocket of JSON messages, `t` says which.
+    `window` is a name the window keeps for as long as it is open, up to 64 letters and digits. `room` and
+    `rev` are what it last heard, when it comes back. At most 50 sockets a page (`429`).
+  - A **change** is a list that goes over the whole text from its start: a number `n` above 0 keeps so many
+    characters, one below 0 takes so many out, a string puts it in there. Characters are UTF-16 units, as
+    JavaScript counts them. `["Hi, ", 5, -1]` over `World.` gives `Hi, World`. The room counts the changes
+    it took; that count is `rev`.
+  - The first message is `{t: "page", room, you, rev, text, title, version, saved, writes, there}`. `you` is
+    this socket's `conn`, `writes` whether this person may write, and `there` the others: `{conn, id, name,
+    at, rev}`. For a window that comes back within the last 500 changes, `missed` takes the place of `rev`
+    and `text`: the messages it didn't hear, in order.
+  - A window sends `{t: "change", n, rev, change}`: its own count `n`, and the `rev` that the change is written
+    over. The room moves it over what came since, and answers `{t: "took", n, rev}`. The others hear
+    `{t: "change", rev, change, conn}`. A window has one change under way at a time, keeps on typing over it,
+    and moves what it hears over both (`ui/together.ts`, tested against `crates/shared-text`). One sent twice
+    is taken once.
+  - `{t: "no", n, why}` where one isn't taken: `long` (the page would be over 256 KB), `behind` (read the page
+    anew) or `role`.
+  - `{t: "title", title}` goes both ways. `{t: "at", rev, at: [from, to]}` says where a caret stands, `at:
+    null` that they only read. `came` (`who`) and `left` (`conn`) say who is there.
+  - `{t: "save"}` makes a version now. The room does so by itself a minute after the last change, at least
+    every five minutes while people type, when the last one leaves, and before an agent reads the page.
+    Everybody hears `{t: "saved", version}`. A version that several wrote has the last of them as `by`, and
+    the others as `by.with`: `[{id, name}]`.
+  - What is saved past the room, by an agent or by `POST …/versions`, goes in beside what is being typed: a
+    `change` with `by` in place of `conn`. `{t: "look"}` asks the room to look for one.
+  - `{t: "writes", writes}` when their role changed. The socket is closed with `4403` when they signed out or
+    left the org, and after `{t: "gone"}` when the idea was deleted. `{"t":"ping"}` answers `{"t":"pong"}`.
+  - Once nobody is there and all is saved, the room forgets the text, so words that are deleted for good
+    aren't kept there.
 - A **detour** is an idea with a row that says what it went off from, so every route here works on it.
   `GET /v1/ideas` leaves it out while the other idea is there, because it is on that page; one whose
   `state` is `own` is listed, and so is one whose other idea was deleted. Each end shows the other as
@@ -1635,9 +1671,10 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   detours of that one and what it went off from (IDEA-038). They work
   as that person, for as long as the person is in the org.
   - A version an agent saved has `by.agent` (`"teumi"`) beside the person's `id` and `name`.
-  - `idea_save_page` saves over the newest version only, and only when the task has read that
-    version, or saved it itself. What was sent along with a question does not count. Otherwise it is refused with `conflict` and nothing is kept: unlike a person, the
-    agent has lost nothing.
+  - `idea_save_page` saves over a version that the task has read, or saved itself. What was sent along
+    with a question does not count. Where people wrote on since, the agent's words go in beside theirs as
+    the newest version (IDEA-044). Where both reworded the same lines, or the words it was written over were
+    deleted, it is refused with `conflict` and nothing is kept: unlike a person, the agent has lost nothing.
   - `idea_read` gives a page over 40 KB in parts, by `part` and the `version` the first one named;
     `idea_read_talk` a long talk by its sentences. Agents cut what a tool answers.
   - `idea_detour` starts a detour of the idea, or gives one a `state`; `idea_bring_back` does what
@@ -1764,13 +1801,13 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
 ### 5.22 Apps
 
 The web app a cloud task built: to try before anything goes live (APP-003), and on the internet (APP-004). Its agent calls the tool `app_show`
-(`{folder, title?}`, on the fleet server of a task that runs in a cloud workspace and is about no idea),
+(`{folder, title?, server?}`, on the fleet server of a task that runs in a cloud workspace and is about no idea),
 and the hub keeps a copy of the folder's files as they are at that moment: a view. Served by the desk
 Worker (`crates/desk-worker`), forwarded by the hub.
 
 | Route | Answer |
 | ----- | ------ |
-| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live}`: `apps` newest first, `{id, number, app, title, files, bytes, commit, changed, by, created_at_ms}`, `app` being which app it is a copy of; `live`, by `app`, how each stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps |
+| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live}`: `apps` newest first, `{id, number, app, title, files, bytes, commit, changed, server, by, created_at_ms}`, `server` being whether it has one of its own, `app` being which app it is a copy of; `live`, by `app`, how each stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps |
 | `POST /v1/apps/{id}/open` | viewer; 201 `{url}`: opens it once, within two minutes, in the browser it is opened in; `409 no_app_address` when the hub has no address for apps |
 | `POST /v1/apps/{id}/live` | member; `{public: true, instead_of}`: puts the view on the internet; answers the live app |
 | `GET /v1/live` | viewer; `{apps}`: every live app of the org, also of tasks that were deleted |
@@ -1787,7 +1824,17 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   anywhere else.
 - **Where.** On the app Worker's own address (`APP_URL`, `crates/app-worker`), never one under the hub's,
   since it is code nobody has read. It runs in a frame without an origin: it reads and calls its own
-  files and nothing else, and what it stores is gone when it is closed. Nothing of it runs on a server.
+  files and its own server and nothing else, and what it stores in the browser is gone when it is closed.
+- **An app's own server** (APP-008). `server` of the tool is the folder `worker-build` wrote: `index.js` and
+  its `.wasm`, at most 8 modules and 6 MB, with one Durable Object class named `App`. It answers everything under
+  `/api/`; every other address is a file. The app Worker runs it (`crates/app-worker/src/server.rs`) in a
+  Worker of its own that Cloudflare's Worker Loader makes: no network, no bindings, no keys, half a second of
+  work and 1 MB for each request. `App` has its own SQLite storage, one for each view, so all who open that
+  version find the same things in it, and a new version starts empty. It goes a week after its last use. Of
+  what a page sends, the server gets its path, query, body and a few headers; of its answer, the page gets
+  the status, the body, the type and `x-…` headers, never a cookie or a redirect. A server that fails
+  answers `502` with its own words. WebSockets and alarms are not there. An app with a server is not put on
+  the internet yet: `409 has_server`.
 - **Going live** (APP-004). A person's press alone does it; no tool of an agent leads here. What goes live is
   the files of the view as people opened them, each with the type it is served as, on
   `https://<name>.<apps' account>.workers.dev`. `public` has to be `true`: anybody with the address can open

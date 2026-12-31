@@ -17,6 +17,7 @@
 //! - A task about an idea has tools of its own to work on that one idea ([`agent`]).
 //! - An agent shows it as clickable web pages, on an address of their own ([`sketches`]).
 //! - Building one starts a task from a numbered brief of it ([`builds`]).
+//! - Several people write on a page at once in its room ([`live`]), which saves here like anybody.
 //! - A side thought is an idea of its own that belongs to the one it went off from ([`detours`]).
 //! - An idea belongs to an org: `viewer` reads, `member` and up write, each with the same rights
 //!   over every idea. Another org's idea is `404`.
@@ -49,6 +50,7 @@ mod detours_tests;
 pub mod files;
 #[cfg(test)]
 mod files_tests;
+pub mod live;
 pub mod moments;
 pub mod readings;
 #[cfg(target_arch = "wasm32")]
@@ -86,7 +88,7 @@ pub const PAGE: usize = 200;
 const FROM_NEWEST: i64 = 1 << 53;
 
 /// A version's columns but its body, which the lists leave out.
-const COLUMNS: &str = "v.seq, v.id, v.idea_id, v.number, v.base, v.title, v.user_id, v.agent, \
+const COLUMNS: &str = "v.seq, v.id, v.idea_id, v.number, v.base, v.title, v.user_id, v.agent, v.others, \
      u.display_name AS by_name, v.created_at_ms, v.deleted_by, v.deleted_at_ms, \
      d.display_name AS deleted_by_name, i.created_by, i.created_at_ms AS idea_created_at_ms";
 /// Nothing of a deleted idea is ever read.
@@ -126,6 +128,12 @@ fn words_json(row: &Row) -> Result<Map<String, Value>, DbError> {
     // An agent wrote it, for that person.
     if let Some(agent) = opt_text(row, "agent")? {
         by["agent"] = agent.into();
+    }
+    // Others wrote it with them, in its room.
+    if let Some(others) = opt_text(row, "others")?
+        && let Ok(others) = serde_json::from_str::<Value>(&others)
+    {
+        by["with"] = others;
     }
     out.insert("by".into(), by);
     Ok(out)
@@ -324,6 +332,15 @@ pub enum Saved {
     Refused(Value),
 }
 
+/// Who else a version is by, beside its person.
+#[derive(Clone, Copy, Default)]
+struct By<'a> {
+    /// The agent that wrote it for them.
+    agent: Option<&'a str>,
+    /// The people who wrote it with them: a JSON list of `{id, name}`.
+    others: Option<&'a str>,
+}
+
 /// One person's writing: who, with which request, when.
 pub struct Writer<'a, D> {
     pub db: &'a D,
@@ -350,17 +367,17 @@ impl<D: Db> Writer<'_, D> {
         base: i64,
         title: &str,
         body: &str,
-        agent: Option<&str>,
+        by: By<'_>,
     ) -> Result<Option<String>, ApiError> {
         let version_id = new_id("idv")?;
         let added = self
             .db
             .execute(
                 "INSERT INTO idea_versions \
-                 (id, idea_id, number, base, title, body, user_id, created_at_ms, agent) \
+                 (id, idea_id, number, base, title, body, user_id, created_at_ms, agent, others) \
                  SELECT ?1, ?2, \
                  (SELECT COALESCE(MAX(number), 0) + 1 FROM idea_versions WHERE idea_id = ?2), \
-                 ?3, ?4, ?5, ?6, ?7, ?8 WHERE ?3 = \
+                 ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE ?3 = \
                  (SELECT COALESCE(MAX(number), 0) FROM idea_versions \
                  WHERE idea_id = ?2 AND deleted_at_ms IS NULL) \
                  AND EXISTS (SELECT 1 FROM ideas WHERE id = ?2 AND deleted_at_ms IS NULL) \
@@ -373,7 +390,8 @@ impl<D: Db> Writer<'_, D> {
                     body.into(),
                     self.caller.user_id.as_str().into(),
                     self.now_ms.into(),
-                    Param::opt(agent),
+                    Param::opt(by.agent),
+                    Param::opt(by.others),
                 ],
             )
             .await
@@ -421,7 +439,20 @@ impl<D: Db> Writer<'_, D> {
             )
             .await
             .map_err(failed)?;
-        if self.add(&id, 0, &title, &page, agent).await?.is_some() {
+        if self
+            .add(
+                &id,
+                0,
+                &title,
+                &page,
+                By {
+                    agent,
+                    others: None,
+                },
+            )
+            .await?
+            .is_some()
+        {
             self.audit("idea.create", &id, json!({ "version": 1 }))
                 .await?;
         }
@@ -439,6 +470,16 @@ impl<D: Db> Writer<'_, D> {
     /// version `base`. Words the idea already says change nothing, so a retry after a lost
     /// answer is safe. When someone else saved since, the save is refused and its words are kept.
     pub async fn save(&self, id: &str, body: &Map<String, Value>) -> Result<Saved, ApiError> {
+        self.save_with(id, None, body).await
+    }
+
+    /// [`Self::save`], of words that `others` (a JSON list of `{id, name}`) wrote with the caller.
+    pub async fn save_with(
+        &self,
+        id: &str,
+        others: Option<&str>,
+        body: &Map<String, Value>,
+    ) -> Result<Saved, ApiError> {
         self.caller.require(Role::Member)?;
         let now = get(self.db, self.caller, id).await?;
         let no_base =
@@ -455,7 +496,19 @@ impl<D: Db> Writer<'_, D> {
         if says(&now, &title, &page) {
             return Ok(Saved::Kept(now));
         }
-        if let Some(saved) = self.next(id, base, &title, &page, None).await? {
+        if let Some(saved) = self
+            .next(
+                id,
+                base,
+                &title,
+                &page,
+                By {
+                    agent: None,
+                    others,
+                },
+            )
+            .await?
+        {
             return Ok(Saved::Kept(saved));
         }
         // Read again: the save that came first may be newer than `now`.
@@ -479,9 +532,9 @@ impl<D: Db> Writer<'_, D> {
         base: i64,
         title: &str,
         page: &str,
-        agent: Option<&str>,
+        by: By<'_>,
     ) -> Result<Option<Value>, ApiError> {
-        let Some(version_id) = self.add(id, base, title, page, agent).await? else {
+        let Some(version_id) = self.add(id, base, title, page, by).await? else {
             return Ok(None);
         };
         // Its own words, never what someone saved right after: a client that took their version
@@ -491,16 +544,25 @@ impl<D: Db> Writer<'_, D> {
             .ok_or_else(no_such_idea)?;
         let saved = idea_json(&saved).map_err(failed)?;
         let mut detail = json!({ "version": saved["version"] });
-        if let Some(agent) = agent {
+        if let Some(agent) = by.agent {
             detail["agent"] = agent.into();
+        }
+        if let Some(Ok(others)) = by.others.map(serde_json::from_str::<Value>) {
+            detail["with"] = others
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|o| o["id"].clone())
+                .collect();
         }
         self.audit("idea.save", id, detail).await?;
         Ok(Some(saved))
     }
 
     /// Saves what `agent` wrote for the caller over version `base` (IDEA-004), marked as its work.
-    /// Over any version but the newest it is refused, and nothing is kept: the agent reads the
-    /// page again and has not lost a thing. It never empties a page.
+    /// Where people wrote on since, its words go in beside theirs, unless both reworded the same lines:
+    /// then it is refused and nothing is kept, for the agent reads the page again and has not lost a
+    /// thing. It never empties a page.
     pub async fn save_as(
         &self,
         id: &str,
@@ -526,8 +588,15 @@ impl<D: Db> Writer<'_, D> {
         }
         // Only over words the agent was given: a version it merely knows the number of may hold
         // what somebody wrote since.
+        let by = By {
+            agent: Some(agent),
+            others: None,
+        };
         let saved = match read == Some(base) {
-            true => self.next(id, base, &title, &page, Some(agent)).await?,
+            true => match self.next(id, base, &title, &page, by).await? {
+                None => self.beside(id, base, &title, &page, by).await?,
+                saved => saved,
+            },
             false => None,
         };
         saved.ok_or_else(|| {
@@ -538,6 +607,45 @@ impl<D: Db> Writer<'_, D> {
                  again, work your changes into what it says now, and save over that version",
             )
         })
+    }
+
+    /// Saves words written over version `base` over the newest one, with what others wrote since; `None`
+    /// where both reworded the same lines, or somebody deleted the words it was written over.
+    async fn beside(
+        &self,
+        id: &str,
+        base: i64,
+        title: &str,
+        page: &str,
+        by: By<'_>,
+    ) -> Result<Option<Value>, ApiError> {
+        let Some(from) = numbered(self.db, self.caller, id, base).await? else {
+            return Ok(None);
+        };
+        if opt_text(&from, "deleted_by").map_err(failed)?.is_some() {
+            return Ok(None);
+        }
+        let (was, was_title) = (
+            text(&from, "body").map_err(failed)?,
+            text(&from, "title").map_err(failed)?,
+        );
+        let now = get(self.db, self.caller, id).await?;
+        let theirs = now["body"].as_str().unwrap_or_default();
+        let Some(both) = shared_text::three_way(&was, page, theirs) else {
+            return Ok(None);
+        };
+        // The title is one line: whoever changed it keeps it, and the page's newest one wins.
+        let now_title = now["title"].as_str().unwrap_or_default();
+        let title = if now_title == was_title {
+            title
+        } else {
+            now_title
+        };
+        if both.len() > BODY_MAX_BYTES {
+            return Ok(None);
+        }
+        let version = now["version"].as_i64().unwrap_or_default();
+        self.next(id, version, title, &both, by).await
     }
 
     /// Keeps the words of a refused save as a version without a number, once however often the

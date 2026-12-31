@@ -3,7 +3,7 @@
 # The sprite-machine workspace image (M0-008c, docs/PLAN-v2-ade.md §4.3).
 #
 # Built only in CI (.github/workflows/workspace-image.yml), never on a laptop. Every input is
-# pinned: base images and Bun by digest, rustup-init, Teumi, nsh and the `sm` binary by sha256, the ACP
+# pinned: base images and Bun by digest, rustup-init, Teumi, nsh, wasm-bindgen, worker-build, esbuild and the `sm` binary by sha256, the ACP
 # adapters, omp and Codex by the integrity hashes in adapters/package-lock.json. `build.sh --dry-run`
 # checks the pins without a docker daemon.
 #
@@ -36,9 +36,10 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # OS packages from the base's Debian release. `sudo` lets the runner start harness processes
 # as the `harness` user and as no one else (/etc/sudoers.d/runner below). sudo's default
 # env_reset drops the runner's environment, so the harness sees only what the runner passes.
+# libssl-dev: worker-build (below) links OpenSSL, as do many crates a task builds (Dec 30).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git gnupg openssh-client sudo build-essential pkg-config \
+      ca-certificates curl git gnupg openssh-client sudo build-essential pkg-config libssl-dev \
  && rm -rf /var/lib/apt/lists/*
 
 # The sandbox shim from the matching cloudflare/sandbox image.
@@ -144,6 +145,49 @@ RUN work="$(mktemp -d)" \
  && ln -s "/usr/local/lib/nsh/${NSH_VERSION}/bin/nsh" /usr/local/bin/nsh \
  && rm -rf "$work" \
  && HOME=/tmp/nsh-check nsh --version && rm -rf /tmp/nsh-check
+
+# The build tools of an app with a Rust server on Cloudflare Workers (Dec 30): worker-build, and the
+# wasm-bindgen and esbuild it runs. On its own worker-build downloads wasm-bindgen from GitHub
+# releases (which a cloud task cannot reach) and esbuild from npm; WASM_BINDGEN_BIN and ESBUILD_BIN
+# point it at these instead, so a build needs only crates.io. wasm-opt is left out (318 MB): an app
+# sets `wasm-opt = false` under [package.metadata.wasm-pack.profile.release], else worker-build
+# downloads it. Each pinned by version and sha256:
+# - wasm-bindgen 0.2.129 (github.com/wasm-bindgen/wasm-bindgen), the x86_64 musl release; the
+#   sha256 matches the release's .sha256sum file and GitHub's digest. An app's Cargo.lock must ask
+#   for this same wasm-bindgen: build.sh checks that another version fails and says so.
+# - worker-build 0.8.7 (cloudflare/workers-rs), which has no release binary: its crate from
+#   crates.io (sha256 as crates.io lists it), built here with its own Cargo.lock (--locked).
+# - esbuild 0.28.2 (evanw/esbuild), the @esbuild/linux-x64 npm tarball, the version worker-build
+#   0.8.7 asks for (sha512 matches npm's integrity).
+ARG WASM_BINDGEN_VERSION=0.2.129
+ARG WASM_BINDGEN_SHA256=82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e
+ARG WORKER_BUILD_VERSION=0.8.7
+ARG WORKER_BUILD_SHA256=1051c05ef088889a30ad3bad40c22a716ba8ca8d02a3fb01cef8c143ba952222
+ARG ESBUILD_VERSION=0.28.2
+ARG ESBUILD_SHA256=9573bb2233aab0f9ea7647d5cca9726113cc1768de61d66b17267f4db84488f6
+RUN work="$(mktemp -d)" \
+ && wb="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl" \
+ && curl -fsSLo "$work/wb.tar.gz" \
+      "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${wb}.tar.gz" \
+ && echo "${WASM_BINDGEN_SHA256}  $work/wb.tar.gz" | sha256sum -c - \
+ && tar -xzf "$work/wb.tar.gz" -C "$work" "${wb}/wasm-bindgen" \
+ && install -m 0755 "$work/${wb}/wasm-bindgen" /usr/local/bin/wasm-bindgen \
+ && curl -fsSLo "$work/esbuild.tgz" \
+      "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-${ESBUILD_VERSION}.tgz" \
+ && echo "${ESBUILD_SHA256}  $work/esbuild.tgz" | sha256sum -c - \
+ && tar -xzf "$work/esbuild.tgz" -C "$work" package/bin/esbuild \
+ && install -m 0755 "$work/package/bin/esbuild" /usr/local/bin/esbuild \
+ && curl -fsSLo "$work/worker-build.crate" \
+      "https://static.crates.io/crates/worker-build/worker-build-${WORKER_BUILD_VERSION}.crate" \
+ && echo "${WORKER_BUILD_SHA256}  $work/worker-build.crate" | sha256sum -c - \
+ && tar -xzf "$work/worker-build.crate" -C "$work" \
+ && CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/target" cargo install --locked --root /usr/local \
+      --path "$work/worker-build-${WORKER_BUILD_VERSION}" \
+ && rm -rf "$work" \
+ && wasm-bindgen --version | grep -qx "wasm-bindgen ${WASM_BINDGEN_VERSION}" \
+ && esbuild --version | grep -qx "${ESBUILD_VERSION}" \
+ && worker-build --version
+ENV WASM_BINDGEN_BIN=/usr/local/bin/wasm-bindgen ESBUILD_BIN=/usr/local/bin/esbuild
 
 # Claude Code (M4-008b, docs/ops/harness-login.md): the unmodified binary as Anthropic publishes
 # it, so the person can sign in with their own Claude account in the workspace terminal and use

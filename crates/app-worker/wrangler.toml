@@ -1,7 +1,8 @@
 # The laelaps-app Worker (APP-003): opens the apps that cloud tasks built, for whoever is signed in to
 # Laelaps, before anything goes live. It has a public address of its own, never one under the app's
 # domain (workers.dev, not howlerops.com), because an app is code nobody has read (src/lib.rs). It has no
-# database and no key: it asks the desk Worker (crates/desk-worker) who may open what.
+# key and no database of ours: it asks the desk Worker (crates/desk-worker) who may open what. An app's own
+# server (src/server.rs) runs in AppServer, whose storage is what previews saved.
 # Its address is APP_URL in crates/desk-worker/wrangler.toml. docs/ops/hub.md, "Apps".
 # Local runs: scripts/hub-test.sh apps starts it beside the hub.
 name = "laelaps-app"
@@ -18,6 +19,18 @@ command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} wor
 [[services]]
 binding = "DESK"
 service = "laelaps-desk"
+
+# APP-008: the object an app's server runs in, one for each view, and what loads the app's code.
+[[durable_objects.bindings]]
+name = "APP_SERVER"
+class_name = "AppServer"
+
+[[worker_loaders]]
+binding = "LOADER"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AppServer"]
 
 # Requests per address, every file of an app among them; namespace_id is unique within the account
 # (the hub's, the A2A Worker's and the sketch Worker's are 1001 to 1005).
@@ -38,6 +51,17 @@ build = { cwd = "../app-worker", command = "env ${HUB_WASM_TARGET_DIR:+CARGO_TAR
 [[env.production.services]]
 binding = "DESK"
 service = "laelaps-desk-production"
+
+[[env.production.durable_objects.bindings]]
+name = "APP_SERVER"
+class_name = "AppServer"
+
+[[env.production.worker_loaders]]
+binding = "LOADER"
+
+[[env.production.migrations]]
+tag = "v1"
+new_sqlite_classes = ["AppServer"]
 
 # Requests per address, every file of an app among them; namespace_id is unique within the account
 # (the hub's, the A2A Worker's and the sketch Worker's are 1001 to 1005).

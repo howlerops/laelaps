@@ -56,6 +56,9 @@ a2a_scratch_created=0
 DESK_DIR=$(cd "$HUB_DIR/../desk-worker" && pwd)
 desk_scratch_created=0
 [[ -e $DESK_DIR/.wrangler ]] || desk_scratch_created=1
+PAGE_DIR=$(cd "$HUB_DIR/../page-worker" && pwd)
+page_scratch_created=0
+[[ -e $PAGE_DIR/.wrangler ]] || page_scratch_created=1
 SKETCH_DIR=$(cd "$HUB_DIR/../sketch-worker" && pwd)
 sketch_scratch_created=0
 [[ -e $SKETCH_DIR/.wrangler ]] || sketch_scratch_created=1
@@ -66,6 +69,20 @@ if [[ $name == apps ]]; then
   [[ -e $SKETCH_DIR/.wrangler ]] || sketch_scratch_created=1
 fi
 SKETCH_PID=""
+
+# As in a deploy: deploy-hub.yml's wrangler-action runs `npm i wrangler` in each Worker's directory and
+# leaves a package.json there, which wasm-bindgen reads for a crate that imports a JavaScript file of its
+# own. worker-build then stops (Dec 31, #229: green here, and it failed in the deploy). So every Worker is
+# built here beside such a file too.
+made_package_json=()
+like_a_deploy() {
+  local dir
+  for dir in "$HUB_DIR" "$FLOWS_DIR" "$A2A_DIR" "$DESK_DIR" "$PAGE_DIR" "$SKETCH_DIR"; do
+    [[ ! -e $dir/package.json ]] || continue
+    made_package_json+=("$dir/package.json")
+    printf '{\n  "dependencies": {\n    "wrangler": "^4.154.0"\n  }\n}\n' >"$dir/package.json"
+  done
+}
 
 stop_wrangler() {
   local pid=$1
@@ -96,13 +113,16 @@ cleanup() {
   if (( flows_scratch_created )); then rm -rf "$FLOWS_DIR/.wrangler"; fi
   if (( a2a_scratch_created )); then rm -rf "$A2A_DIR/.wrangler"; fi
   if (( desk_scratch_created )); then rm -rf "$DESK_DIR/.wrangler"; fi
+  if (( page_scratch_created )); then rm -rf "$PAGE_DIR/.wrangler"; fi
   if (( sketch_scratch_created )); then rm -rf "$SKETCH_DIR/.wrangler"; fi
+  if (( ${#made_package_json[@]} )); then rm -f "${made_package_json[@]}"; fi
   if [[ -n ${A2A_VARS:-} ]]; then rm -f "$A2A_VARS"; fi
   if [[ -n ${DESK_VARS:-} ]]; then rm -f "$DESK_VARS"; fi
   rm -rf "$STATE"
   exit "$status"
 }
 trap cleanup EXIT INT TERM
+like_a_deploy
 
 echo "== worker-build --profile wasm-release ($HUB_DIR, wasm target $WASM_TARGET_DIR)"
 start=$(date +%s)
@@ -193,12 +213,13 @@ if [[ $name == apps && $HUB_DEV_FIXTURES == 1 ]]; then
 fi
 # M5C-002: wrangler is started by a function so the restart watcher below can start it again on
 # the same port and persist dir. The current pid is kept in $STATE/wrangler.pid. One session runs
-# the four Workers: the hub (first config, on $PORT), sm-hub-flows (the Flow DO the hub binds by
+# the five Workers: the hub (first config, on $PORT), sm-hub-flows (the Flow DO the hub binds by
 # script_name, crates/flows-worker), sm-hub-a2a (the A2A routes the hub forwards to,
-# crates/a2a-worker, M2-004a) and laelaps-desk (crates/desk-worker, APP-003); the --var bindings go to the hub.
+# crates/a2a-worker, M2-004a) laelaps-desk (crates/desk-worker, APP-003)
+# and laelaps-page (crates/page-worker, IDEA-044); the --var bindings go to the hub.
 start_wrangler() {
   (cd "$HUB_DIR" && exec env HUB_WASM_TARGET_DIR="$WASM_TARGET_DIR" HUB_STRIP_BIN="$STRIP_BIN" setsid wrangler dev \
-    -c wrangler.toml -c ../flows-worker/wrangler.toml -c ../a2a-worker/wrangler.toml -c ../desk-worker/wrangler.toml --local --test-scheduled --inspector-port 0 --ip 127.0.0.1 --port "$PORT" \
+    -c wrangler.toml -c ../flows-worker/wrangler.toml -c ../a2a-worker/wrangler.toml -c ../desk-worker/wrangler.toml -c ../page-worker/wrangler.toml --local --test-scheduled --inspector-port 0 --ip 127.0.0.1 --port "$PORT" \
     --persist-to "$STATE/persist" --var "BOOTSTRAP_OWNER_TOKEN:$BOOTSTRAP_OWNER_TOKEN" \
     --var "ATTACHMENT_SIGNING_KEY:$ATTACHMENT_SIGNING_KEY" --var "MASTER_KEY:$MASTER_KEY" \
     --var "FLEET_TOKEN_KEY:$FLEET_TOKEN_KEY" "${dev_fixtures_args[@]}" \

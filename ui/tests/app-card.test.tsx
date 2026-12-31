@@ -44,6 +44,21 @@ test("a Laelaps without an account for apps offers nothing of it", async () => {
   expect(app.shows("id:live-app")).toBe(false);
 });
 
+test("an app with a server says what it keeps, and that it can't go live yet", async () => {
+  const served = { ...view(2), server: true };
+  for (const width of [700, 390]) {
+    const { app } = await start({ apps: [served] }, width);
+    await app.waitFor("id:task-app-server");
+    expect(app.shows("text:Laelaps can't put apps with a server live yet.")).toBe(true);
+    expect(app.shows("id:live-app-ship")).toBe(false);
+  }
+  // One that is live already without a server stays as it is, with its ways back and off.
+  const { app } = await start({ apps: [served, view(1)], live: live({}) });
+  await app.waitFor("id:live-app-served");
+  expect(app.shows("id:live-app-ship")).toBe(false);
+  expect(app.shows("id:live-app-off")).toBe(true);
+});
+
 test("going live asks first and says who can open it; Not now sends nothing", async () => {
   for (const width of [700, 390]) {
     const { app, hub } = await start({}, width);

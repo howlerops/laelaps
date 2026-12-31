@@ -31,6 +31,8 @@ export function LiveApp(props: { newest: AppView; live: Live | null; onChange: (
   /** What waits for a second person's yes, and whether that is somebody else's than whoever asked. */
   const waits = () => (props.live?.state === "asked" ? props.live.asked : undefined);
   const mine = () => waits()?.by.id === session()?.user?.id;
+  /** Laelaps can't put a version with a server of its own on the internet yet (APP-008). */
+  const served = () => props.newest.server === true;
   const size = () => (isWide() ? "sm" : "md");
   const words = (): { ask: string; yes: string } => {
     const q = asking();
@@ -103,7 +105,7 @@ export function LiveApp(props: { newest: AppView; live: Live | null; onChange: (
         when={asking() !== null}
         else={
           <View class="flex-row flex-wrap items-center gap-2">
-            <If when={!isNewest() && !onWay() && !(waits() && mine())}>
+            <If when={!isNewest() && !onWay() && !(waits() && mine()) && !served()}>
               <Button testID="live-app-ship" size={size()} label={there() ? "Update the live app" : "Put it live"} onPress={() => ask("ship")} />
             </If>
             <If when={!!waits() && waits()!.view_id !== props.newest.id}>
@@ -132,6 +134,9 @@ export function LiveApp(props: { newest: AppView; live: Live | null; onChange: (
             <Button testID="live-app-no" variant="ghost" size={size()} label="Not now" disabled={busy()} onPress={() => asking.set(null)} />
           </View>
         </View>
+      </If>
+      <If when={served() && asking() === null}>
+        <Meta testID="live-app-served">{there() ? "The version above has a server. Laelaps can't put those live yet, so the one before stays." : "Laelaps can't put apps with a server live yet."}</Meta>
       </If>
       <If when={!!note() || !!props.live?.failed}>
         <Text testID="live-app-note" class="text-row leading-[1.45] text-destructive">{note() || props.live!.failed!}</Text>

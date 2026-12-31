@@ -324,6 +324,14 @@ who did it and when, and the table refuses any other change (triggers `idea_vers
 the free plan), and an export somebody made by hand ([dr.md](dr.md)) for as long as it is kept. A restore from either
 undoes the deletion, so delete them again after one.
 
+**Writing together (IDEA-044).** The Worker `laelaps-page` (`crates/page-worker`, no public URL) has the room
+of each idea's page, a Durable Object with SQLite storage. `deploy-hub.yml` deploys it before the A2A Worker
+and the hub, which bind it as `PAGE`. It binds the hub's D1 and has no secret. To turn it off, take the
+`PAGE` binding out of `crates/hub/wrangler.toml` and `crates/a2a-worker/wrangler.toml` and deploy: the page is
+then written by one person at a time, and nothing is lost, since every version is in D1. Rooms hold only what
+isn't saved yet, for five minutes at most while somebody types. It costs Durable Object requests (20 messages
+count as one) and time while messages come in; an open page that nobody types on sleeps.
+
 Sketches (IDEA-026) open on the Worker `laelaps-sketch` (`crates/sketch-worker`), deployed after the
 A2A Worker by `deploy-hub.yml`. A sketch is a page an agent wrote, so it is served from an address of
 its own, `https://laelaps-sketch.jacobbeck-dev.workers.dev`: never put a route of the app's domain on
@@ -345,6 +353,15 @@ the app Worker last. The address is `APP_URL` in `[env.production.vars]` of
 `crates/desk-worker/wrangler.toml`; without it no task has the tool and nothing opens. To close every open
 app at once, from `crates/hub` run `wrangler d1 execute DB --remote --env production --command "DELETE FROM
 app_passes"`.
+
+An app's own server (APP-008, migration 0081) runs in the app Worker too, in a Durable Object `AppServer` for
+each version that was opened, with the app's code in a Worker that the binding `LOADER` (Cloudflare's Worker
+Loader, "Dynamic Workers") makes for it: no network, no bindings, no keys. Never give it any. It needs the
+paid Workers plan, which the Containers need as well; 1,000 of these Workers a month are part of it, and each
+one more is $0.002 for each day it was used. What such an app keeps is deleted by an alarm a week after its
+last use. Switching it off: take `server` out of the tool in `crates/hub/src/apps/tools.rs`. To take the whole
+of it out again, a plain revert is refused by Cloudflare, since the class has objects: revert it with a second
+`[[migrations]]` that has `deleted_classes = ["AppServer"]`, which deletes what previews kept.
 
 Going live (APP-004, migration 0075): off until the desk Worker has the two secrets below. They are of a
 **Cloudflare account that has these apps and nothing else**: a token that may make a Worker may change every

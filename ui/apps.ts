@@ -6,8 +6,9 @@ import { ApiError, request } from "./hub";
 import type { Person } from "./ideas";
 import { sentence } from "./pulls";
 
-/** `app` is which app it is a copy of: the same folder of the same repo, over all tasks. */
-export type AppView = { id: string; number: number; app: string; title: string; files: number; bytes: number; commit: string | null; changed: boolean; by: Person; created_at_ms: number };
+/** `app` is which app it is a copy of: the same folder of the same repo, over all tasks. `server`: it has one
+ * of its own (APP-008), which older hubs don't say. */
+export type AppView = { id: string; number: number; app: string; title: string; files: number; bytes: number; commit: string | null; changed: boolean; server?: boolean; by: Person; created_at_ms: number };
 
 /** An app on the internet: which version is there, since when, and what Undo would put there. */
 export type LiveApp = {
@@ -56,7 +57,7 @@ export const isThere = (live: LiveApp | null) => live?.state === "live" || live?
 
 /** What went wrong with one of these presses, in words. */
 export function liveFailure(error: unknown): string {
-  if (error instanceof ApiError && ["private", "changed", "busy", "already_live", "no_name", "cloudflare", "nothing_before", "not_live"].includes(error.code)) {
+  if (error instanceof ApiError && ["private", "changed", "busy", "already_live", "no_name", "cloudflare", "nothing_before", "not_live", "has_server"].includes(error.code)) {
     return sentence(error.message);
   }
   if (error instanceof ApiError && error.status === 403) return "You can look at this Laelaps, but not put apps live.";

@@ -37,15 +37,20 @@ fn wrangler(args: &[&str]) -> Output {
     out
 }
 
-/// Puts a view of one page into the bucket and the database; answers its id.
-fn put_view(thread: &str, number: u32, page: &str) -> String {
-    let view = format!("apv_{:032x}", (std::process::id() << 4) + number);
-    let file = std::env::temp_dir().join(format!("{view}.html"));
-    std::fs::write(&file, page).expect("page");
-    let key = format!("sm-blobs/apps/org_dev/{view}/0");
+/// Puts `bytes` among the files of a view.
+fn put_file(view: &str, name: &str, bytes: &[u8]) {
+    let file = std::env::temp_dir().join(format!("{view}.{}", name.replace('/', "-")));
+    std::fs::write(&file, bytes).expect("a file");
+    let key = format!("sm-blobs/apps/org_dev/{view}/{name}");
     let at = file.to_str().expect("utf-8");
     wrangler(&["r2", "object", "put", &key, "--file", at]);
     let _ = std::fs::remove_file(&file);
+}
+
+/// Puts a view of one page into the bucket and the database; answers its id.
+fn put_view(thread: &str, number: u32, page: &str) -> String {
+    let view = format!("apv_{:032x}", (std::process::id() << 4) + number);
+    put_file(&view, "0", page.as_bytes());
     let size = page.len();
     let sql = format!(
         "INSERT INTO app_views (id, org_id, thread_id, number, place, title, files, bytes, user_id, \
@@ -59,9 +64,17 @@ fn put_view(thread: &str, number: u32, page: &str) -> String {
 
 /// What the app Worker answers: its status, its headers in lower case, and the page.
 fn visit(path: &str, headers: &[&str]) -> (u16, String, String) {
+    ask("GET", path, headers, None)
+}
+
+fn ask(method: &str, path: &str, headers: &[&str], body: Option<&str>) -> (u16, String, String) {
     let base = std::env::var("SKETCH_TEST_URL").expect("SKETCH_TEST_URL");
     let mut curl = Command::new("curl");
-    curl.args(["-sS", "--max-time", "20", "-D", "-"]);
+    curl.args(["-sS", "--max-time", "20", "-D", "-", "-X", method]);
+    if let Some(body) = body {
+        // Without it, curl asks whether it may send a long body first, and there are two heads to read.
+        curl.args(["-H", "Expect:", "--data-binary", body]);
+    }
     for header in headers {
         curl.args(["-H", header]);
     }
@@ -160,6 +173,169 @@ fn an_app_opens_for_who_pressed_and_for_no_address() {
     );
     assert!(gone.status < 300, "{}", gone.body);
     assert_eq!(visit(&format!("/a/{view}"), &[&cookie]).0, 404);
+}
+
+/// Opens a view as the person who pressed; answers the address of its frame and the page around it.
+fn open_frame(view: &str) -> (String, String) {
+    let opened = http("POST", &format!("/v1/apps/{view}/open"), true, None, None);
+    let url = opened.json()["url"].as_str().expect("url").to_owned();
+    let (_, head, _) = visit(&url[url.find("/open/").expect("a ticket")..], &[]);
+    let cookie = head.split("set-cookie: ").nth(1).expect("a cookie");
+    let cookie = format!("Cookie: {}", cookie.split(';').next().expect("a value"));
+    let (_, _, body) = visit(&format!("/a/{view}"), &[&cookie]);
+    let frame = body.split("src=\"/f/").nth(1).expect("a frame");
+    (format!("/f/{}", &frame[..33]), body)
+}
+
+/// A server that keeps notes, and tries what it must not be able to do.
+const SERVER: &str = r#"
+import { DurableObject } from "cloudflare:workers";
+import { said } from "./more.js";
+export class App extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS notes (words TEXT)");
+  }
+  async fetch(request) {
+    const { pathname, search, host } = new URL(request.url);
+    if (request.method === "POST") {
+      this.ctx.storage.sql.exec("INSERT INTO notes VALUES (?)", (await request.json()).words);
+    }
+    if (pathname === "/api/out") return new Response(await fetch("https://example.com/").then(() => "out", (e) => "shut: " + e));
+    if (pathname === "/api/broken") throw new Error("no room left");
+    const notes = this.ctx.storage.sql.exec("SELECT words FROM notes").toArray().map((row) => row.words);
+    const answer = Response.json({ notes, said, pathname, search, host, env: Object.keys(this.env), told: [...request.headers.keys()] });
+    answer.headers.set("Set-Cookie", "a=b");
+    answer.headers.set("Content-Security-Policy", "default-src *");
+    answer.headers.set("X-Total", "1");
+    return answer;
+  }
+}
+export default {};
+"#;
+
+/// Needs the app Worker's object and loader, so it is tried here alone and not in `apps::tests`.
+#[test]
+fn an_apps_own_server_runs_shut_off_and_keeps_what_it_is_given() {
+    let _hub = in_turn();
+    if std::env::var("HUB_DEV_FIXTURES").is_ok_and(|v| v.trim() == "0") {
+        return;
+    }
+    let thread = unique("th", "server");
+    init_thread(&thread, &unique("mch", "server"));
+    let put = |number: u32| {
+        let view = put_view(&thread, number, "<!doctype html><p>notes");
+        put_file(&view, "server/0", SERVER.as_bytes());
+        put_file(
+            &view,
+            "server/1",
+            b"export const said = 'from a second module';",
+        );
+        let sql = format!(
+            "UPDATE app_views SET server = '[\"index.js\",\"more.js\"]' WHERE id = '{view}'"
+        );
+        wrangler(&["d1", "execute", "DB", "--command", &sql]);
+        view
+    };
+    let view = put(4);
+    let (frame, around) = open_frame(&view);
+    assert!(around.contains("Keeps things for a week"), "{around}");
+    let notes = format!("{frame}api/notes?of=ann");
+
+    // The browser asks first, since a page without an origin is another site.
+    let (status, head, _) = ask("OPTIONS", &notes, &["Origin: null"], None);
+    assert_eq!(status, 204, "{head}");
+    assert!(head.contains("access-control-allow-methods: get"), "{head}");
+
+    let typed = [
+        "Content-Type: application/json",
+        "Cookie: a=b",
+        "X-Name: ann",
+    ];
+    let (status, head, body) = ask("POST", &notes, &typed, Some(r#"{"words":"one"}"#));
+    assert_eq!(status, 200, "{body}");
+    let said: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(said["notes"], json!(["one"]));
+    assert_eq!(said["said"], "from a second module");
+    // It sees the address it would have live, and nothing of ours.
+    assert_eq!(
+        (&said["pathname"], &said["search"], &said["host"]),
+        (
+            &json!("/api/notes"),
+            &json!("?of=ann"),
+            &json!("app.internal")
+        )
+    );
+    assert_eq!(said["env"], json!([]));
+    let told = said["told"].to_string();
+    assert!(
+        told.contains("x-name") && told.contains("content-type"),
+        "{told}"
+    );
+    for ours in ["cookie", "x-laelaps", "x-sm", "cf-", "origin"] {
+        assert!(!told.contains(ours), "{told}");
+    }
+    // Our headers stand, and it sets no cookie.
+    assert!(
+        !head.contains("set-cookie") && !head.contains("default-src *"),
+        "{head}"
+    );
+    assert!(
+        head.contains("sandbox allow-scripts") && head.contains("x-total: 1"),
+        "{head}"
+    );
+    assert!(head.contains("content-type: application/json"), "{head}");
+
+    // Another person's frame of the same version finds the same notes; the next version starts empty.
+    let (theirs, _) = open_frame(&view);
+    assert!(
+        visit(&format!("{theirs}api/notes"), &[])
+            .2
+            .contains("[\"one\"]")
+    );
+    let (next, _) = open_frame(&put(5));
+    assert!(
+        visit(&format!("{next}api/notes"), &[])
+            .2
+            .contains("\"notes\":[]")
+    );
+
+    assert!(
+        visit(&format!("{frame}api/out"), &[])
+            .2
+            .starts_with("shut: ")
+    );
+    let (status, _, body) = visit(&format!("{frame}api/broken"), &[]);
+    assert_eq!(
+        (status, &*body),
+        (502, "The app's server failed: no room left")
+    );
+    let long = "x".repeat(1024 * 1024 + 1);
+    let file = std::env::temp_dir().join(format!("{view}.long"));
+    std::fs::write(&file, long).expect("write");
+    let long = format!("@{}", file.display());
+    assert_eq!(ask("POST", &notes, &[], Some(&long)).0, 413);
+    let _ = std::fs::remove_file(&file);
+    // An answer is no page of its own, the files are still there, and an address without the pass is none.
+    assert_eq!(visit(&notes, &["Sec-Fetch-Dest: document"]).0, 404);
+    assert!(visit(&frame, &[]).2.contains("<p>notes"));
+    assert_eq!(ask("POST", &frame, &[], Some("x")).0, 404);
+    let nobody = format!("/f/{}/api/notes", "0".repeat(32));
+    assert_eq!(ask("POST", &nobody, &typed, Some("{}")).0, 404);
+
+    // It is tried, and not put on the internet.
+    let yes = json!({ "public": true, "instead_of": null });
+    let refused = http(
+        "POST",
+        &format!("/v1/apps/{view}/live"),
+        true,
+        None,
+        Some(&yes),
+    );
+    assert_eq!(
+        (refused.status, &refused.json()["error"]),
+        (409, &json!("has_server"))
+    );
 }
 
 /// Cloudflare's end, for one app: its versions, which one answers, and whether it does.
