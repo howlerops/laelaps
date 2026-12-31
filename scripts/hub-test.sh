@@ -70,6 +70,20 @@ if [[ $name == apps ]]; then
 fi
 SKETCH_PID=""
 
+# As in a deploy: deploy-hub.yml's wrangler-action runs `npm i wrangler` in each Worker's directory and
+# leaves a package.json there, which wasm-bindgen reads for a crate that imports a JavaScript file of its
+# own. worker-build then stops (Dec 31, #229: green here, and it failed in the deploy). So every Worker is
+# built here beside such a file too.
+made_package_json=()
+like_a_deploy() {
+  local dir
+  for dir in "$HUB_DIR" "$FLOWS_DIR" "$A2A_DIR" "$DESK_DIR" "$PAGE_DIR" "$SKETCH_DIR"; do
+    [[ ! -e $dir/package.json ]] || continue
+    made_package_json+=("$dir/package.json")
+    printf '{\n  "dependencies": {\n    "wrangler": "^4.154.0"\n  }\n}\n' >"$dir/package.json"
+  done
+}
+
 stop_wrangler() {
   local pid=$1
   [[ -n $pid ]] || return 0
@@ -101,12 +115,14 @@ cleanup() {
   if (( desk_scratch_created )); then rm -rf "$DESK_DIR/.wrangler"; fi
   if (( page_scratch_created )); then rm -rf "$PAGE_DIR/.wrangler"; fi
   if (( sketch_scratch_created )); then rm -rf "$SKETCH_DIR/.wrangler"; fi
+  if (( ${#made_package_json[@]} )); then rm -f "${made_package_json[@]}"; fi
   if [[ -n ${A2A_VARS:-} ]]; then rm -f "$A2A_VARS"; fi
   if [[ -n ${DESK_VARS:-} ]]; then rm -f "$DESK_VARS"; fi
   rm -rf "$STATE"
   exit "$status"
 }
 trap cleanup EXIT INT TERM
+like_a_deploy
 
 echo "== worker-build --profile wasm-release ($HUB_DIR, wasm target $WASM_TARGET_DIR)"
 start=$(date +%s)
