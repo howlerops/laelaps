@@ -9,6 +9,7 @@ import { ApiError, newId, request, socketUrl } from "./hub";
 import { getVersion, listVersions, liveDrafts } from "./ideas";
 import { type Other, SharedPage } from "./sharedPage";
 import { type Change, transform, typed } from "./together";
+import { reworded } from "./wordDiff";
 
 /** So long before the socket is opened again: longer each time it fails, up to the second. */
 const AGAIN_MS = 1500;
@@ -127,7 +128,7 @@ export function livePage(id: string) {
     // The page has one kind of line end (crates/page-worker, room.rs).
     const [from, body] = [before, now].map((text) => text.replace(/\r\n?/g, "\n"));
     const mine: Change = typed(from, body);
-    page.putIn(transform(typed(from, page.text), mine)[1]);
+    page.putIn(transform(reworded(from, page.text), mine)[1]);
   };
   void open();
   const beat = setInterval(() => {

@@ -12,6 +12,9 @@ type Said = { t: string } & Record<string, unknown>;
 class Room {
   text: string;
   log: { change: Change; from: number; n: number }[] = [];
+  /** The last change it took of each window, which it knows after it forgot the rest. */
+  took = new Map<number, number>();
+  opening = 1;
   windows: Window[] = [];
   constructor(text: string) {
     this.text = text;
@@ -24,17 +27,23 @@ class Room {
       change = transform(one.change, change)[1];
     }
     this.text = applied(change, this.text);
+    this.took.set(from.id, said.n as number);
     this.log.push({ change, from: from.id, n: said.n as number });
     const rev = this.log.length;
     for (const w of this.windows) if (w !== from && w.on) w.box.push({ t: "change", rev, change, conn: `c${from.id}` });
     from.box.push({ t: "took", n: said.n, rev });
   }
+  /** Everybody left, and it opens again with the words that were saved. */
+  forget() {
+    this.log = [];
+    this.opening++;
+  }
   join(w: Window) {
     const before = w.page.before;
     const rev = this.log.length;
-    const common = { t: "page", room: "r1", version: 1, title: "T", saved: true, writes: true, there: [] };
-    const missed = before && this.log.slice(before.rev).map((one, i) => (one.from === w.id ? { t: "took", rev: before.rev + i + 1, n: one.n } : { t: "change", rev: before.rev + i + 1, change: one.change }));
-    w.box = [missed ? { ...common, missed } : { ...common, rev, text: this.text }];
+    const common = { t: "page", room: `r${this.opening}`, version: 1, title: "T", saved: true, writes: true, there: [] };
+    const missed = before && before.room === `r${this.opening}` && this.log.slice(before.rev).map((one, i) => (one.from === w.id ? { t: "took", rev: before.rev + i + 1, n: one.n } : { t: "change", rev: before.rev + i + 1, change: one.change }));
+    w.box = [missed ? { ...common, missed } : { ...common, rev, text: this.text, took: this.took.get(w.id) ?? 0 }];
     w.out = [];
     w.on = true;
   }
@@ -201,6 +210,60 @@ test("a title whose way there was cut goes again, and one that got there doesn't
   sam.out = [];
   sam.page.hear({ ...page(), title: "Saturday" });
   expect([sam.page.title, sam.out]).toEqual(["Saturday", []]);
+});
+
+test("with lines that drop and come back, every word of everybody is there, and there once", () => {
+  let seed = 0xbeef;
+  const upto = (n: number) => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return (seed >>> 0) % (n + 1);
+  };
+  for (let round = 0; round < 80; round++) {
+    const room = new Room("Start ");
+    const windows = [1, 2].map((id) => new Window(room, id));
+    // There is nothing to write on before a window has the page.
+    for (const w of windows) w.page.hear(w.box.shift()!);
+    const late = new Window(room, 3, false);
+    late.page.seed(seeded(1, "Start "), true);
+    windows.push(late);
+    const all: string[] = [];
+    const drop = (w: Window) => {
+      // What is on its way is lost, both ways: a word the room had, and the answer that says so, too.
+      w.on = false;
+      w.box = [];
+      w.out = [];
+      w.page.away();
+    };
+    for (let i = 0; i < 120; i++) {
+      const w = windows[upto(2)];
+      const does = upto(9);
+      if (does === 0 && upto(5) === 0) {
+        // Everybody is away for a while.
+        for (const one of windows) if (one.on) drop(one);
+        room.forget();
+      } else if (does === 0) w.on ? drop(w) : room.join(w);
+      else if (does <= 3 && w.box.length) w.page.hear(w.box.shift()!);
+      else if (does <= 6 && w.on && w.out.length) room.take(w, w.out.shift()!);
+      else if (does > 7) {
+        // A word of its own, put in between two others.
+        const word = `${w.id}x${all.length} `;
+        const places = [0, ...[...w.page.text.matchAll(/ /g)].map((found) => found.index! + 1)];
+        const at = places[upto(places.length - 1)];
+        w.page.type([at, word, w.page.text.length - at].filter((part) => part !== 0));
+        all.push(word);
+      }
+    }
+    for (const w of windows) if (!w.on) room.join(w);
+    for (let i = 0; i < 1000 && windows.some((w) => w.box.length || w.out.length); i++)
+      for (const w of windows) {
+        while (w.out.length) room.take(w, w.out.shift()!);
+        while (w.box.length) w.page.hear(w.box.shift()!);
+      }
+    for (const w of windows) expect([w.page.text, w.page.pending]).toEqual([room.text, false]);
+    expect((room.text.match(/\S+/g) ?? []).sort()).toEqual(["Start", ...all.map((word) => word.trim())].sort());
+  }
 });
 
 test("Undo takes back what I wrote, and leaves what the others wrote", () => {

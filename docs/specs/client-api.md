@@ -1613,7 +1613,9 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   - The first message is `{t: "page", room, you, rev, text, title, version, saved, writes, there}`. `you` is
     this socket's `conn`, `writes` whether this person may write, and `there` the others: `{conn, id, name,
     at, rev}`. For a window that comes back within the last 500 changes, `missed` takes the place of `rev`
-    and `text`: the messages it didn't hear, in order.
+    and `text`: the messages it didn't hear, in order. Otherwise `took` is the `n` of the last change of this
+    window that was taken, 0 for none, so that one whose answer was lost doesn't go in twice. The room knows
+    that for a day, also once it forgot the text.
   - A window sends `{t: "change", n, rev, change}`: its own count `n`, and the `rev` that the change is written
     over. The room moves it over what came since, and answers `{t: "took", n, rev}`. The others hear
     `{t: "change", rev, change, conn}`. A window has one change under way at a time, keeps on typing over it,

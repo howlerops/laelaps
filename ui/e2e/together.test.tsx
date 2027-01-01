@@ -46,6 +46,9 @@ async function onThePage(who: any, id: string, base?: string): Promise<App> {
 }
 const words = (app: App) => app.value(BOX) ?? "";
 
+/** How often `words` stand in a text: once is what everybody wants of what they typed. */
+const times = (text: string, said: string) => text.split(said).length - 1;
+
 test("two people write on one page at once, see each other, and nothing is lost", async () => {
   const [admin, member] = [await person("Kim", "admin"), await person("Sam", "member")];
   const title = unique("Lunch for all");
@@ -203,9 +206,61 @@ test("a line that drops while somebody writes takes nothing with it: the words a
   expect(words(sam)).toContain("Ten people.");
   await line.set("on");
   await until("Kim's page", () => words(kim), (text) => text.includes("Ten people.") && text.includes("Bring a coat."));
-  await until("Sam's page", () => words(sam), (text) => text === words(kim));
+  const all = await until("Sam's page", () => words(sam), (text) => text === words(kim));
+  expect([FIRST.trim(), "Ten people.", "Bring a coat."].map((said) => times(all, said))).toEqual([1, 1, 1]);
+  expect(all.length).toBe(`${FIRST}\nTen people.\nBring a coat.`.length);
   await until("the title", () => kim.value("id:idea-title"), (text) => text === `${title} on Friday`);
   expect(sam.value("id:idea-title")).toBe(`${title} on Friday`);
+  await owner("DELETE", `/v1/ideas/${idea.id}`);
+});
+
+test("words that got there, though the answer never came back, are there once when the line is back", async () => {
+  const [admin, member] = [await person("Kim", "admin"), await person("Sam", "member")];
+  const { body: idea } = await owner("POST", "/v1/ideas", { title: unique("Lost answer"), body: FIRST });
+  const line = await ownLine("on");
+  const [kim, sam] = [await onThePage(admin, idea.id), await onThePage(member, idea.id, line.base)];
+  for (const app of [kim, sam]) {
+    await app.press("id:idea-write");
+    await app.waitFor("text:Saved.", { timeout: 15000 });
+  }
+  await line.set("deaf");
+  await sam.type(BOX, "\nTen people.");
+  await until("Kim's page", () => words(kim), (text) => text.includes("Ten people."));
+  await line.set("on");
+  await kim.type(BOX, "\nBring a coat.");
+  await sam.type(BOX, "\nAnd cake.");
+  const said = ["Ten people.", "Bring a coat.", "And cake."];
+  const all = await until("Sam's page", () => words(sam), (text) => text === words(kim) && said.every((w) => text.includes(w)));
+  expect([FIRST.trim(), ...said].map((w) => times(all, w))).toEqual([1, 1, 1, 1]);
+  expect(all.length).toBe(`${FIRST}\n${said.join("\n")}`.length);
+  await owner("DELETE", `/v1/ideas/${idea.id}`);
+});
+
+test("words whose answer was lost are there once, also when everybody left meanwhile", async () => {
+  const [admin, member] = [await person("Kim", "admin"), await person("Sam", "member")];
+  const { body: idea } = await owner("POST", "/v1/ideas", { title: unique("All left"), body: FIRST });
+  const line = await ownLine("on");
+  const [kim, sam] = [await onThePage(admin, idea.id), await onThePage(member, idea.id, line.base)];
+  for (const app of [kim, sam]) {
+    await app.press("id:idea-write");
+    await app.waitFor("text:Saved.", { timeout: 15000 });
+  }
+  await line.set("deaf");
+  await sam.type(BOX, "\nTen people.");
+  await until("Kim's page", () => words(kim), (text) => text.includes("Ten people."));
+  await line.set("cut");
+  await kim.type(BOX, "\nBring a coat.");
+  // Kim goes back to the ideas, so nobody is there, and the room forgets the text once it is saved.
+  await kim.press("id:idea-save");
+  await until("the idea", () => read(`/v1/ideas/${idea.id}`), (now) => now.body.includes("Bring a coat."));
+  await kim.press("id:ideas-open");
+  await until("the others", () => kim.shows(`id:idea-page-${idea.id}`), (shows) => !shows);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await line.set("on");
+  const said = ["Ten people.", "Bring a coat."];
+  const all = await until("Sam's page", () => words(sam), (text) => said.every((w) => text.includes(w)));
+  expect([FIRST.trim(), ...said].map((w) => times(all, w))).toEqual([1, 1, 1]);
+  expect(all.length).toBe(`${FIRST}\n${said.join("\n")}`.length);
   await owner("DELETE", `/v1/ideas/${idea.id}`);
 });
 

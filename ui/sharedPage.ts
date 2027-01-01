@@ -6,6 +6,7 @@
 // (client-api.md §5.21, "Writing at once").
 
 import { applied, type Change, compose, inverse, isNothing, moved, stretches, transform, typed } from "./together";
+import { reworded } from "./wordDiff";
 
 export type Caret = [number, number];
 /** Somebody else who has the page open. `at`: where they are writing, or null while they read. */
@@ -339,13 +340,14 @@ export class SharedPage {
       if (this.sent) this.send({ t: "change", n: this.sent.n, rev: this.rev, change: this.sent.change });
     } else {
       const text = String(said.text ?? "");
-      // Another opening of the room. All of what was agreed is in there, and so may the last one be.
-      let left: Change | null = null;
-      if (again && this.sent && applied(this.sent.change, this.agreed) !== text) left = this.waiting ? compose(this.sent.change, this.waiting) : this.sent.change;
-      else if (again) {
-        if (this.sent) this.agreed = text;
-        left = this.waiting;
+      // Another opening of the room, or one that went on without me for long. All of what was agreed is in
+      // there, and so may the last one be, though I never heard: the room says which it took of mine.
+      if (this.sent) {
+        const withIt = applied(this.sent.change, this.agreed);
+        if (Number(said.took ?? 0) >= this.sent.n || withIt === text) this.agreed = withIt;
+        else this.waiting = this.waiting ? compose(this.sent.change, this.waiting) : this.sent.change;
       }
+      const left = again ? this.waiting : null;
       this.sent = null;
       this.rev = said.rev as number;
       this.over(text, left);
@@ -373,11 +375,11 @@ export class SharedPage {
     let theirs: Change;
     let now = text;
     if (left) {
-      const [first, mine] = transform(typed(from, text), left);
+      const [first, mine] = transform(reworded(from, text), left);
       theirs = first;
       now = applied(mine, text);
       this.waiting = isNothing(mine) ? null : mine;
-    } else theirs = typed(this.text, text);
+    } else theirs = reworded(this.text, text);
     if (this.ready) this.rebase(theirs);
     this.text = now;
     this.onText?.(theirs);

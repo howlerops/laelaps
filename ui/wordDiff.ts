@@ -2,6 +2,8 @@
 // the paragraphs that changed, and in them the words, rather than lines marked + and -. transcript.ts has
 // the diff of code.
 
+import { type Change, compose, typed } from "./together";
+
 /** Words that stayed, went or came. */
 export type Part = { op: "same" | "gone" | "new"; text: string };
 /** A stretch of the page: `same` counts the paragraphs that were left out, else its words. */
@@ -59,6 +61,22 @@ function runs(a: string[], b: string[]): { op: Part["op"]; from: number; to: num
 }
 
 const words = (text: string) => text.match(/\s+|[\p{L}\p{N}]+(?:['’][\p{L}]+)*|[^\s\p{L}\p{N}]/gu) ?? [];
+
+/** What makes `next` of `old`, word by word. Of a page that is read anew nobody knows how it came to be;
+ * `typed` would make one stretch of all of it, and what I typed inside would land at its edge, or in the
+ * middle of somebody's word. */
+export function reworded(old: string, next: string): Change {
+  const [a, b] = [words(old), words(next)];
+  const found = runs(a, b);
+  if (!found) return typed(old, next);
+  const out: Change = [];
+  for (const { op, from, to } of found) {
+    const text = (op === "new" ? b : a).slice(from, to).join("");
+    out.push(op === "new" ? text : op === "gone" ? -text.length : text.length);
+  }
+  // In the one order that equal changes have.
+  return compose(out, next ? [next.length] : []);
+}
 
 /** The words of a stretch that changed: what stayed in it stays readable as one sentence. */
 function inWords(old: string, next: string): Part[] {

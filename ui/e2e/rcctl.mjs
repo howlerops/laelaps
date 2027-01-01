@@ -148,14 +148,15 @@ async function log({ token, thread }) {
 }
 
 /** The live line of an idea's page through each slow hub: `on` passes it, `slow` opens it `ms` late, `cut`
- * closes what is open and lets none open, and `dead` passes nothing more and closes nothing. */
+ * closes what is open and lets none open, `dead` passes nothing more and closes nothing, and `deaf` still
+ * brings the room what is said and brings nothing back. */
 const lines = new Map();
 function line({ base, live, ms = 0 }) {
   const now = lines.get(base);
   if (!now) throw new Error(`no slow hub at ${base}`);
   Object.assign(now, { live, ms });
   if (live === "cut") for (const socket of now.open) socket.destroy();
-  if (live === "dead") for (const socket of now.open) socket.emit("dead");
+  if (live === "dead" || live === "deaf") for (const socket of now.open) socket.emit("dead", live === "deaf");
   return {};
 }
 
@@ -190,10 +191,11 @@ function slow({ path = "^$", ms = 0 }) {
     });
     up.on("error", () => socket.destroy());
     socket.on("close", () => up.destroy());
-    socket.on("dead", () => {
+    socket.on("dead", (deaf) => {
       up.unpipe(socket);
-      socket.unpipe(up);
       up.resume();
+      if (deaf) return;
+      socket.unpipe(up);
       socket.resume();
     });
   });
