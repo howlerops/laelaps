@@ -44,6 +44,9 @@ const AGAIN_MS: u64 = 30_000;
 const SNAP_EVERY: u64 = 100;
 /// Most bytes of one message: a whole page put in at once, escaped.
 const MESSAGE_MAX: usize = 2 * BODY_MAX_BYTES + 16 * 1024;
+/// So long it is known which changes of a window were taken, also once the words are forgotten here: the
+/// answer to the last one may have been lost, and it must not go in twice.
+const TAKEN_KEPT_MS: u64 = 24 * 60 * 60_000;
 /// Most people, or windows of theirs, in one room.
 const MOST_THERE: usize = 50;
 
@@ -388,6 +391,18 @@ impl PageRoom {
         rows.to_array().map_err(internal)
     }
 
+    fn tables(&self) -> std::result::Result<(), ApiError> {
+        for table in [
+            "CREATE TABLE IF NOT EXISTS kept (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS log (rev INTEGER PRIMARY KEY, change TEXT NOT NULL, \
+             came TEXT NOT NULL, n INTEGER NOT NULL, who TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS taken (came TEXT PRIMARY KEY, n INTEGER NOT NULL, at_ms INTEGER NOT NULL)",
+        ] {
+            self.sql::<Value>(table, Vec::new())?;
+        }
+        Ok(())
+    }
+
     /// The room as it stands, from storage if the object slept; false when nobody has written here.
     fn wake(&self) -> std::result::Result<bool, ApiError> {
         if self.room.borrow().is_some() {
@@ -405,13 +420,7 @@ impl PageRoom {
             n: i64,
             who: String,
         }
-        for table in [
-            "CREATE TABLE IF NOT EXISTS kept (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL)",
-            "CREATE TABLE IF NOT EXISTS log (rev INTEGER PRIMARY KEY, change TEXT NOT NULL, \
-             came TEXT NOT NULL, n INTEGER NOT NULL, who TEXT NOT NULL)",
-        ] {
-            self.sql::<Value>(table, Vec::new())?;
-        }
+        self.tables()?;
         let kept: Vec<Kept> = self.sql("SELECT json FROM kept", Vec::new())?;
         let Some(kept) = kept.first() else {
             return Ok(false);
@@ -494,11 +503,33 @@ impl PageRoom {
                 json!(who).to_string().into(),
             ],
         )?;
+        if !entry.from.is_empty() {
+            self.sql::<Value>(
+                "INSERT INTO taken (came, n, at_ms) VALUES (?, ?, ?) ON CONFLICT (came) \
+                 DO UPDATE SET n = max(n, excluded.n), at_ms = excluded.at_ms",
+                vec![
+                    entry.from.as_str().into(),
+                    number(entry.n),
+                    number(now_ms()),
+                ],
+            )?;
+        }
         if rev.is_multiple_of(SNAP_EVERY) {
             self.keep()
         } else {
             Ok(())
         }
+    }
+
+    /// The count of the last change of `window` that was taken, 0 for none.
+    fn taken(&self, window: &str) -> std::result::Result<i64, ApiError> {
+        #[derive(Deserialize)]
+        struct Last {
+            n: i64,
+        }
+        let last: Vec<Last> =
+            self.sql("SELECT n FROM taken WHERE came = ?", vec![window.into()])?;
+        Ok(last.first().map_or(0, |last| last.n))
     }
 
     /// Nobody is here and all is saved: the words are the idea's alone again.
@@ -521,7 +552,34 @@ impl PageRoom {
         self.wrote.replace(Vec::new());
         self.waits.set(false);
         self.state.storage().delete_alarm().await?;
-        self.state.storage().delete_all().await
+        if self
+            .forget_words()
+            .map_err(|e| worker::Error::RustError(e.message))?
+        {
+            return self.state.storage().delete_all().await;
+        }
+        // Not through `wait`: what is typed from now on is saved as soon as ever.
+        let day = Duration::from_millis(TAKEN_KEPT_MS + 60_000);
+        self.state.storage().set_alarm(day).await
+    }
+
+    /// Forgets the words, and the counts that nobody comes back for any more; true if that is all there was.
+    fn forget_words(&self) -> std::result::Result<bool, ApiError> {
+        #[derive(Deserialize)]
+        struct Left {
+            n: i64,
+        }
+        let old = i64::try_from(now_ms().saturating_sub(TAKEN_KEPT_MS)).unwrap_or_default();
+        // They are gone with the idea, if that was deleted.
+        self.tables()?;
+        self.sql::<Value>("DELETE FROM kept", Vec::new())?;
+        self.sql::<Value>("DELETE FROM log", Vec::new())?;
+        self.sql::<Value>(
+            "DELETE FROM taken WHERE at_ms <= ?",
+            vec![SqlStorageValue::Integer(old)],
+        )?;
+        let left: Vec<Left> = self.sql("SELECT count(*) AS n FROM taken", Vec::new())?;
+        Ok(left.first().is_none_or(|left| left.n == 0))
     }
 
     async fn wait(&self, ms: u64) {
@@ -579,7 +637,14 @@ impl PageRoom {
                     json!({ "missed": missed, "version": room.base, "title": room.title,
                     "saved": room.unsaved().is_none() })
                 }
-                None => room.page_json(),
+                None => {
+                    let mut page = room.page_json();
+                    page["took"] = match self.taken(&me.window) {
+                        Ok(n) => n.into(),
+                        Err(error) => return failure(&error),
+                    };
+                    page
+                }
             },
             None => return failure(&internal("no page")),
         };

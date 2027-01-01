@@ -34,6 +34,7 @@ const make = () => {
       calls.push("post");
       return { body: now(), delay: 1500 };
     },
+    [`POST ${ID}/live-ticket`]: { status: 404, body: { error: "not_found", message: "no" } },
     [`GET ${ID}/ask`]: { body: { thread_id: null, computer: null, computers: [] } },
     [`GET ${ID}/thoughts`]: { body: { thoughts: [] } },
     [`GET ${ID}/talks`]: { body: { talks: [] } },

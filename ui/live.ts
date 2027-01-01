@@ -1,21 +1,28 @@
 // The room of an idea's page (IDEA-044): the socket to it, and what a person typed that isn't there yet.
-// The words themselves are sharedPage.ts. Where a Laelaps has no room, or it can't be reached at first,
-// `state` is "off" and the page is written the way it was before (screens/Idea.tsx, Writer).
+// The words themselves are sharedPage.ts. Until the room is heard the page is the idea as it was read
+// (`seed`), so a slow line changes nothing for whoever reads or writes, and it is tried for as long as the
+// page is open. Where a Laelaps has no room `state` is "off", and one person writes at a time
+// (screens/Idea.tsx, Writer).
 
 import { cleanup, computed, signal, untracked } from "nsh";
 import { ApiError, newId, request, socketUrl } from "./hub";
 import { getVersion, listVersions, liveDrafts } from "./ideas";
 import { type Other, SharedPage } from "./sharedPage";
 import { type Change, transform, typed } from "./together";
+import { reworded } from "./wordDiff";
 
 /** So long before the socket is opened again: longer each time it fails, up to the second. */
 const AGAIN_MS = 1500;
-const AGAIN_MOST_MS = 30_000;
-const PING_MS = 25_000;
-/** A socket that answers no ping for so long is dead, though nobody closed it: a phone that changed networks. */
-const DEAD_MS = 60_000;
-/** So long the first answer may take before the page is written the old way. */
-const FIRST_MS = 6000;
+const AGAIN_MOST_MS = 10_000;
+/** A socket that didn't answer the last ping when the next is due is dead, though nobody closed it: a phone
+ * that changed networks. */
+const PING_MS = 15_000;
+/** So long the page may take to open before that is tried anew, and so much longer after each try. */
+const OPEN_MS = 12_000;
+const OPEN_MORE_MS = 6000;
+const OPEN_MOST_MS = 30_000;
+/** What I typed is answered at once. Nothing heard for so long, and the line is dead. */
+const ANSWER_MS = 10_000;
 /** Words that wait longer than this for the room are kept on the device. */
 const KEEP_MS = 1000;
 /** So long the last words may take on their way out. */
@@ -38,32 +45,47 @@ export function livePage(id: string) {
   let kept = false;
   let since = 0;
   let heardAt = 0;
+  let pingedAt = 0;
   let failed = 0;
+  /** Counts the tries: what one that was given up still brings is not listened to. */
+  let go = 0;
+  let slow: ReturnType<typeof setTimeout> | null = null;
+  /** The page is being saved past the room, which is not to be opened meanwhile. */
+  let apart = false;
   const page = new SharedPage(
     (said) => socket?.send(JSON.stringify(said)),
     () => tick.set(untracked(tick) + 1),
   );
 
-  const again = () => {
+  const giveUp = () => {
+    go++;
+    if (slow) clearTimeout(slow);
+    if (retry) clearTimeout(retry);
+    slow = retry = null;
     // Not waited for: a dead line closes when it likes.
     const old = socket;
     socket = null;
     old?.close();
     page.away();
+  };
+  const again = () => {
+    giveUp();
     if (stopped) return;
     if (untracked(state) === "live") state.set("connecting");
     if (untracked(state) !== "off") retry = setTimeout(() => void open(), Math.min(AGAIN_MS * 2 ** failed++, AGAIN_MOST_MS));
   };
   const open = async () => {
-    if (stopped) return;
+    if (stopped || apart) return;
+    const mine = ++go;
+    const over = () => stopped || mine !== go;
+    slow = setTimeout(() => !over() && again(), Math.min(OPEN_MS + OPEN_MORE_MS * failed, OPEN_MOST_MS));
     try {
       const { ticket } = await request<{ ticket: string }>("POST", path("/live-ticket"), { body: {} });
-      if (stopped) return;
+      if (over()) return;
       const before = page.before;
       const back = before ? `&room=${encodeURIComponent(before.room)}&rev=${before.rev}` : "";
       const ws = new WebSocket(socketUrl(path(`/live?ticket=${encodeURIComponent(ticket)}&window=${window}${back}`)));
       socket = ws;
-      heardAt = Date.now();
       ws.onmessage = (event: { data: unknown }) => {
         if (socket !== ws || typeof event.data !== "string") return;
         heardAt = Date.now();
@@ -74,49 +96,47 @@ export function livePage(id: string) {
           // A message is missing. Open again and get what was missed.
           return again();
         }
-        if (said.t === "page") failed = 0;
-        if (said.t === "page" && !stopped) void first();
+        if (said.t !== "page") return;
+        failed = pingedAt = 0;
+        if (slow) clearTimeout(slow);
+        if (!stopped) void leftHere().then(() => socket === ws && !stopped && state.set("live"));
       };
       ws.onclose = () => socket === ws && again();
     } catch (error) {
-      if (stopped) return;
-      // No room here, or no such idea; the page itself says which.
-      const none = error instanceof ApiError && error.status !== 401 && error.status !== 429;
-      if (none && (error.status === 404 || !page.ready)) state.set("off");
-      else again();
+      if (over()) return;
+      // No room here, or no such idea; the page itself says which. Anything else may pass.
+      const none = error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status);
+      if (none && (error.status === 404 || !page.opened)) {
+        giveUp();
+        state.set("off");
+      } else again();
     }
   };
-  /** The page is here: what was left on this device goes in beside it. */
-  let had = false;
-  const first = async () => {
-    if (!had) {
-      had = true;
+  /** There is a page: what was left on this device goes in beside it. */
+  let had: Promise<void> | null = null;
+  const leftHere = () =>
+    (had ??= (async () => {
       const left = await lefts.take();
-      if (stopped) return;
-      if (left) {
-        kept = true;
-        if (page.writes) putIn(left.from, left.body);
-      }
-    }
-    state.set("live");
-  };
+      // Somebody who may only look now keeps what they wrote here.
+      if (stopped || !left || !page.writes) return;
+      kept = true;
+      if (left.title !== undefined) page.name(left.title);
+      if (left.body !== page.text) putIn(left.from, left.body);
+    })());
   /** Puts in what I wrote over other words than the page has now. */
   const putIn = (before: string, now: string) => {
     // The page has one kind of line end (crates/page-worker, room.rs).
     const [from, body] = [before, now].map((text) => text.replace(/\r\n?/g, "\n"));
     const mine: Change = typed(from, body);
-    page.putIn(transform(typed(from, page.text), mine)[1]);
+    page.putIn(transform(reworded(from, page.text), mine)[1]);
   };
   void open();
-  const late = setTimeout(() => {
-    if (page.ready || untracked(state) !== "connecting") return;
-    state.set("off");
-    again();
-  }, FIRST_MS);
   const beat = setInterval(() => {
-    if (socket && Date.now() - heardAt > DEAD_MS) return again();
+    if (!socket || !page.opened) return;
+    if (pingedAt > heardAt) return again();
     try {
-      socket?.send('{"t":"ping"}');
+      socket.send('{"t":"ping"}');
+      pingedAt = Date.now();
     } catch {
       // It is closing: `onclose` opens it again.
     }
@@ -130,10 +150,11 @@ export function livePage(id: string) {
     else {
       kept = true;
       void lefts.keep(page.left);
+      if (untracked(state) === "live" && Date.now() - Math.max(since, heardAt) > ANSWER_MS) again();
     }
   }, KEEP_MS);
   cleanup(() => {
-    clearTimeout(late);
+    if (slow) clearTimeout(slow);
     clearInterval(beat);
     clearInterval(keeper);
     if (retry) clearTimeout(retry);
@@ -161,13 +182,41 @@ export function livePage(id: string) {
     version: read((p) => p.version),
     saved: read((p) => p.saved),
     writes: read((p) => p.writes),
+    /** There is a page: the room's, or until that is heard the idea's. */
+    ready: read((p) => p.ready),
+    /** The room was heard, if only once. */
+    opened: read((p) => p.opened),
+    /** Words of mine that are on this device alone. */
+    pending: read((p) => p.pending),
     tooLong: read((p) => p.tooLong),
     others: read((p) => p.others),
+    /** The idea was read: that is the page until the room is heard. */
+    seed: (idea: { version: number; title: string; body: string }, writes: boolean) => {
+      if (stopped || untracked(state) === "off") return;
+      page.seed(idea, writes);
+      void leftHere();
+    },
+    /** Saves the page past a room that can't be reached yet, with `run`; the room opens once that is over. */
+    past: async <T,>(run: () => Promise<T>): Promise<T> => {
+      apart = true;
+      giveUp();
+      try {
+        return await run();
+      } finally {
+        apart = false;
+        if (!stopped && untracked(state) !== "off") void open();
+      }
+    },
     /** Words typed in the old box over version `base`, which were never saved. */
     putInOver: async (base: number, body: string): Promise<boolean> => {
       const from = (await listVersions(id)).find((v) => v.number === base && !v.deleted);
       if (!from) return false;
-      putIn((await getVersion(id, from.id)).body ?? "", body);
+      const was = (await getVersion(id, from.id)).body ?? "";
+      if (stopped) return false;
+      putIn(was, body);
+      // These were kept elsewhere until now.
+      kept = true;
+      if (page.pending) await lefts.keep(page.left);
       return true;
     },
   };

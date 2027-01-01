@@ -1613,7 +1613,9 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   - The first message is `{t: "page", room, you, rev, text, title, version, saved, writes, there}`. `you` is
     this socket's `conn`, `writes` whether this person may write, and `there` the others: `{conn, id, name,
     at, rev}`. For a window that comes back within the last 500 changes, `missed` takes the place of `rev`
-    and `text`: the messages it didn't hear, in order.
+    and `text`: the messages it didn't hear, in order. Otherwise `took` is the `n` of the last change of this
+    window that was taken, 0 for none, so that one whose answer was lost doesn't go in twice. The room knows
+    that for a day, also once it forgot the text.
   - A window sends `{t: "change", n, rev, change}`: its own count `n`, and the `rev` that the change is written
     over. The room moves it over what came since, and answers `{t: "took", n, rev}`. The others hear
     `{t: "change", rev, change, conn}`. A window has one change under way at a time, keeps on typing over it,
@@ -1631,6 +1633,10 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     `change` with `by` in place of `conn`. `{t: "look"}` asks the room to look for one.
   - `{t: "writes", writes}` when their role changed. The socket is closed with `4403` when they signed out or
     left the org, and after `{t: "gone"}` when the idea was deleted. `{"t":"ping"}` answers `{"t":"pong"}`.
+  - The line may come late, or drop. The app doesn't wait for it (`ui/sharedPage.ts`, `seed`): the page is the
+    idea as it was read, what is typed over it is a change that goes once the room is heard, and a title typed
+    meanwhile goes after it. It tries again for as long as the page is open. If the room was never heard, Done
+    saves with `POST …/versions`, and what somebody saved first goes in beside it.
   - Once nobody is there and all is saved, the room forgets the text, so words that are deleted for good
     aren't kept there.
 - A **detour** is an idea with a row that says what it went off from, so every route here works on it.

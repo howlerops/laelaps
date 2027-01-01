@@ -6,6 +6,7 @@
 // (client-api.md §5.21, "Writing at once").
 
 import { applied, type Change, compose, inverse, isNothing, moved, stretches, transform, typed } from "./together";
+import { reworded } from "./wordDiff";
 
 export type Caret = [number, number];
 /** Somebody else who has the page open. `at`: where they are writing, or null while they read. */
@@ -17,6 +18,8 @@ export const GAP_MS = 250;
 /** A pause this long starts a new step for Undo. */
 const STEP_MS = 1000;
 const STEPS = 200;
+/** What is heard so long after something was sent came after it. */
+const SURE_MS = 1000;
 
 export class SharedPage {
   text = "";
@@ -24,8 +27,10 @@ export class SharedPage {
   /** The version of the idea it was last the same as, and whether it still is. */
   version = 0;
   saved = true;
-  /** The page was read from the room; before that there is nothing to write on. */
+  /** There is a page to write on: the room's, or until the room is heard, the idea's (`seed`). */
   ready = false;
+  /** The room was heard. */
+  opened = false;
   writes = false;
   others: Other[] = [];
   /** Why the last change didn't go: the page would be too long. */
@@ -48,6 +53,10 @@ export class SharedPage {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private caret: Caret | null = null;
   private caretSent = "null";
+  /** The title I typed, until the room has it or somebody types another; whether it is on its way, and since when. */
+  private titled: string | null = null;
+  private titleSent = false;
+  private titledAt = 0;
   /** What takes my own last steps back, and what takes that back: each made to the text as it is once
    * those after it are done. */
   private undos: Change[] = [];
@@ -66,17 +75,18 @@ export class SharedPage {
 
   /** Words of mine that the room doesn't have. */
   get pending(): boolean {
-    return !!this.sent || !!this.waiting;
+    return !!this.sent || !!this.waiting || (this.titled !== null && !this.titleSent);
   }
 
   /** The page as I have it, and what the room had when I wrote it. */
-  get left(): { from: string; body: string } {
-    return { from: this.agreed, body: this.text };
+  get left(): { from: string; body: string; title?: string } {
+    const title = this.titled !== null && !this.titleSent ? { title: this.titled } : {};
+    return { from: this.agreed, body: this.text, ...title };
   }
 
   /** What to ask the room for when the socket opens again: only what was missed. */
   get before(): { room: string; rev: number } | null {
-    return this.ready && this.room ? { room: this.room, rev: this.rev } : null;
+    return this.opened && this.room ? { room: this.room, rev: this.rev } : null;
   }
 
   // ---- mine -------------------------------------------------------------------------------------
@@ -140,9 +150,15 @@ export class SharedPage {
   name(title: string): void {
     if (title === this.title) return;
     this.title = title;
+    this.titled = title;
     this.saved = false;
-    if (this.connected) this.send({ t: "title", title });
+    this.sayTitle();
     this.changed();
+  }
+  private sayTitle(): void {
+    this.titleSent = this.connected;
+    this.titledAt = this.now();
+    if (this.connected) this.send({ t: "title", title: this.titled });
   }
 
   /** Where I am writing: the others see it. Null when I stop. */
@@ -202,11 +218,40 @@ export class SharedPage {
     this.send({ t: "at", rev: this.rev, at: this.caret });
   }
 
+  // ---- before the room is heard -----------------------------------------------------------------
+
+  /** The idea as the hub has it. Until the room is heard this is the page, so that a slow line keeps nobody
+   * from reading or writing: what is typed goes to the room when it opens, as after a line that dropped. */
+  seed(idea: { version: number; title: string; body: string }, writes: boolean): void {
+    if (this.opened || (this.ready && idea.version <= this.version)) return;
+    // The room has one kind of line end (crates/page-worker, room.rs).
+    this.over(idea.body.replace(/\r\n?/g, "\n"), this.waiting);
+    if (this.titled === null) this.title = idea.title;
+    this.version = idea.version;
+    this.writes = writes;
+    this.ready = true;
+    this.saved = !this.pending;
+    this.changed();
+  }
+
+  /** What I had, `title` and `body`, is version `version` of the idea now, without the room. */
+  landed(version: number, title: string, body: string): void {
+    if (this.opened) return;
+    const since = typed(body, this.text);
+    this.agreed = body;
+    this.waiting = isNothing(since) ? null : since;
+    if (this.titled === title) this.titled = null;
+    this.version = version;
+    this.saved = !this.pending;
+    this.changed();
+  }
+
   // ---- the room's -------------------------------------------------------------------------------
 
   /** The socket closed: what I type stays here until it is back. */
   away(): void {
     this.connected = false;
+    this.titleSent = false;
     this.others = [];
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -216,6 +261,9 @@ export class SharedPage {
   /** Takes one message of the room. Throws where it doesn't follow what this window has: connect again. */
   hear(said: Said): void {
     let done: Change;
+    // The line is alive since I sent the title, so that is there: the room answers nothing of its own to one.
+    if (this.titleSent && said.t !== "page" && this.now() - this.titledAt > SURE_MS) this.titled = null;
+    if (this.titled === null) this.titleSent = false;
     switch (said.t) {
       case "page":
         this.open(said);
@@ -256,6 +304,7 @@ export class SharedPage {
         break;
       case "title":
         this.title = String(said.title ?? "");
+        this.titled = null;
         break;
       case "came":
         this.others = [...this.others, this.someone(said.who as Other & { rev: number })];
@@ -291,41 +340,49 @@ export class SharedPage {
       if (this.sent) this.send({ t: "change", n: this.sent.n, rev: this.rev, change: this.sent.change });
     } else {
       const text = String(said.text ?? "");
-      // Another opening of the room. All of what was agreed is in there, and so may the last one be.
-      let left: Change | null = null;
-      if (again && this.sent && applied(this.sent.change, this.agreed) !== text) left = this.waiting ? compose(this.sent.change, this.waiting) : this.sent.change;
-      else if (again) {
-        if (this.sent) this.agreed = text;
-        left = this.waiting;
+      // Another opening of the room, or one that went on without me for long. All of what was agreed is in
+      // there, and so may the last one be, though I never heard: the room says which it took of mine.
+      if (this.sent) {
+        const withIt = applied(this.sent.change, this.agreed);
+        if (Number(said.took ?? 0) >= this.sent.n || withIt === text) this.agreed = withIt;
+        else this.waiting = this.waiting ? compose(this.sent.change, this.waiting) : this.sent.change;
       }
-      const from = this.agreed;
-      this.agreed = text;
+      const left = again ? this.waiting : null;
       this.sent = null;
-      this.waiting = null;
       this.rev = said.rev as number;
-      if (left) {
-        const [theirs, mine] = transform(typed(from, text), left);
-        this.rebase(theirs);
-        this.text = applied(mine, text);
-        this.waiting = isNothing(mine) ? null : mine;
-        this.onText?.(theirs);
-      } else {
-        const theirs = typed(this.text, text);
-        if (again) this.rebase(theirs);
-        this.text = text;
-        this.onText?.(theirs);
-      }
+      this.over(text, left);
     }
     this.connected = true;
     this.ready = true;
+    this.opened = true;
     this.room = String(said.room ?? "");
     this.version = said.version as number;
     this.saved = said.saved === true && !this.pending;
     this.writes = said.writes === true;
     const title = String(said.title ?? "");
-    if (!again || title !== "") this.title = title;
+    // What I named it meanwhile goes now.
+    if (this.titled !== null && this.writes) this.title === title ? (this.titled = null) : this.sayTitle();
+    else if (!again || title !== "") this.title = title;
     this.others = ((said.there ?? []) as (Other & { rev: number })[]).map((o) => this.someone(o));
     this.push();
+  }
+
+  /** The page is `text` now, and `left`, mine over what was agreed, goes in beside it. */
+  private over(text: string, left: Change | null): void {
+    const from = this.agreed;
+    this.agreed = text;
+    this.waiting = null;
+    let theirs: Change;
+    let now = text;
+    if (left) {
+      const [first, mine] = transform(reworded(from, text), left);
+      theirs = first;
+      now = applied(mine, text);
+      this.waiting = isNothing(mine) ? null : mine;
+    } else theirs = reworded(this.text, text);
+    if (this.ready) this.rebase(theirs);
+    this.text = now;
+    this.onText?.(theirs);
   }
 
   private theirs(change: Change, rev: number, conn?: string): void {

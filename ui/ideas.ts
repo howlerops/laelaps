@@ -391,8 +391,9 @@ function drafts<T extends object>(kind: "page" | "talk" | "live", id: string, fi
 }
 const words = (v: Record<string, unknown>) => typeof v.title === "string" && typeof v.body === "string";
 export const pageDrafts = (id: string) => drafts<Draft>("page", id, (v) => words(v) && typeof v.base === "number");
-/** Words that the room of the page doesn't have yet: `body` was written over `from` (live.ts). */
-export type Left = { from: string; body: string };
+/** Words that the room of the page doesn't have yet: `body` was written over `from` (live.ts), and the title
+ * where that is one of them. */
+export type Left = { from: string; body: string; title?: string };
 export const liveDrafts = (id: string) => drafts<Left>("live", id, (v) => typeof v.from === "string" && typeof v.body === "string");
 export const talkDrafts = (id: string) => drafts<TalkDraft>("talk", id, (v) => words(v) && typeof v.key === "string");
 export const newKey = () => newId("idk");
