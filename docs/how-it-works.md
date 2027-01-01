@@ -220,6 +220,15 @@ A workspace wakes on the image it started from, so that image must stay deployed
 
 ## Operating it
 
+**Started while it is typed** (M7-020). The page asks for a task's workspace at its first words
+(`ui/screens/early.ts`, `POST /v1/workspaces/early`), and the create that Start sends takes it when
+everything but the name and the words is the same (`hub::workspaces::early`). The hub then leaves the
+task's work branch in the runner's state folder, and the runner puts the clones on it, from the newest
+commit, before the first task (`runner::launch_branch`, `sidecar::repo::settle`). One that no task took is
+archived by the A2A Worker's minute cron (`sweep_early`). Typing a message to a task whose workspace sleeps
+wakes it through the same gate as the message would. To turn it off, revert the change: nothing else
+depends on it.
+
 **Live check.** `HUB=<hub URL> scripts/live-hub-check.sh` runs a sandbox through a deployed
 hub:
 

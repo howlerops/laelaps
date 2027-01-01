@@ -37,6 +37,7 @@ import { branchChoices, filterRepos, findRepo, type GithubRepo, listBranches, re
 import { cloud, go } from "../store";
 import { focused } from "../config/ui";
 import { copyName, draft, draftProblem, formOf, launchError, makeRow, freeName, misplacedCommand, nameFrom, type RepoRow, setForm } from "./draft";
+import { earlyStart, forgetEarly, usedRepo } from "./early";
 import { AttachButtons, FileChips } from "./Files";
 import { launch } from "./Starting";
 import { DRAFT_KEY, failure, GithubActions, KIND_ACTION, KIND_NAME, SigninButton, SigninNotes, SigninRows, type SigninState, useSignins } from "./signins";
@@ -191,6 +192,7 @@ export function NewTask() {
       keyText.set("");
       keyReplacing.set(false);
       keyRead.set({ saved });
+      forgetEarly();
     } catch (error) {
       if (s.isAlive()) keyMessage.set(failure(error) || "Could not save the key. Try again.");
     }
@@ -211,6 +213,18 @@ export function NewTask() {
     if (states.some(([, state]) => state === "unknown")) return "unknown";
     return "off";
   };
+  // ---- started while it is typed (M7-020) ----
+  /** The workspace whose sign-ins `submit` copies: "" on the key, null while one is missing. */
+  const signinFrom = () => {
+    if (onKey()) {
+      const read = keyRead();
+      return typeof read === "object" && !read.saved ? null : "";
+    }
+    const from = s.source();
+    const read = from ? s.reads()[from] : undefined;
+    return !from || (typeof read === "object" && !heldSignin(read)) ? null : from;
+  };
+  const typing = earlyStart(signinFrom, (repo) => !!findRepo(repoList(), repo) || usedRepo(repo));
   /** Opens the task's page at once and sends the create from there (Starting.tsx); a refusal or a
    * 429 comes back here, with the form as it was. */
   const create = async (body: WorkspaceBody) => {
@@ -307,7 +321,10 @@ export function NewTask() {
               multiline
               autoFocus={!prompt()}
               value={prompt()}
-              onChange={(e: { value: string }) => prompt.set(e.value)}
+              onChange={(e: { value: string }) => {
+                prompt.set(e.value);
+                typing();
+              }}
               placeholder="What should we work on?"
               accessibilityLabel="What should we work on?"
               class="min-h-24 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"
