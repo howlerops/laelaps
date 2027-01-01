@@ -42,8 +42,10 @@ test("the home lists the question; the task asks it, and a yes answers it on the
   // The question stands where a message is typed.
   expect(app.shows("id:composer")).toBe(false);
   await app.press("id:answer-int_a-allow");
-  await app.waitFor("text:Sent: Yes, this once", { timeout: 15000 });
+  // The answer shows in the conversation; the "Sent: …" note over it goes then (Jan 1).
+  await app.waitFor("id:answered-int_a", { timeout: 15000 });
   expect((await pendingOf(thread)).length).toBe(0);
+  await app.waitFor("text:Sent: Yes, this once", { state: "gone", timeout: 15000 });
   await app.waitFor("id:answer-int_a-allow", { state: "gone", timeout: 15000 });
   await app.waitFor("id:composer", { timeout: 15000 });
 });
