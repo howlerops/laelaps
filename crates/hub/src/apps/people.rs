@@ -21,15 +21,14 @@ const ASK_MS: i64 = 60 * 60 * 1000;
 const TURNS: usize = 4;
 /// A call to Cloudflare is given up before this, so a list that somebody else began to write has landed then.
 const LANDED_MS: i64 = 2 * 60 * 1000;
-/// What is on the list when nobody here has an address: Cloudflare takes no empty one, and mail to this goes
-/// nowhere.
-const NOBODY: &str = "nobody@laelaps.invalid";
 
-/// The address of each member, sorted. The one they sign in here with counts where no other was given.
+/// The address of each member, sorted. The one they sign in here with counts where no other was given, and for
+/// an owner it always does: nothing that is done here takes it off the list.
 async fn wanted(db: &impl Db) -> Result<Vec<String>, ApiError> {
-    let sql = "SELECT DISTINCT lower(trim(COALESCE(m.apps_email, u.email))) AS email \
+    let sql = "SELECT lower(trim(COALESCE(m.apps_email, u.email, ''))) AS email \
          FROM members m JOIN users u ON u.id = m.user_id \
-         WHERE COALESCE(m.apps_email, u.email, '') <> '' ORDER BY 1";
+         UNION SELECT lower(trim(COALESCE(u.email, ''))) \
+         FROM members m JOIN users u ON u.id = m.user_id WHERE m.role = 'owner'";
     let rows = db.query(sql, &[]).await.map_err(failed)?;
     let all: Result<Vec<String>, _> = rows.iter().map(|row| text(row, "email")).collect();
     let mut all = all.map_err(failed)?;
@@ -37,6 +36,18 @@ async fn wanted(db: &impl Db) -> Result<Vec<String>, ApiError> {
     all.retain(|email| crate::members::is_address(email));
     all.sort();
     Ok(all)
+}
+
+/// Whether an owner is among `people`. A list without one is never written, whatever became of the members.
+async fn has_owner(db: &impl Db, people: &[String]) -> Result<bool, ApiError> {
+    let sql = "SELECT lower(trim(COALESCE(m.apps_email, u.email, ''))) AS email \
+         FROM members m JOIN users u ON u.id = m.user_id WHERE m.role = 'owner'";
+    let rows = db.query(sql, &[]).await.map_err(failed)?;
+    let owners: Result<Vec<String>, _> = rows.iter().map(|row| text(row, "email")).collect();
+    Ok(owners
+        .map_err(failed)?
+        .iter()
+        .any(|one| people.contains(one)))
 }
 
 /// What is known of the account's gate.
@@ -117,12 +128,13 @@ async fn bring<H: Host>(
             let why = "its list has somebody who is no member here. Add them here, or take them off there";
             return stopped(Refusal::Said(why.to_owned()), false);
         }
-        let mut list = people.clone();
-        if list.is_empty() && managed {
-            list.push(NOBODY.to_owned());
+        if !has_owner(db, &people).await? {
+            let why =
+                "no owner of this Laelaps has an address here, and the list never goes without one";
+            return stopped(Refusal::Said(why.to_owned()), managed);
         }
-        let goes = guard.loses(&list);
-        if guard.differs(&list) {
+        let goes = guard.loses(&people);
+        if guard.differs(&people) {
             let sql = "UPDATE apps_gate SET dirty = dirty + 1, dirty_at_ms = ? WHERE id = 1";
             db.execute(sql, &[now_ms.into()]).await.map_err(failed)?;
             *writes += 1;
@@ -132,7 +144,7 @@ async fn bring<H: Host>(
         if goes {
             somebody_goes(db).await?;
         }
-        let changed = match account.admit(&guard, &list).await {
+        let changed = match account.admit(&guard, &people).await {
             Ok(changed) => changed,
             Err(refusal) => return stopped(refusal, true),
         };

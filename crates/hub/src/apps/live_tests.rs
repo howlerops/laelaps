@@ -68,6 +68,8 @@ pub(super) struct Cloud {
     pub(super) everyone: Vec<String>,
     /// The rules about who gets in, where the key may change them, and the one policy that is a list.
     pub(super) rules: Option<Vec<Value>>,
+    /// The key may not any more, and they are as they were.
+    pub(super) refused: bool,
     pub(super) list: Value,
     /// How often all sign-ins were ended.
     pub(super) ended: usize,
@@ -204,7 +206,7 @@ impl Cloud {
     /// Who gets in: the rules, and the list.
     fn gate(&mut self, method: &str, path: &str, call: &Call) -> (u16, Value) {
         let ok = |result: Value| (200, json!({ "success": true, "result": result }));
-        let Some(rules) = &mut self.rules else {
+        let Some(rules) = self.rules.as_mut().filter(|_| !self.refused) else {
             return (403, json!({ "errors": [{ "code": 10000 }] }));
         };
         let body = match &call.body {

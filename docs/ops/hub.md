@@ -411,7 +411,13 @@ changed in that policy by hand is written over**. Opening an app is a press in i
 application of step 4. Any other application for an app, by its Worker or its address, is left alone, and Laelaps then refuses
 to open or shut that app until it is gone. When somebody is taken off, `revoke_tokens` of **All Workers** ends everybody's sign-in, and the others sign in
 again. To take step 7 back, untick both: the list and the doors stay as they are, Members says that Cloudflare refuses,
-they are set by hand again, and apps go live as before step 7. The app `name` with a server has two
+they are set by hand again, and apps go live as before step 7.
+
+Taking APP-010 itself back: revert it. Nothing at Cloudflare changes by that. The list keeps the addresses it has, each app
+that was open stays open by its application ("…, open to everyone") and every other one stays shut; from then on both are changed there by
+hand, also when somebody leaves. What 0085 added to the database stays and is read by nobody. Then untick step 7.
+
+The app `name` with a server has two
 Workers: `name`, our front (`crates/hub/src/apps/worker/front.js`), and `laelaps-server-name`, its code and its one
 object, which never gets an address. `laelaps-door` has nothing: Laelaps looks at its address to see that strangers
 are kept out. The front checks the sign-in itself, for the team and the audience it was sent out with: when step 5 is undone, such an app

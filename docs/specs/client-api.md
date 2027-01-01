@@ -1888,7 +1888,7 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   sign in here with. The desk makes the list at Cloudflare from that: when somebody joins, leaves or gets another
   address, when somebody looks, and every few minutes. When somebody goes, all sign-ins for the apps end, and the
   others sign in again. What Cloudflare has is never assumed: `in_step` is `false` until it is known to have this very list, and
-  `words` says why the last try failed. A list nobody is on has `nobody@laelaps.invalid`. It takes a permission of the apps' token (docs/ops/hub.md,
+  `words` says why the last try failed. An owner's own sign-in address is always on it, and a list without an owner is never sent. It takes a permission of the apps' token (docs/ops/hub.md,
   "Apps"); until it is there, `managed` is `false`, the list and the doors are set at Cloudflare by hand, and everything else works. The
   first time, the list there is taken over only when everybody on it is a member here: else `words` says so and nothing changes.
 - **An app of files alone** is for everybody or for the people here, as whoever puts it live chooses (`public` or

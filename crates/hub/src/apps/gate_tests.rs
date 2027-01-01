@@ -5,8 +5,11 @@ use serde_json::{Value, json};
 use super::live;
 use super::live_tests::World;
 use super::people;
+use crate::auth::Principal;
+use crate::auth::policy::member_policy;
 use crate::auth::test_db::{T0, block_on};
 use crate::db::{Db, Role};
+use crate::members;
 use crate::threads::ApiError;
 
 const LATER: i64 = 2 * 60 * 60 * 1000;
@@ -176,11 +179,11 @@ fn what_did_not_get_to_cloudflare_is_tried_until_it_did() {
 fn nothing_is_written_over_that_is_not_plainly_ours() {
     let w = World::guarded();
     w.bo("bo@example.com");
-    // Nobody has an address: an empty list is never sent, and nobody who was on it stays.
+    // Nobody has an address: an empty list is never sent.
     w.run("UPDATE users SET email = NULL");
     w.run("UPDATE members SET apps_email = NULL");
     w.sync(T0 + 1);
-    assert_eq!(w.let_in(), ["nobody@laelaps.invalid"]);
+    assert_eq!(w.let_in(), ["ann@example.com"]);
     w.run("UPDATE users SET email = 'ann@example.com' WHERE id = 'usr_ann'");
     w.run("UPDATE members SET apps_email = 'bo@example.com' WHERE user_id = 'usr_bo'");
     w.run("UPDATE apps_gate SET managed = 0, asked_at_ms = 0");
@@ -702,10 +705,11 @@ fn the_first_time_nobody_who_was_put_there_by_hand_is_dropped() {
 fn an_address_that_cannot_be_one_keeps_nobody_else_off_the_list() {
     let w = World::guarded();
     w.bo("bo@example.com");
-    w.run("UPDATE users SET email = 'not an address' WHERE id = 'usr_ann'");
-    w.run("UPDATE members SET apps_email = 'a..b@example.com' WHERE user_id = 'usr_ann'");
+    w.run("INSERT INTO users (id, display_name, email) VALUES ('usr_cy', 'Cy', 'not an address')");
+    w.run("INSERT INTO members (org_id, user_id, role) VALUES ('org_1', 'usr_cy', 'member')");
+    w.run("DELETE FROM members WHERE user_id = 'usr_bo'");
     assert_eq!(w.people(T0 + 1)["in_step"], true);
-    assert_eq!(w.let_in(), ["bo@example.com"]);
+    assert_eq!(w.let_in(), ["ann@example.com"]);
 }
 
 #[test]
@@ -780,4 +784,101 @@ fn undo_while_it_closes_leaves_it_closing() {
         (&live["state"], &live["closed"]),
         (&json!("live"), &json!(true))
     );
+}
+
+#[test]
+fn nothing_takes_an_owner_off_the_list() {
+    let w = World::guarded();
+    w.bo("bo@example.com");
+    w.sync(T0 + 1);
+    // Another address is one more for them, and not one instead.
+    w.run("UPDATE members SET apps_email = 'typo@example.com' WHERE user_id = 'usr_ann'");
+    w.sync(T0 + 2);
+    let all = ["ann@example.com", "bo@example.com", "typo@example.com"];
+    assert_eq!(w.let_in(), all);
+    // An admin can neither change theirs nor remove them.
+    let bo = Principal {
+        user_id: "usr_bo".to_owned(),
+        role: Role::Admin,
+        ..w.ann.clone()
+    };
+    for (method, path) in [
+        ("PUT", "/v1/members/usr_ann/email"),
+        ("DELETE", "/v1/members/usr_ann"),
+        ("PATCH", "/v1/members/usr_ann"),
+    ] {
+        let policy = member_policy(method, path).expect("a route");
+        let body = json!({ "email": "x@example.com", "role": "viewer" });
+        let asked = members::handle(&*w.db, &bo, &policy, method, &body, T0, "");
+        assert_eq!(block_on(asked).unwrap_err().status, 403, "{method} {path}");
+    }
+    // And whatever became of the rows, no list without an owner is sent.
+    for sql in [
+        "UPDATE members SET role = 'admin' WHERE user_id = 'usr_ann'",
+        "UPDATE users SET email = NULL WHERE id = 'usr_ann'",
+        "DELETE FROM members WHERE user_id = 'usr_ann'",
+    ] {
+        w.run(sql);
+        w.cloud().calls.clear();
+        let now = w.people(T0 + LATER);
+        assert!(now["words"].as_str().expect("why").contains("no owner"));
+        assert_eq!(w.let_in(), all);
+        assert_eq!(w.cloud().ended, 0);
+    }
+}
+
+#[test]
+fn without_the_permission_or_an_answer_nothing_opens_wider() {
+    let w = World::guarded();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship(&one, None, T0).expect("ship");
+    w.later();
+    let live = w.look(&one, T0);
+    assert_eq!(live["closed"], false);
+    w.cloud().refused = true;
+    // Closing it can't be done, and it is said to be open still.
+    let same = w.door(&live, false, T0 + 1).expect("said");
+    assert_eq!(same["closed"], false);
+    assert!(same["failed"].as_str().expect("why").contains("may not"));
+    // A new one stays shut, and says so.
+    let other = w.show("ann/dots:dist", "Dots", "dots");
+    w.ship(&other, None, T0 + 2).expect("ship");
+    w.later();
+    assert_eq!(w.look(&other, T0 + 2)["closed"], true);
+    w.cloud().refused = false;
+    w.people(T0 + 3);
+    // Each call of opening it that is refused or gets no answer leaves it shut, or says that it is open.
+    let live = w.look(&other, T0 + 3);
+    for (n, (line, status)) in [
+        ("GET access/apps", Some(403)),
+        ("GET access/apps", Some(500)),
+        ("GET scripts", Some(500)),
+        ("POST access/apps", Some(400)),
+        ("POST access/apps", Some(403)),
+        ("POST access/apps", Some(500)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let now = T0 + 10 * (1 + i64::try_from(n).expect("n"));
+        w.cloud().fault = Some((line, status));
+        let said = w.door(&live, true, now).expect("said");
+        w.cloud().fault = None;
+        let open = w
+            .cloud()
+            .rules
+            .iter()
+            .flatten()
+            .any(|rule| rule["destinations"][0]["worker_id"] == "tag-dots");
+        assert_eq!(said["closed"], !open, "{line} {status:?}");
+        // One that got no answer on the way there may have been done after all.
+        if open {
+            assert_eq!(line, "GET scripts");
+            w.door(&said, false, now + 1).expect("shut");
+        } else {
+            let why = said["failed"].as_str().expect("why");
+            assert!(why.contains("only for the people"), "{line}: {why}");
+        }
+        w.people(now + 1);
+    }
 }
