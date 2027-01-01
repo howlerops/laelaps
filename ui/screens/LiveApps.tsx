@@ -45,7 +45,7 @@ export function LiveApps() {
               <View testID={`live-${app().id}`} class="ml-4 gap-2 border-t border-border py-3 pr-4 first:border-t-0">
                 <View class="gap-0.5">
                   <Text class="text-body font-medium text-foreground max-wide:text-input">{app().title}</Text>
-                  <Text class="text-meta text-muted-foreground">{`${app().url.replace(/^https:\/\//, "")} · ${ago(app().at_ms ?? 0)}${app().by ? ` by ${app().by}` : ""}`}</Text>
+                  <Text class="text-meta text-muted-foreground">{`${app().url.replace(/^https:\/\//, "")} · ${ago(app().at_ms ?? 0)}${app().by ? ` by ${app().by}` : ""}${app().closed ? " · sign-in needed" : ""}`}</Text>
                 </View>
                 <If
                   when={asking() === app().id}

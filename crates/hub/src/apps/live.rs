@@ -11,11 +11,17 @@
 //! off, after Cloudflare did it; so what is public is never concluded from our own side: Cloudflare is
 //! asked which version answers, and whether the address does ([`there`]). Each step of a release holds
 //! only while it is still `sending`, so one that comes back late changes nothing.
+//!
+//! An app with a server of its own (APP-009) keeps what people save in it, so its address opens only for the
+//! people who sign in with Cloudflare. Before its code goes anywhere, a new address is looked at as a
+//! stranger ([`Account::door`]): where Cloudflare asks for no sign-in, the app doesn't go live. Its front
+//! then takes that very sign-in and no other, and the app counts as live once its own address asks for it.
+//! Who may sign in is not decided here: one list, in Cloudflare, for all apps of the account.
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::cloudflare::{Account, Host, Refusal, Sending};
+use super::cloudflare::{Account, Door, Host, Refusal, Sending, SignIn, server_of};
 use super::{failed, kinds, views};
 use crate::attachments::store::Blobs;
 use crate::audit::{self, Event};
@@ -121,6 +127,7 @@ fn same_kind(a: &str, b: &str) -> bool {
 /// One app that has an address, as its row is.
 struct App {
     id: String,
+    place: String,
     name: String,
     title: String,
     url: String,
@@ -131,6 +138,7 @@ struct App {
 fn app_of(row: &Row) -> Result<App, DbError> {
     Ok(App {
         id: text(row, "id")?,
+        place: text(row, "place")?,
         name: text(row, "name")?,
         title: text(row, "title")?,
         url: text(row, "url")?,
@@ -138,7 +146,7 @@ fn app_of(row: &Row) -> Result<App, DbError> {
     })
 }
 
-const APP: &str = "SELECT id, name, title, url, made FROM live_apps WHERE org_id = ?";
+const APP: &str = "SELECT id, place, name, title, url, made FROM live_apps WHERE org_id = ?";
 
 async fn app_at(db: &impl Db, org_id: &str, place: &str) -> Result<Option<App>, ApiError> {
     let sql = format!("{APP} AND place = ?");
@@ -163,6 +171,11 @@ struct Release {
     state: String,
     view_id: Option<String>,
     upload: Option<String>,
+    /// The version of its server, and the sign-in its front asks for; `None` for files alone.
+    server_upload: Option<String>,
+    sign_in: Option<String>,
+    /// Whether its address asks a stranger to sign in.
+    closed: bool,
     checks: String,
     words: Option<String>,
     by: Option<String>,
@@ -172,8 +185,8 @@ struct Release {
 
 /// The newest releases of an app, newest first.
 async fn releases(db: &impl Db, app_id: &str) -> Result<Vec<Release>, ApiError> {
-    let sql = "SELECT r.number, r.kind, r.version, r.state, r.view_id, r.upload, r.checks, r.words, \
-         r.user_id, u.display_name AS by_name, r.created_at_ms \
+    let sql = "SELECT r.number, r.kind, r.version, r.state, r.view_id, r.upload, \
+         r.server_upload, r.sign_in, r.closed, r.checks, r.words, r.user_id, u.display_name AS by_name, r.created_at_ms \
          FROM live_releases r LEFT JOIN users u ON u.id = r.user_id \
          WHERE r.app_id = ? ORDER BY r.number DESC LIMIT 100";
     let rows = db.query(sql, &[app_id.into()]).await.map_err(failed)?;
@@ -185,6 +198,9 @@ async fn releases(db: &impl Db, app_id: &str) -> Result<Vec<Release>, ApiError> 
             state: text(row, "state")?,
             view_id: opt_text(row, "view_id")?,
             upload: opt_text(row, "upload")?,
+            server_upload: opt_text(row, "server_upload")?,
+            sign_in: opt_text(row, "sign_in")?,
+            closed: int(row, "closed")? != 0,
             checks: text(row, "checks")?,
             words: opt_text(row, "words")?,
             by: opt_text(row, "by_name")?,
@@ -200,6 +216,12 @@ async fn releases(db: &impl Db, app_id: &str) -> Result<Vec<Release>, ApiError> 
 fn done(all: &[Release]) -> impl Iterator<Item = &Release> {
     let took = |one: &&Release| one.state == "live" || one.state == "checking";
     all.iter().filter(took)
+}
+
+/// Whether a version with a server was ever there, so that people may have saved things in the app. From then
+/// on each version that goes live is for those who sign in, also one of files alone.
+fn keeps(all: &[Release]) -> bool {
+    done(all).any(|one| one.sign_in.is_some())
 }
 
 /// Until when the address counts as new: from the first change that put something on it, an update
@@ -246,6 +268,8 @@ fn app_json(app: &App, all: &[Release], now_ms: i64) -> Value {
         "at_ms": now.map(|now| now.at_ms),
         "new_address": state == "checking" && now_ms < new_until,
         "late": state == "checking" && now.is_some_and(late),
+        "closed": now.is_some_and(|now| now.closed),
+        "server": keeps(all),
         "undo": before(all).map(brief),
         "failed": newest.filter(|one| one.state == "failed").map(|one| one.words.clone()),
     })
@@ -318,10 +342,22 @@ async fn there<H: Host>(account: &Account<H>, app: &App, one: &Release) -> Optio
     if !open || one.upload.is_none() {
         return Some(false);
     }
-    match account.deployed(&app.name).await {
-        Ok(version) => Some(version == one.upload),
-        Err(refusal) => gone(refusal),
+    let server = server_of(&app.name);
+    let front = (app.name.as_str(), &one.upload);
+    let of = [
+        Some(front),
+        one.server_upload
+            .is_some()
+            .then_some((&*server, &one.server_upload)),
+    ];
+    for (name, upload) in of.into_iter().flatten() {
+        match account.deployed(name).await {
+            Ok(version) if version == *upload => {}
+            Ok(_) => return Some(false),
+            Err(refusal) => return gone(refusal),
+        }
     }
+    Some(true)
 }
 
 /// What a release that arrived is from then on.
@@ -344,10 +380,11 @@ async fn begin(
 ) -> Result<Release, ApiError> {
     let newest = all.first().map_or(0, |one| one.number);
     let sql = "INSERT INTO live_releases \
-         (app_id, number, kind, version, state, view_id, upload, checks, user_id, created_at_ms) \
+         (app_id, number, kind, version, state, view_id, upload, checks, user_id, created_at_ms, \
+          server_upload, sign_in, closed) \
          SELECT ?1, COALESCE(MAX(number), 0) + 1, ?2, \
            CASE WHEN ?3 > 0 THEN ?3 ELSE COALESCE(MAX(CASE WHEN state <> 'failed' THEN version END), 0) + 1 END, \
-           'sending', ?4, ?5, ?6, ?7, ?8 FROM live_releases WHERE app_id = ?1 \
+           'sending', ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12 FROM live_releases WHERE app_id = ?1 \
          HAVING COALESCE(MAX(number), 0) = ?9 \
            AND NOT EXISTS (SELECT 1 FROM live_releases WHERE app_id = ?1 AND state = 'sending')";
     let params = [
@@ -360,6 +397,9 @@ async fn begin(
         caller.user_id.as_str().into(),
         new.at_ms.into(),
         newest.into(),
+        Param::opt(new.server_upload.as_deref()),
+        Param::opt(new.sign_in.as_deref()),
+        i64::from(new.closed).into(),
     ];
     let begun = db.execute(sql, &params).await.map_err(failed)?;
     let now = releases(db, &app.id).await?.into_iter().next();
@@ -391,7 +431,8 @@ async fn settle<H: Host>(
         }
         Some(false) if now_ms - one.at_ms > CUT_OFF_MS => {
             let words = "It was cut off on the way. What was there before still is. Try again.";
-            end(db, org_id, app, one, Err(words.to_owned())).await?;
+            let words = mend(db, account, app, one, words.to_owned()).await?;
+            end(db, org_id, app, one, Err(words)).await?;
         }
         _ => {}
     }
@@ -407,7 +448,10 @@ async fn look<H: Host>(
     all: &mut [Release],
     now_ms: i64,
 ) -> Result<(), ApiError> {
-    let number = done(all).next().filter(|one| one.state == "checking");
+    // One of files alone that asked for a sign-in may have been opened to everybody since.
+    let opened = |one: &Release| one.state == "live" && one.closed && one.sign_in.is_none();
+    let number = done(all).next().filter(|one| one.kind != "off");
+    let number = number.filter(|one| one.state == "checking" || opened(one));
     let Some(number) = number.map(|one| one.number) else {
         return Ok(());
     };
@@ -420,6 +464,8 @@ async fn look<H: Host>(
     let checks: Vec<Value> = serde_json::from_str(&one.checks).unwrap_or_default();
     // An address nobody has asked for yet, so nothing on the way answers with an older copy.
     let fresh = new_id("v")?;
+    let wanted = one.sign_in.as_deref().and_then(SignIn::from_json);
+    let mut closed = false;
     for check in &checks {
         let field = |name: &str| check[name].as_str().unwrap_or_default();
         let base = app.url.trim_end_matches('/');
@@ -427,6 +473,18 @@ async fn look<H: Host>(
         let Ok(page) = account.host.page(&url).await else {
             return Ok(());
         };
+        // What is behind a sign-in can't be seen from here; which version Cloudflare has there is known.
+        if let Some(asked) = SignIn::asked(&page) {
+            if wanted.as_ref().is_some_and(|wanted| *wanted != asked) {
+                return Ok(());
+            }
+            closed = true;
+            break;
+        }
+        // An app with a server lets no stranger in, so this is its own front, without that sign-in.
+        if wanted.is_some() {
+            return Ok(());
+        }
         let right = page.status == 200
             && same_kind(&page.kind, field("type"))
             && digest(&page.bytes) == field("sha256");
@@ -434,10 +492,18 @@ async fn look<H: Host>(
             return Ok(());
         }
     }
+    if one.state == "live" && one.closed == closed {
+        return Ok(());
+    }
     one.state = "live".to_owned();
-    let sql = "UPDATE live_releases SET state = 'live' \
-         WHERE app_id = ? AND number = ? AND state = 'checking'";
-    let of = [app.id.as_str().into(), number.into()];
+    one.closed = closed;
+    let sql = "UPDATE live_releases SET state = 'live', closed = ? \
+         WHERE app_id = ? AND number = ? AND state IN ('checking', 'live')";
+    let of = [
+        i64::from(closed).into(),
+        app.id.as_str().into(),
+        number.into(),
+    ];
     db.execute(sql, &of).await.map(drop).map_err(failed)
 }
 
@@ -451,7 +517,15 @@ async fn state<H: Host>(
     let mut all = releases(db, &app.id).await?;
     settle(db, account, (org_id, app), &mut all, now_ms).await?;
     look(db, account, app, &mut all, now_ms).await?;
-    Ok(app_json(app, &all, now_ms))
+    let mut now = app_json(app, &all, now_ms);
+    if now["state"] != "none" {
+        // What is live can wait for a second yes too: the first version of it that keeps things.
+        let mut asked = asked(db, org_id, &app.place).await?;
+        if !asked.is_null() {
+            now["asked"] = asked["asked"].take();
+        }
+    }
+    Ok(now)
 }
 
 /// How the app at `place` stands: the live app, what waits for a second yes, or `null`.
@@ -469,8 +543,8 @@ pub async fn at_place<H: Host>(
     if !now.is_null() && now["state"] != "none" {
         return Ok(now);
     }
-    // Why the last try didn't get there stays beside what is asked now.
     let mut asked = asked(db, org_id, place).await?;
+    // Why the last try didn't get there stays beside what is asked now.
     if asked.is_null() {
         return Ok(if now["failed"].is_null() {
             Value::Null
@@ -485,8 +559,8 @@ pub async fn at_place<H: Host>(
 /// The app that waits for a second person's yes, `{state: "asked", asked: {view_id, number, title, by,
 /// at_ms}}`, or `null`. An ask holds for as long as whoever asked may put an app live and its view can be opened.
 async fn asked(db: &impl Db, org_id: &str, place: &str) -> Result<Value, ApiError> {
-    let sql = "SELECT a.view_id, v.number, v.title, a.user_id, u.display_name AS by_name, \
-         a.created_at_ms FROM live_asks a \
+    let sql = "SELECT a.view_id, v.number, v.title, v.server IS NOT NULL AS has_server, a.user_id, \
+         u.display_name AS by_name, a.created_at_ms FROM live_asks a \
          JOIN members m ON m.org_id = a.org_id AND m.user_id = a.user_id AND m.role <> 'viewer' \
          JOIN users u ON u.id = a.user_id JOIN app_views v ON v.id = a.view_id AND v.wiped = 0 \
          WHERE a.org_id = ? AND a.place = ?";
@@ -499,6 +573,7 @@ async fn asked(db: &impl Db, org_id: &str, place: &str) -> Result<Value, ApiErro
         "view_id": row["view_id"],
         "number": row["number"],
         "title": row["title"],
+        "server": int(row, "has_server").map_err(failed)? != 0,
         "by": { "id": row["user_id"], "name": row["by_name"] },
         "at_ms": row["created_at_ms"],
     } }))
@@ -510,8 +585,8 @@ async fn forget_ask(db: &impl Db, org_id: &str, place: &str) -> Result<(), ApiEr
     done.map(drop).map_err(failed)
 }
 
-/// Whether this press may make the app public. The first time takes two people where there are two who
-/// can: one asks for a version, and the yes of another to that same version puts it live.
+/// Whether this press may make the app public, or have it keep what people save. The first time takes two
+/// people where there are two who can: one asks for a version, and the yes of another to that same version puts it live.
 async fn agreed(
     db: &impl Db,
     caller: &Principal,
@@ -603,7 +678,8 @@ async fn place_app<H: Host>(
         } else {
             format!("{base}-{n}")
         };
-        if taken.contains(&name) {
+        // A server that was left behind has what people saved in another app.
+        if taken.contains(&name) || taken.contains(&server_of(&name)) {
             continue;
         }
         let url = account.address_of(&name).await;
@@ -643,8 +719,11 @@ async fn place_app<H: Host>(
 /// What a person agreed to when they pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Yes {
-    /// That anybody with the address can open it. Nothing goes live without.
+    /// That anybody with the address can open it. No app of files alone goes live without.
     pub public: bool,
+    /// That whoever is on the sign-in's list can open it, and that it keeps what they save. No app with a
+    /// server goes live without.
+    pub signed_in: bool,
     /// The version they saw live, which this takes the place of; `None` for none.
     pub instead_of: Option<i64>,
 }
@@ -678,15 +757,16 @@ pub async fn ship<H: Host>(
     now_ms: i64,
 ) -> Result<Value, ApiError> {
     caller.require(Role::Member)?;
-    if !yes.public {
+    if !yes.public && !yes.signed_in {
         return Err(ApiError::invalid_request(
             "public has to be true: anybody with the address can open an app that is live",
         ));
     }
     let org_id = caller.org_id.as_str();
     let view = views::to_send(db, blobs, org_id, view_id).await?;
+    let served = !view.server.is_empty();
     // Looked at when it was shown, and again with what is known today.
-    for file in &view.files {
+    for file in view.files.iter().chain(&view.server) {
         if let Some(why) = kinds::holds_secret(&file.path, &file.bytes) {
             return Err(conflict(
                 "private",
@@ -698,15 +778,40 @@ pub async fn ship<H: Host>(
         }
     }
     let known = app_at(db, org_id, &view.place).await?;
-    let was_live = match &known {
-        Some(app) => done(&releases(db, &app.id).await?).next().is_some(),
-        None => false,
+    let before = match &known {
+        Some(app) => releases(db, &app.id).await?,
+        None => Vec::new(),
     };
+    let was_live = done(&before).next().is_some();
+    let kept_before = keeps(&before);
+    let closed = served || kept_before;
+    if closed && !yes.signed_in {
+        return Err(ApiError::invalid_request(
+            "signed_in has to be true: this app has a server, so it is for the people who sign in, and \
+             keeps what they save",
+        ));
+    }
+    if !closed && !yes.public {
+        return Err(ApiError::invalid_request(
+            "public has to be true: this app has no server, so anybody with the address can open it",
+        ));
+    }
     if !was_live {
         still(&[], yes.instead_of)?;
-        if !agreed(db, caller, (&view.place, view_id), now_ms).await? {
-            return asked(db, org_id, &view.place).await;
+    }
+    let sign_in = if closed {
+        let sign_in = asks(account).await?;
+        if let Some(app) = &known {
+            shut(account, app, &before, &sign_in).await?;
         }
+        Some(sign_in)
+    } else {
+        None
+    };
+    if (!was_live || (served && !kept_before))
+        && !agreed(db, caller, (&view.place, view_id), now_ms).await?
+    {
+        return at_place(db, account, org_id, &view.place, now_ms).await;
     }
     let mut app = match known {
         Some(app) => app,
@@ -718,8 +823,12 @@ pub async fn ship<H: Host>(
     let mut all = releases(db, &app.id).await?;
     settle(db, account, (org_id, &app), &mut all, now_ms).await?;
     still(&all, yes.instead_of)?;
+    let sign_in_text = sign_in.as_ref().map(SignIn::to_json);
     let now_there = done(&all).next().filter(|now| now.kind != "off");
-    if now_there.is_some_and(|now| now.view_id.as_deref() == Some(view_id)) {
+    // The same version again makes sense when the sign-in was set up anew meanwhile.
+    if now_there
+        .is_some_and(|now| now.view_id.as_deref() == Some(view_id) && now.sign_in == sign_in_text)
+    {
         return Err(conflict("already_live", "this version is live already"));
     }
     if !app.made
@@ -740,6 +849,9 @@ pub async fn ship<H: Host>(
         state: String::new(),
         view_id: Some(view_id.to_owned()),
         upload: None,
+        server_upload: None,
+        closed: sign_in.is_some(),
+        sign_in: sign_in_text,
         checks: Value::from(checks_of(&view.files)).to_string(),
         words: None,
         by: None,
@@ -753,18 +865,35 @@ pub async fn ship<H: Host>(
     let params = [view.title.as_str().into(), app.id.as_str().into()];
     db.execute(sql, &params).await.map_err(failed)?;
     app.title = view.title;
-    match account.upload(&app.name, &view.files, first).await {
-        Ok(upload) => {
-            let sql = "UPDATE live_releases SET upload = ? WHERE app_id = ? AND number = ?";
+    let sent = async {
+        // The server first: the front that is made next binds it.
+        let server = if served {
+            Some(send_server(account, &app, &view.server).await?)
+        } else {
+            None
+        };
+        // A version of files alone leaves the server of the one before it where it is.
+        let there = served || closed && account.names().await?.contains(&server_of(&app.name));
+        let front = sign_in.as_ref().map(|sign_in| (sign_in, there));
+        let front = account.upload(&app.name, &view.files, front, first).await?;
+        Ok::<_, Refusal>((front, server))
+    };
+    match sent.await {
+        Ok((upload, server)) => {
+            let sql = "UPDATE live_releases SET upload = ?, server_upload = ? \
+                 WHERE app_id = ? AND number = ?";
             let params = [
                 upload.as_str().into(),
+                Param::opt(server.as_deref()),
                 app.id.as_str().into(),
                 one.number.into(),
             ];
             db.execute(sql, &params).await.map_err(failed)?;
             one.upload = Some(upload);
+            one.server_upload = server;
             turn(db, account, (org_id, &app), &mut one).await?;
-            if one.state != "failed" {
+            // An update of files alone leaves the ask for the first version that keeps things.
+            if one.state != "failed" && (served || !was_live) {
                 forget_ask(db, org_id, &view.place).await?;
             }
         }
@@ -774,6 +903,60 @@ pub async fn ship<H: Host>(
         }
     }
     state(db, account, (org_id, &app), now_ms).await
+}
+
+/// The sign-in that Cloudflare asks for at a new app's address. Without one no app with a server goes live.
+async fn asks<H: Host>(account: &Account<H>) -> Result<SignIn, ApiError> {
+    match account.door().await.map_err(|error| refused(&error))? {
+        Door::Asks(sign_in) => Ok(sign_in),
+        Door::Open => Err(conflict(
+            "no_sign_in",
+            "this app keeps what people save, and Cloudflare asks nobody to sign in at a new app's address \
+             yet, so anybody could open it. Whoever looks after Laelaps has to switch that sign-in on",
+        )),
+        Door::New => Err(conflict(
+            "door_new",
+            "before the first app with a server goes live, Laelaps looks whether Cloudflare keeps strangers \
+             out. That takes about two minutes, once. Press again then",
+        )),
+    }
+}
+
+/// Refuses an app whose own address lets everybody in, by a rule that was made for it at Cloudflare: with its
+/// server it would stay shut to all, since nobody is asked to sign in there.
+async fn shut<H: Host>(
+    account: &Account<H>,
+    app: &App,
+    all: &[Release],
+    sign_in: &SignIn,
+) -> Result<(), ApiError> {
+    if done(all).next().is_none_or(|now| now.kind == "off") {
+        return Ok(());
+    }
+    let fresh = new_id("v")?;
+    let url = format!("{}/?{fresh}", app.url.trim_end_matches('/'));
+    let page = account.host.page(&url).await;
+    let page = page.map_err(|_| refused(&Refusal::Silent))?;
+    if page.status != 200 || SignIn::asked(&page).as_ref() == Some(sign_in) {
+        return Ok(());
+    }
+    Err(conflict(
+        "open_to_all",
+        "a version with a server is only for the people who sign in, and Cloudflare has a rule that lets \
+         everybody into this app. Take that rule away first, then press again",
+    ))
+}
+
+/// Uploads the app's server. Its Worker is made when there is none: the first time, and after somebody
+/// deleted it with what the app kept. A try that got no answer may have made it.
+async fn send_server<H: Host>(
+    account: &Account<H>,
+    app: &App,
+    modules: &[Sending],
+) -> Result<String, Refusal> {
+    let name = server_of(&app.name);
+    let made = account.names().await?.contains(&name);
+    account.upload_server(&app.name, modules, !made).await
 }
 
 /// Does what is public of a release, and ends it once it is known how it went.
@@ -792,10 +975,17 @@ async fn turn<H: Host>(
         if !still_sending(db, app, one.number).await? {
             return Ok(());
         }
-        let mut result = match account.deployed(name).await {
-            Ok(Some(there)) if there == upload => Ok(()),
-            _ => account.deploy(name, &upload).await,
-        };
+        let mut result = Ok(());
+        // An app's server before its page: an old page meets a new server sooner than the reverse.
+        if let Some(server) = &one.server_upload {
+            result = put(account, &server_of(name), server).await;
+            if result.is_ok() && !still_sending(db, app, one.number).await? {
+                return Ok(());
+            }
+        }
+        if result.is_ok() {
+            result = put(account, name, &upload).await;
+        }
         if result.is_ok() {
             if !still_sending(db, app, one.number).await? {
                 return Ok(());
@@ -811,10 +1001,45 @@ async fn turn<H: Host>(
             // It may still go through: the next looks find out.
             Some(false) if refusal == Refusal::Silent => return Ok(()),
             None => return Ok(()),
-            Some(false) => Err(refusal.to_string()),
+            Some(false) => Err(mend(db, account, app, one, refusal.to_string()).await?),
         },
     };
     end(db, org_id, app, one, to).await.map(drop)
+}
+
+/// Before a release ends as failed, for `why`, with its server there already: the page that is still live
+/// gets its own server back. Answers what people are told.
+async fn mend<H: Host>(
+    db: &impl Db,
+    account: &Account<H>,
+    app: &App,
+    failed: &Release,
+    why: String,
+) -> Result<String, ApiError> {
+    if failed.server_upload.is_none() {
+        return Ok(why);
+    }
+    let all = releases(db, &app.id).await?;
+    let Some(server) = done(&all).next().and_then(|now| now.server_upload.clone()) else {
+        return Ok(why);
+    };
+    let name = server_of(&app.name);
+    for _ in 0..2 {
+        if put(account, &name, &server).await.is_ok() {
+            return Ok(why);
+        }
+    }
+    Ok(format!(
+        "{why} The app's page is the old one, and its server may be the new one. Put a version live to set that right."
+    ))
+}
+
+/// Makes `version` the one that answers, unless it is.
+async fn put<H: Host>(account: &Account<H>, name: &str, version: &str) -> Result<(), Refusal> {
+    match account.deployed(name).await {
+        Ok(Some(there)) if there == version => Ok(()),
+        _ => account.deploy(name, version).await,
+    }
 }
 
 /// `POST /v1/live/{app_id}/undo`: puts back what was live before. Answers how it stands then.
@@ -839,9 +1064,20 @@ pub async fn undo<H: Host>(
     if back.version != to {
         return Err(changed());
     }
+    if let Some(its) = back.sign_in.as_deref().and_then(SignIn::from_json)
+        && matches!(account.door().await, Ok(Door::Asks(now)) if now != its)
+    {
+        return Err(conflict(
+            "sign_in_changed",
+            "the sign-in at Cloudflare was set up anew since that version was live, so nobody could open it. \
+             Put it live again from the task that built it",
+        ));
+    }
+    // It changes the files, and not who gets in: that is Cloudflare's rule for the address, as it is now.
     let new = Release {
         kind: "undo".to_owned(),
         at_ms: now_ms,
+        closed: back.sign_in.is_some() || done(&all).next().is_some_and(|now| now.closed),
         ..back.clone()
     };
     let mut one = begin(db, caller, &app, &all, new).await?;

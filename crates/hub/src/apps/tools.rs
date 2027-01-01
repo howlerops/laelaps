@@ -119,8 +119,9 @@ pub fn definitions() -> Value {
                         `worker-build --version` says and wasm-bindgen to the one that \
                         `wasm-bindgen --version` says (wasm-bindgen = \"=0.2.129\", not \"0.2.129\"). \
                         Under [package.metadata.wasm-pack.profile.release] it has wasm-opt = false, \
-                        since that tool can't be downloaded. For now such an app can be tried but not put live: tell the \
-                        person."
+                        since that tool can't be downloaded. Live, such an app opens only for \
+                        the people who sign in, at the root of its address, with a store that stays from \
+                        version to version: change its tables only so that what is in them still fits."
                 }
             },
             "required": ["folder"],
@@ -193,8 +194,8 @@ pub async fn call(
     );
     if has_server {
         words.push_str(
-            " Its server runs with it, and what they save stays in this version. Say that an app with a \
-             server can't be put live yet.",
+            " Its server runs with it, and what they save stays in this version. Live, it opens only for \
+             the people who sign in, and starts with an empty store of its own.",
         );
     }
     if !away.is_empty() {

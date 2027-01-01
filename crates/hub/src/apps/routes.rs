@@ -144,6 +144,7 @@ async fn ship(
         let body = body(req).await?;
         let yes = Yes {
             public: body["public"] == true,
+            signed_in: body["signed_in"] == true,
             instead_of: body["instead_of"].as_i64(),
         };
         let account = set_up(&env)?;

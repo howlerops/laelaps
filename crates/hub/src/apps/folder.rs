@@ -234,6 +234,12 @@ pub async fn read_server(
             CODE_MAX >> 10
         )));
     }
+    // Live, Laelaps' own modules stand beside them.
+    if let Some((_, path)) = all.iter().find(|(_, path)| path.starts_with("laelaps")) {
+        return Err(refuse(format!(
+            "{path} has a name that Laelaps uses. Give it another"
+        )));
+    }
     let files = bytes_of(shell, &folder, &all).await?;
     let class = |file: &File| {
         let text = String::from_utf8_lossy(&file.bytes);

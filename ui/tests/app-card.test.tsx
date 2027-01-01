@@ -44,26 +44,57 @@ test("a Laelaps without an account for apps offers nothing of it", async () => {
   expect(app.shows("id:live-app")).toBe(false);
 });
 
-test("an app with a server says what it keeps, and that it can't go live yet", async () => {
+test("an app with a server goes live for the people who sign in, and says so", async () => {
   const served = { ...view(2), server: true };
+  const closed = (more: Record<string, unknown>) => live({ view_id: "apv_2", closed: true, server: true, ...more });
   for (const width of [700, 390]) {
-    const { app } = await start({ apps: [served] }, width);
+    const { app, hub } = await start({ apps: [served] }, width);
     await app.waitFor("id:task-app-server");
-    expect(app.shows("text:Laelaps can't put apps with a server live yet.")).toBe(true);
-    expect(app.shows("id:live-app-ship")).toBe(false);
+    await tell(app, "live-app-ship");
+    await app.waitFor("text:Put version 2 on the internet? Only people on the sign-in list can open it. It keeps what they save.");
+    // The first time Laelaps looks whether strangers stay out.
+    hub.next = { status: 409, body: { error: "door_new", message: "press again in two minutes" } };
+    await app.press("id:live-app-yes");
+    await app.waitFor("text:Press again in two minutes.");
+    await tell(app, "live-app-ship");
+    hub.next = { body: closed({ state: "checking", new_address: true }) };
+    await app.press("id:live-app-yes");
+    await app.waitFor("text:Sent. The address is new, so it takes about two minutes until it opens…");
+    hub.live = closed({ state: "checking", late: true });
+    await app.waitFor("text:It was sent, but Cloudflare doesn't ask for its sign-in there yet. Until it does, the app stays shut. Laelaps keeps looking.", { timeout: 6000 });
+    hub.live = closed({});
+    await app.waitFor("text:Live, put there just now by Ada. Only people on the sign-in list can open it.", { timeout: 6000 });
+    expect(said(app)).toEqual(Array(2).fill(["/v1/apps/apv_2/live", { signed_in: true, instead_of: null }]));
   }
-  // One that is live already without a server stays as it is, with its ways back and off.
-  const { app } = await start({ apps: [served, view(1)], live: live({}) });
-  await app.waitFor("id:live-app-served");
-  expect(app.shows("id:live-app-ship")).toBe(false);
-  expect(app.shows("id:live-app-off")).toBe(true);
+  // One that is live for everybody shuts with it, which takes a second person: it starts to keep things.
+  const { app, hub } = await start({ apps: [served, view(1)], live: live({}) });
+  await tell(app, "live-app-ship");
+  await app.waitFor("text:Replace what is live with version 2? The address stays the same, and Undo puts the old one back. From then on it keeps what people save, and only people on the sign-in list can open it.");
+  hub.next = { body: live({ asked: { view_id: "apv_2", number: 2, title: "Bars", server: true, by: { id: "u2", name: "Bo" }, at_ms: Date.now() } }) };
+  await app.press("id:live-app-yes");
+  await app.waitFor("text:Bo wants to put version 2 on the internet, just now. It takes your yes too, since it keeps what people save.");
+  expect(app.shows("id:live-app-address")).toBe(true);
+  // From there on an update keeps what is saved, and one that was taken off comes back as it was.
+  const next = await start({ apps: [{ ...view(1), server: true }, served], live: closed({ version: 2 }) });
+  await tell(next.app, "live-app-ship");
+  await next.app.waitFor("text:Replace what is live with version 1? The address and what people saved stay the same, and Undo puts the old one back.");
+  // A later version of files alone stays behind the sign-in.
+  const files = await start({ apps: [view(2), view(1)], live: closed({ version: 2, view_id: "apv_1", undo: { version: 1, at_ms: Date.now() } }) });
+  await tell(files.app, "live-app-ship");
+  files.hub.next = { status: 409, body: { error: "open_to_all", message: "take that rule away first" } };
+  await files.app.press("id:live-app-yes");
+  await files.app.waitFor("text:Take that rule away first.");
+  expect(said(files.app)).toEqual([["/v1/apps/apv_2/live", { signed_in: true, instead_of: 2 }]]);
+  const back = await start({ live: closed({ state: "off", undo: { version: 1, at_ms: Date.now() } }) });
+  await tell(back.app, "live-app-undo");
+  await back.app.waitFor("text:Put it back on the internet? Only people on the sign-in list can open it.");
 });
 
 test("going live asks first and says who can open it; Not now sends nothing", async () => {
   for (const width of [700, 390]) {
     const { app, hub } = await start({}, width);
     await tell(app, "live-app-ship");
-    expect(app.texts().some((t) => t.includes("Anyone with the address can open it."))).toBe(true);
+    expect(app.texts().some((t) => t.includes("Anyone with the address can open it, unless Cloudflare asks for a sign-in there."))).toBe(true);
     await app.press("id:live-app-no");
     await app.waitFor("id:live-app-ship");
     expect(said(app)).toEqual([]);

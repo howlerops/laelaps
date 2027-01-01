@@ -53,6 +53,7 @@ async fn send(request: Request, patience: Duration) -> Result<Page, String> {
         Ok(Page {
             status: answer.status_code(),
             kind,
+            location: answer.headers().get("location")?,
             bytes: answer.bytes().await?,
         })
     };

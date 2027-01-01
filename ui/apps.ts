@@ -28,7 +28,12 @@ export type LiveApp = {
   undo: { version: number; at_ms: number } | null;
   /** Why the last try didn't get there. */
   failed: string | null;
-  asked?: { view_id: string; number: number; title: string; by: Person; at_ms: number };
+  /** Its address asks for a sign-in, so only the people on that list get in. Always so with `server`:
+   * it has one or had one, and keeps what they save (APP-009). Older hubs say neither. */
+  closed?: boolean;
+  server?: boolean;
+  /** Also beside what is live: the first version of it that keeps things takes a second yes. */
+  asked?: { view_id: string; number: number; title: string; server?: boolean; by: Person; at_ms: number };
 };
 /** `live` by `AppView.app`. */
 export type Shown = { apps: AppView[]; live: Record<string, LiveApp | null>; can: boolean };
@@ -44,9 +49,10 @@ export async function listLive(): Promise<LiveApp[]> {
   return (await request<{ apps?: LiveApp[] }>("GET", "/v1/live"))?.apps ?? [];
 }
 
-/** Puts a version on the internet, for anybody with the address, in place of what the person saw there. */
-export const putLive = (view: string, live: LiveApp | null) =>
-  request<LiveApp>("POST", `/v1/apps/${encodeURIComponent(view)}/live`, { body: { public: true, instead_of: isThere(live) ? live!.version : null } });
+/** Puts a version on the internet in place of what the person saw there: for anybody with the address, or,
+ * with a server of its own, for the people who sign in. */
+export const putLive = (view: string, server: boolean, live: LiveApp | null) =>
+  request<LiveApp>("POST", `/v1/apps/${encodeURIComponent(view)}/live`, { body: { [server ? "signed_in" : "public"]: true, instead_of: isThere(live) ? live!.version : null } });
 /** Takes back what waits for a yes, or says no to it. */
 export const declineLive = (view: string) => request<null>("DELETE", `/v1/apps/${encodeURIComponent(view)}/live`);
 export const undoLive = (app: LiveApp) => request<LiveApp>("POST", `/v1/live/${encodeURIComponent(app.id)}/undo`, { body: { to: app.undo?.version } });
@@ -57,7 +63,7 @@ export const isThere = (live: LiveApp | null) => live?.state === "live" || live?
 
 /** What went wrong with one of these presses, in words. */
 export function liveFailure(error: unknown): string {
-  if (error instanceof ApiError && ["private", "changed", "busy", "already_live", "no_name", "cloudflare", "nothing_before", "not_live", "has_server"].includes(error.code)) {
+  if (error instanceof ApiError && ["private", "changed", "busy", "already_live", "no_name", "cloudflare", "nothing_before", "not_live", "no_sign_in", "door_new", "open_to_all", "sign_in_changed"].includes(error.code)) {
     return sentence(error.message);
   }
   if (error instanceof ApiError && error.status === 403) return "You can look at this Laelaps, but not put apps live.";

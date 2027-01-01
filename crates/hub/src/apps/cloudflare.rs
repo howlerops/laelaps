@@ -6,6 +6,11 @@
 //!
 //! What Cloudflare keeps for an app: *versions*, each a set of files, and which one is *deployed*. An
 //! update uploads a version and deploys it, an undo deploys an earlier one: nothing is built again.
+//!
+//! An app with a server of its own (APP-009) is two Workers. The one at its address is ours alone
+//! (`worker/front.js`): it has the files, and lets nobody in whom Cloudflare Access didn't sign in. The app's
+//! code runs in the other (`worker/server.js`), which has no address, so it can't touch that check; what it
+//! keeps is in that Worker's one object, which no update and no undo replaces.
 
 use std::fmt;
 use std::future::Future;
@@ -20,7 +25,7 @@ use crate::threads::ApiError;
 pub const API: &str = "https://api.cloudflare.com/client/v4";
 /// Where an app of this account answers.
 pub const ADDRESS: &str = "https://{name}.{subdomain}.workers.dev";
-/// What these Workers are run as; they have no code, so this only has to be a day Cloudflare knows.
+/// The day of the runtime that these Workers run as: the one of previews too (crates/app-worker).
 const COMPATIBILITY_DATE: &str = "2026-10-01";
 
 /// One part of a form.
@@ -52,6 +57,8 @@ pub struct Call {
 pub struct Page {
     pub status: u16,
     pub kind: String,
+    /// Where it sends the browser on to.
+    pub location: Option<String>,
     pub bytes: Vec<u8>,
 }
 
@@ -111,6 +118,107 @@ impl fmt::Display for Refusal {
             Self::Silent => f.write_str("Cloudflare didn't answer. Try again in a moment."),
         }
     }
+}
+
+/// The sign-in that Cloudflare Access asks for at an address: whose it is, and the name it gives to what
+/// it guards. A person it let in brings both, signed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignIn {
+    pub team: String,
+    pub aud: String,
+}
+
+/// Where Access has the sign-in of a team, and the part of the address that says what for.
+const TEAMS: &str = ".cloudflareaccess.com";
+const LOGIN: &str = "/cdn-cgi/access/login/";
+
+impl SignIn {
+    /// Reads it off what a stranger was answered: `None` when nobody asked them to sign in.
+    pub fn asked(page: &Page) -> Option<Self> {
+        if !(300..400).contains(&page.status) {
+            return None;
+        }
+        let (team, rest) = page
+            .location
+            .as_deref()?
+            .strip_prefix("https://")?
+            .split_once('/')?;
+        let name = team.strip_suffix(TEAMS)?;
+        let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+        let (path, query) = rest.split_once('?')?;
+        if name.is_empty() || !name.bytes().all(plain) || !format!("/{path}").starts_with(LOGIN) {
+            return None;
+        }
+        let aud = query.split('&').find_map(|one| one.strip_prefix("kid="))?;
+        let known = aud.len() == 64 && aud.bytes().all(|b| b.is_ascii_hexdigit());
+        known.then(|| Self {
+            team: team.to_owned(),
+            aud: aud.to_owned(),
+        })
+    }
+
+    pub fn to_json(&self) -> String {
+        json!({ "team": self.team, "aud": self.aud }).to_string()
+    }
+
+    pub fn from_json(text: &str) -> Option<Self> {
+        let value: Value = serde_json::from_str(text).ok()?;
+        let of = |name: &str| value[name].as_str().map(str::to_owned);
+        Some(Self {
+            team: of("team")?,
+            aud: of("aud")?,
+        })
+    }
+}
+
+/// What a new app's address does with a stranger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Door {
+    Asks(SignIn),
+    /// It lets them in.
+    Open,
+    /// The Worker that shows it was made just now, and its address isn't there yet.
+    New,
+}
+
+/// The Worker that shows it ([`Account::door`]). No app's name starts so (`live::OURS`).
+const DOOR: &str = "laelaps-door";
+
+/// The Worker that has the code of the app called `name`.
+pub fn server_of(name: &str) -> String {
+    format!("laelaps-server-{name}")
+}
+
+const FRONT_JS: &str = include_str!("worker/front.js");
+const SERVER_JS: &str = include_str!("worker/server.js");
+const SEALED_JS: &str = include_str!("worker/sealed.js");
+const DOOR_JS: &str = include_str!("worker/door.js");
+/// Our modules beside the app's own, whose names start with nothing like it (`folder::read_server`).
+const MAIN: &str = "laelaps.js";
+const SEALED: &str = "laelaps-sealed.js";
+/// The one way out that is a module: the app's code gets ours in its place.
+const SOCKETS: &str = "cloudflare:sockets";
+
+const JS: &str = "application/javascript+module";
+const WASM: &str = "application/wasm";
+
+fn module(name: &str, text: &str) -> Part {
+    Part {
+        name: name.to_owned(),
+        kind: JS.to_owned(),
+        bytes: text.as_bytes().to_vec(),
+    }
+}
+
+/// The form that makes a Worker, or a version of one.
+fn script(metadata: &Value, modules: Vec<Part>) -> Body {
+    let mut parts = vec![Part {
+        name: "metadata".to_owned(),
+        kind: "application/json".to_owned(),
+        bytes: metadata.to_string().into_bytes(),
+    }];
+    parts.extend(modules);
+    Body::Form(parts)
 }
 
 /// A file on its way out.
@@ -230,11 +338,13 @@ impl<H: Host> Account<H> {
     }
 
     /// Uploads `files` as a new version of `name` and answers its id. For a `first` one that makes the
-    /// Worker too, which answers on no address yet.
+    /// Worker too, which answers on no address yet. With a `sign_in` they are an app's that has a server:
+    /// our front stands before them, and asks for it. It calls that server when it is there (`served`).
     pub async fn upload(
         &self,
         name: &str,
         files: &[Sending],
+        sign_in: Option<(&SignIn, bool)>,
         first: bool,
     ) -> Result<String, Refusal> {
         let set = self.files(name, files).await?;
@@ -244,24 +354,99 @@ impl<H: Host> Account<H> {
         } else {
             "single-page-application"
         };
-        let metadata = json!({
+        let mut metadata = json!({
             "assets": { "jwt": set, "config": { "not_found_handling": missing } },
             "compatibility_date": COMPATIBILITY_DATE,
         });
-        let parts = vec![Part {
-            name: "metadata".to_owned(),
-            kind: "application/json".to_owned(),
-            bytes: metadata.to_string().into_bytes(),
-        }];
+        let mut modules = Vec::new();
+        if let Some((sign_in, served)) = sign_in {
+            metadata["main_module"] = MAIN.into();
+            metadata["assets"]["config"]["run_worker_first"] = true.into();
+            let mut bindings = vec![
+                json!({ "type": "assets", "name": "ASSETS" }),
+                json!({ "type": "plain_text", "name": "TEAM", "text": sign_in.team }),
+                json!({ "type": "plain_text", "name": "AUD", "text": sign_in.aud }),
+            ];
+            if served {
+                bindings.push(json!({ "type": "durable_object_namespace", "name": "APP",
+                    "class_name": "App", "script_name": server_of(name) }));
+            }
+            metadata["bindings"] = bindings.into();
+            modules.push(module(MAIN, FRONT_JS));
+        }
+        self.version(name, script(&metadata, modules), first).await
+    }
+
+    /// A new version of the Worker `name`, or for a `first` one the Worker. Answers the version's id.
+    async fn version(&self, name: &str, form: Body, first: bool) -> Result<String, Refusal> {
         if first {
-            self.own("PUT", &format!("/scripts/{name}"), Body::Form(parts))
-                .await?;
+            let path = format!("/scripts/{name}");
+            self.own("PUT", &path, form).await?;
             return self.deployed(name).await?.ok_or(Refusal::Silent);
         }
         let path = format!("/scripts/{name}/versions");
-        let made = self.own("POST", &path, Body::Form(parts)).await?;
+        let made = self.own("POST", &path, form).await?;
         let id = made["id"].as_str().ok_or(Refusal::Silent)?;
         Ok(id.to_owned())
+    }
+
+    /// Uploads the server of the app `name` as a new version, and answers its id. Nothing of it can be
+    /// opened: its Worker has no address. The `first` one makes that Worker with the class `App`, which
+    /// Cloudflare takes in no other way, and deploys it at once.
+    pub async fn upload_server(
+        &self,
+        name: &str,
+        modules: &[Sending],
+        first: bool,
+    ) -> Result<String, Refusal> {
+        let mut metadata = json!({
+            "main_module": MAIN,
+            "compatibility_date": COMPATIBILITY_DATE,
+        });
+        if first {
+            metadata["migrations"] = json!({ "new_tag": "v1", "new_sqlite_classes": ["App"] });
+        }
+        let mut parts = vec![module(MAIN, SERVER_JS), module(SEALED, SEALED_JS)];
+        for file in modules {
+            let wasm = file.path.ends_with(".wasm");
+            parts.push(if wasm {
+                Part {
+                    name: file.path.clone(),
+                    kind: WASM.to_owned(),
+                    bytes: file.bytes.clone(),
+                }
+            } else {
+                let text = String::from_utf8_lossy(&file.bytes);
+                module(&file.path, &text.replace(SOCKETS, &format!("./{SEALED}")))
+            });
+        }
+        let name = server_of(name);
+        self.version(&name, script(&metadata, parts), first).await
+    }
+
+    /// What a new app's address does with a stranger, seen at the one of a Worker that has nothing. The
+    /// first time that is made, and is there some minutes later.
+    pub async fn door(&self) -> Result<Door, Refusal> {
+        let url = self.address_of(DOOR).await?;
+        let fresh = new_id("v").map_err(|_| Refusal::Silent)?;
+        let look = format!("{}/?{fresh}", url.trim_end_matches('/'));
+        let page = self.host.page(&look).await.map_err(|_| Refusal::Silent)?;
+        if let Some(sign_in) = SignIn::asked(&page) {
+            return Ok(Door::Asks(sign_in));
+        }
+        if page.status == 200 {
+            return Ok(Door::Open);
+        }
+        if !self.names().await?.iter().any(|name| name == DOOR) {
+            let metadata = json!({
+                "main_module": MAIN,
+                "compatibility_date": COMPATIBILITY_DATE,
+            });
+            let form = script(&metadata, vec![module(MAIN, DOOR_JS)]);
+            self.version(DOOR, form, true).await?;
+        }
+        self.open(DOOR, true).await?;
+        Ok(Door::New)
     }
 
     /// The version that answers on the app's address, when it is one alone.

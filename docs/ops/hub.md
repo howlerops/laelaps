@@ -383,7 +383,39 @@ desk alone calls Cloudflare, on a person's press.
    Secrets** → **Add**, type **Secret**, for both, then **Deploy**: `APPS_CLOUDFLARE_ACCOUNT_ID` and
    `APPS_CLOUDFLARE_API_TOKEN`. Or, from `crates/desk-worker`, `wrangler secret put <name> --env production`.
 
-Each app is one Worker there without code. On the free plan its files cost nothing to serve, an account has
+Who can open a live app (APP-009, migration 0084). An app of files alone is one Worker without code; whether
+strangers get in is Cloudflare's to say. An app with a server keeps what people save, and goes live only behind
+**Cloudflare Access**, which is set up once, in the apps' account:
+
+1. **Zero Trust**: pick a team name and the **Free** plan (50 people, $0; it asks for a payment method).
+2. **Integrations** → **Identity providers** → **Add an identity provider** → **One-time PIN**.
+3. **Access controls** → **Policies** → **Add a policy**: action **Allow**, include **Emails**, the people who may
+   open the apps. Later, people are added and removed here; nothing changes in Laelaps.
+4. For each app that is open to everyone: **Access controls** → **Applications** → **Create new application** →
+   **Self-hosted**, the app's Worker, with a policy of action **Bypass** that includes **Everyone**. Before step 5,
+   or the app shuts.
+5. **Workers & Pages** → **Cloudflare Access** → **All traffic**, with the policy of step 3.
+6. **Access controls** → **Applications** → **All Workers** → **Additional settings** → **Cookie settings**: see that
+   **HTTP Only** is on, as it was when we set this up. With it off, the script of an app's page can read the sign-in
+   of whoever opened it, which counts for every app behind step 5.
+
+From then on a new app is shut from its first second, and step 4 opens one. The app `name` with a server has two
+Workers: `name`, our front (`crates/hub/src/apps/worker/front.js`), and `laelaps-server-name`, its code and its one
+object, which never gets an address. `laelaps-door` has nothing: Laelaps looks at its address to see that strangers
+are kept out. The front checks the sign-in itself, for the team and the audience it was sent out with: when step 5 is undone, such an app
+answers `403` to all; when it is set up anew, its audience is another, and the app's newest version has to be
+put live again. Never put a route, a bypass or a second binding on `laelaps-server-…`.
+
+The server's network: the free plan has nothing like the Worker Loader of the previews, so a module of ours
+(`sealed.js`) takes `fetch`, sockets and the rest from the code before it runs. That stops an app that calls out
+by mistake or on somebody's word, and is no wall against code written to get past it. What its page may reach is fenced by the browser.
+The server isn't told who asks; the page can find out, since Cloudflare answers it at `/cdn-cgi/access/get-identity`.
+To delete what an app saved, delete its `laelaps-server-…` Worker there; Laelaps has no call for it, and makes the
+Worker again with the app's next version. To take all of
+this out again, revert it: apps that are live stay as they are, shut and with their data, and are taken off in the dashboard.
+On the free plan an app's server has 100,000 requests a day with all others, 10 ms of work for each, and 5 GB for all stores.
+
+On the free plan its files cost nothing to serve, an account has
 100 Workers, and an undo reaches the 100 newest versions. To switch going live off, delete the token's
 secret: what is live stays, and is taken off in that account's dashboard.
 
