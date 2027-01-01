@@ -395,9 +395,9 @@ strangers get in is Cloudflare's to say. An app with a server keeps what people 
    **Self-hosted**, the app's Worker, with a policy of action **Bypass** that includes **Everyone**. Before step 5,
    or the app shuts.
 5. **Workers & Pages** → **Cloudflare Access** → **All traffic**, with the policy of step 3.
-6. **Access controls** → **Applications** → **All Workers** → **Additional settings** → **HTTP Only** cookie: on.
-   It is off by default, and then the script of an app's page can read the sign-in of whoever opened it, which
-   counts for every app behind step 5. Do this before the first app with a server goes live.
+6. **Access controls** → **Applications** → **All Workers** → **Additional settings** → **Cookie settings**: see that
+   **HTTP Only** is on, as it was when we set this up. With it off, the script of an app's page can read the sign-in
+   of whoever opened it, which counts for every app behind step 5.
 
 From then on a new app is shut from its first second, and step 4 opens one. The app `name` with a server has two
 Workers: `name`, our front (`crates/hub/src/apps/worker/front.js`), and `laelaps-server-name`, its code and its one
