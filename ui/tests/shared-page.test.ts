@@ -40,6 +40,9 @@ class Room {
   }
 }
 
+/** The idea as it was read, which is the page until the room is heard. */
+const seeded = (version: number, body: string, title = "T") => ({ version, title, body });
+
 /** A window, with both ways to the room as slow as the test makes them. */
 class Window {
   id: number;
@@ -48,11 +51,11 @@ class Window {
   out: Said[] = [];
   now = 0;
   page: SharedPage;
-  constructor(room: Room, id: number) {
+  constructor(room: Room, id: number, joins = true) {
     this.id = id;
     this.page = new SharedPage((said) => this.out.push(JSON.parse(JSON.stringify(said))), () => {}, () => (this.now += 1000));
     room.windows.push(this);
-    room.join(this);
+    if (joins) room.join(this);
   }
 }
 
@@ -68,6 +71,10 @@ test("windows that type, lose the line and come back all end with the same words
   for (let round = 0; round < 60; round++) {
     const room = new Room("# Lunch\n\nWe eat at noon.\n");
     const windows = [1, 2, 3].map((id) => new Window(room, id));
+    // The line of one comes late: it writes on the idea as it was read, which may be older or newer by then.
+    const late = new Window(room, 4, false);
+    late.page.seed(seeded(1, "# Lunch\n\nWe eat at one.\n"), true);
+    windows.push(late);
     const go = (w: Window) => {
       const said = w.box.shift();
       if (said) w.page.hear(said);
@@ -81,10 +88,11 @@ test("windows that type, lose the line and come back all end with the same words
     };
     settle();
     for (let i = 0; i < 150; i++) {
-      const w = windows[upto(2)];
+      const w = windows[upto(3)];
       switch (upto(7)) {
         case 0:
-          if (!w.on) room.join(w);
+          if (!w.on && !w.page.opened && upto(1)) w.page.seed(seeded(w.page.version + 1, room.text), true);
+          else if (!w.on) room.join(w);
           else if (upto(3) === 0) {
             // What is on its way is lost, both ways.
             w.on = false;
@@ -118,6 +126,81 @@ test("windows that type, lose the line and come back all end with the same words
       expect(w.page.pending).toBe(false);
     }
   }
+});
+
+test("a page written on before the room is heard: the words, the title and Undo go on from there", () => {
+  const room = new Room("We eat at noon.");
+  const kim = new Window(room, 1);
+  const sam = new Window(room, 2, false);
+  const settle = () => {
+    for (let i = 0; i < 20; i++)
+      for (const w of [kim, sam]) {
+        while (w.box.length) w.page.hear(w.box.shift()!);
+        while (w.out.length) room.take(w, w.out.shift()!);
+      }
+  };
+  settle();
+  const heard: string[] = [];
+  let box = "We eat at noon.";
+  sam.page.seed(seeded(1, "We eat at noon."), true);
+  sam.page.onText = (change) => heard.push((box = applied(change, box)));
+  expect([sam.page.ready, sam.page.opened, sam.page.writes, sam.page.pending]).toEqual([true, false, true, false]);
+  sam.page.write("We eat at noon. Ten people.");
+  box = sam.page.text;
+  sam.page.name("Friday");
+  expect(sam.page.left).toEqual({ from: "We eat at noon.", body: "We eat at noon. Ten people.", title: "Friday" });
+  // A version somebody saved meanwhile goes in beside it, and an older one changes nothing.
+  sam.page.seed(seeded(2, "Lunch. We eat at noon.", "Thursday"), true);
+  sam.page.seed(seeded(1, "Old."), true);
+  expect([sam.page.text, sam.page.title, sam.page.version]).toEqual(["Lunch. We eat at noon. Ten people.", "Friday", 2]);
+  kim.page.write("Lunch. We eat at noon. Bring a coat.");
+  settle();
+  room.join(sam);
+  sam.page.hear(sam.box.shift()!);
+  expect(sam.out.some((said) => said.t === "title" && said.title === "Friday")).toBe(true);
+  settle();
+  expect(sam.page.pending).toBe(false);
+  expect(room.text).toContain("Ten people.");
+  expect([kim.page.text, sam.page.text, box]).toEqual([room.text, room.text, room.text]);
+  sam.page.undo();
+  settle();
+  expect(room.text).toBe("Lunch. We eat at noon. Bring a coat.");
+});
+
+test("a page saved without the room is not there twice once the room is heard", () => {
+  const sam = new Window(new Room(""), 1, false);
+  sam.page.seed(seeded(1, "We eat."), true);
+  sam.page.write("We eat at noon.");
+  sam.page.name("Friday");
+  // Typed while it was being saved.
+  sam.page.write("We eat at noon. Soup.");
+  sam.page.landed(2, "Friday", "We eat at noon.");
+  expect([sam.page.version, sam.page.pending]).toEqual([2, true]);
+  sam.page.landed(3, "Friday", "We eat at noon. Soup.");
+  expect(sam.page.pending).toBe(false);
+  new Room("We eat at noon. Soup.").join(sam);
+  sam.page.hear(sam.box.shift()!);
+  expect([sam.page.text, sam.page.pending, sam.out.length]).toEqual(["We eat at noon. Soup.", false, 0]);
+});
+
+test("a title whose way there was cut goes again, and one that got there doesn't", () => {
+  const sam = new Window(new Room("We eat."), 1);
+  const page = () => ({ t: "page", room: "r1", version: 1, title: "T", saved: true, writes: true, there: [], rev: 0, text: "We eat." });
+  sam.page.hear(sam.box.shift()!);
+  sam.page.name("Friday");
+  expect(sam.page.pending).toBe(false);
+  sam.page.away();
+  expect(sam.page.pending).toBe(true);
+  sam.out = [];
+  sam.page.hear(page());
+  expect([sam.page.title, sam.out]).toEqual(["Friday", [{ t: "title", title: "Friday" }]]);
+  // Something is heard since: it is there, and what somebody named it after that stays.
+  sam.page.hear({ t: "pong" });
+  sam.page.hear({ t: "pong" });
+  sam.page.away();
+  sam.out = [];
+  sam.page.hear({ ...page(), title: "Saturday" });
+  expect([sam.page.title, sam.out]).toEqual(["Saturday", []]);
 });
 
 test("Undo takes back what I wrote, and leaves what the others wrote", () => {

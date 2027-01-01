@@ -14,6 +14,7 @@
 // POST /log   {token, thread}                 -> {events}
 // POST /serve {machine_id, credential}        -> {}         (`sm rc` with a scripted Teumi, IDEA-005)
 // POST /slow  {path, ms}                      -> {base}     (the hub, whose answers to a GET of `path`, a pattern, come `ms` later)
+// POST /line  {base, live, ms}                 -> {}         (the page's live line through that `slow` hub: see `lines`)
 // Loopback only, and only for the tests: never part of the app or the hub.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -146,10 +147,23 @@ async function log({ token, thread }) {
   return { events };
 }
 
+/** The live line of an idea's page through each slow hub: `on` passes it, `slow` opens it `ms` late, `cut`
+ * closes what is open and lets none open, and `dead` passes nothing more and closes nothing. */
+const lines = new Map();
+function line({ base, live, ms = 0 }) {
+  const now = lines.get(base);
+  if (!now) throw new Error(`no slow hub at ${base}`);
+  Object.assign(now, { live, ms });
+  if (live === "cut") for (const socket of now.open) socket.destroy();
+  if (live === "dead") for (const socket of now.open) socket.emit("dead");
+  return {};
+}
+
 /** Everything goes to the hub and back as it is, its WebSockets too; only what `path` matches is held. */
-function slow({ path, ms }) {
+function slow({ path = "^$", ms = 0 }) {
   const hub = new URL(BASE);
   const held = new RegExp(path);
+  const own = { live: "on", ms: 0, open: new Set() };
   const proxy = createServer((req, res) => {
     const up = request({ host: hub.hostname, port: hub.port, path: req.url, method: req.method, headers: req.headers }, (reply) => {
       const pass = () => (res.writeHead(reply.statusCode, reply.headers), reply.pipe(res));
@@ -159,7 +173,15 @@ function slow({ path, ms }) {
     up.on("error", () => res.destroy());
     req.pipe(up);
   });
-  proxy.on("upgrade", (req, socket, head) => {
+  proxy.on("upgrade", async (req, socket, head) => {
+    const page = /\/live\?/.test(req.url);
+    socket.on("error", () => {});
+    if (page) {
+      own.open.add(socket);
+      socket.on("close", () => own.open.delete(socket));
+      if (own.live === "slow") await new Promise((resolve) => setTimeout(resolve, own.ms));
+      if (own.live === "cut") return socket.destroy();
+    }
     const up = connect(Number(hub.port), hub.hostname, () => {
       const headers = Object.entries(req.headers).map(([name, value]) => `${name}: ${value}`);
       up.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers.join("\r\n")}\r\n\r\n`);
@@ -167,12 +189,24 @@ function slow({ path, ms }) {
       up.pipe(socket).pipe(up);
     });
     up.on("error", () => socket.destroy());
-    socket.on("error", () => up.destroy());
+    socket.on("close", () => up.destroy());
+    socket.on("dead", () => {
+      up.unpipe(socket);
+      socket.unpipe(up);
+      up.resume();
+      socket.resume();
+    });
   });
-  return new Promise((resolve) => proxy.listen(0, "127.0.0.1", () => resolve({ base: `http://127.0.0.1:${proxy.address().port}` })));
+  return new Promise((resolve) =>
+    proxy.listen(0, "127.0.0.1", () => {
+      const base = `http://127.0.0.1:${proxy.address().port}`;
+      lines.set(base, own);
+      resolve({ base });
+    }),
+  );
 }
 
-const routes = { "/start": start, "/ask": ({ line }) => ask(line), "/photo": photo, "/log": log, "/serve": serve, "/slow": slow };
+const routes = { "/start": start, "/ask": ({ line }) => ask(line), "/photo": photo, "/log": log, "/serve": serve, "/slow": slow, "/line": line };
 
 const server = createServer(async (req, res) => {
   // The browser run's page is on nsh's dev server, another loopback origin.

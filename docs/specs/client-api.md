@@ -1631,6 +1631,10 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     `change` with `by` in place of `conn`. `{t: "look"}` asks the room to look for one.
   - `{t: "writes", writes}` when their role changed. The socket is closed with `4403` when they signed out or
     left the org, and after `{t: "gone"}` when the idea was deleted. `{"t":"ping"}` answers `{"t":"pong"}`.
+  - The line may come late, or drop. The app doesn't wait for it (`ui/sharedPage.ts`, `seed`): the page is the
+    idea as it was read, what is typed over it is a change that goes once the room is heard, and a title typed
+    meanwhile goes after it. It tries again for as long as the page is open. If the room was never heard, Done
+    saves with `POST …/versions`, and what somebody saved first goes in beside it.
   - Once nobody is there and all is saved, the room forgets the text, so words that are deleted for good
     aren't kept there.
 - A **detour** is an idea with a row that says what it went off from, so every route here works on it.

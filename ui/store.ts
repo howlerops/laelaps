@@ -42,6 +42,8 @@ export const route = signal<Route>(HOME);
 
 /** Whether the person may make and start cloud work (the hub checks it again). */
 export const isAdmin = () => ["admin", "owner"].includes(session()?.role ?? "");
+/** Whether the person may change what is here, and not only look (the hub checks it again). */
+export const mayWrite = () => (session()?.role ?? "viewer") !== "viewer";
 /** The org's owner: everything runs on their account, so they may delete anyone's copy (Dec 30). */
 export const isOrgOwner = () => session()?.role === "owner";
 

@@ -110,6 +110,7 @@ export function Together(props: { live: LivePage; note: string; onDone: () => vo
   const said = () => {
     if (props.note) return props.note;
     if (live.tooLong()) return "That was too long for one page, so it was taken back. Put some of it in notes, with Add.";
+    if (!live.opened()) return "The others aren't reached yet. What you write stays on this device, and goes in by itself once they are.";
     if (live.state() !== "live") return "No connection. What you write stays on this device, and goes in once you're back.";
     return live.saved() ? "Saved." : "Everybody here sees what you type. It's saved when you're done, or pause.";
   };

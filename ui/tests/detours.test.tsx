@@ -38,6 +38,7 @@ const hub = (body = "Sell it.") => {
     network[`GET ${HUB}/v1/ideas/${id}/talks`] = { body: { talks: [] } };
     network[`GET ${HUB}/v1/ideas/${id}/sketches`] = { body: { sketches: [] } };
     network[`GET ${HUB}/v1/ideas/${id}/files`] = { body: { files: [], deleted: [], arriving: [], reader: false } };
+    network[`POST ${HUB}/v1/ideas/${id}/live-ticket`] = { status: 404, body: { error: "not_found", message: "no" } };
     network[`GET ${HUB}/v1/ideas/${id}/ask`] = { body: { thread_id: null, computer: null, computers: [] } };
     network[`POST ${HUB}/v1/ideas/${id}/versions`] = (r: Req) => {
       Object.assign(pages[id]!, { title: read(r).title, body: read(r).body, version: pages[id]!.version + 1 });

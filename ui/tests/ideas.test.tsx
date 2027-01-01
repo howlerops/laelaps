@@ -66,6 +66,8 @@ const hub = (start: { title: string; body: string } | null) => {
         const made = add(ADA, title, body, second);
         return second ? { status: 409, body: { error: "conflict", message: "second", idea: now(), kept: { ...made, body: undefined } } } : { body: now() };
       })(),
+    // No room here that several write in: one person writes at a time.
+    [`POST ${HUB}/v1/ideas/id_1/live-ticket`]: { status: 404, body: { error: "not_found", message: "no" } },
     [`GET ${HUB}/v1/ideas/id_1/ask`]: answer(() => ({ body: { thread_id: null, computer: null, computers: [] } })),
     [`GET ${HUB}/v1/ideas/id_1/thoughts`]: answer(() => ({ body: { thoughts } })),
     [`GET ${HUB}/v1/ideas/id_1/sketches`]: answer(() => ({ body: { sketches } })),
@@ -229,6 +231,49 @@ test("picking theirs keeps the page as they left it, and mine among the earlier 
   await app.press("id:idea-wordings");
   await pressWhenThere(app, "id:wording-iv_3");
   await says(app, "Mine.");
+});
+
+// The room is there and can't be reached: a proxy that lets no WebSocket through, or a line that is down.
+const unreached = (at: ReturnType<typeof hub>): Record<string, Stub> => ({ ...at.network, [`POST ${HUB}/v1/ideas/id_1/live-ticket`]: { status: 503, body: { error: "down", message: "down" } } });
+
+test("a room that can't be reached keeps nobody from writing: Done saves, beside what somebody else saved first", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const app = await start(unreached(at));
+  await toIdea(app);
+  await pressWhenThere(app, "id:idea-write");
+  await app.waitFor("id:idea-text-edit");
+  await app.type("id:idea-text-edit", " Mine.");
+  await says(app, "The others aren't reached yet.");
+  at.other("Inbox", "Bo's. One.");
+  await app.press("id:idea-save");
+  await app.waitFor("id:idea-write");
+  expect(at.wordings.at(-1)!.body).toBe("Bo's. One. Mine.");
+  expect(at.wordings.at(-1)!.number).toBe(3);
+  expect(app.shows("id:idea-second")).toBe(false);
+  await says(app, "Bo's. One. Mine.");
+});
+
+test("words that reach neither the room nor the hub stay in the box, and are there when the page is opened again", async () => {
+  const at = hub({ title: "Inbox", body: "One." });
+  const app = await start(unreached(at));
+  await toIdea(app);
+  await pressWhenThere(app, "id:idea-write");
+  await app.waitFor("id:idea-text-edit");
+  await app.type("id:idea-text-edit", " Two.");
+  at.down(true);
+  await app.press("id:idea-save");
+  await says(app, "That didn't go through (503).");
+  expect(app.value("id:idea-text-edit")).toBe("One. Two.");
+  const left = () => app.storage()["laelaps.idea.live.u.id_1"];
+  await app.waitUntil(() => JSON.parse(left() ?? "{}").body === "One. Two.");
+  at.down(false);
+  const next = await start(unreached(at), "wide", { "laelaps.idea.live.u.id_1": left()! });
+  await toIdea(next);
+  await says(next, "One. Two.");
+  await says(next, "What you wrote stays on this device");
+  await pressWhenThere(next, "id:idea-write");
+  await pressWhenThere(next, "id:idea-save");
+  await next.waitUntil(() => at.wordings.at(-1)!.body === "One. Two.");
 });
 
 test("a page closed half written comes back as it was, over the version it began from", async () => {
