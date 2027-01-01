@@ -85,3 +85,38 @@ test("while the task's computer sleeps, a change says when it counts", async () 
   await app.press("id:pick-effort-low");
   await app.waitFor("text:It changes when the task's computer is awake again.");
 });
+
+test("the mode, the model and the effort pressed one after another all go, in that order", async () => {
+  // Jan 1 live run: the model pressed while the mode was on its way was dropped.
+  const app = await start();
+  await app.press("id:picks");
+  await app.waitFor("id:pick-mode-default");
+  await app.press("id:pick-mode-default");
+  await app.press("id:pick-model-claude-opus-5");
+  await app.press("id:pick-effort-low");
+  await app.waitFor("text:Changing…");
+  const until = Date.now() + 5_000;
+  let bodies: unknown[] = [];
+  while (Date.now() < until) {
+    bodies = (await app.requests()).filter((r) => r.method === "POST").map((r) => JSON.parse(r.body ?? "{}"));
+    if (bodies.length >= 3) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  expect(bodies).toEqual([{ mode_id: "default" }, { config: { id: "model", value: "claude-opus-5" } }, { config: { id: "effort", value: "low" } }]);
+});
+
+test("a second press on the same choice before the first went replaces it", async () => {
+  const app = await start();
+  await app.press("id:picks");
+  await app.waitFor("id:pick-effort-low");
+  await app.press("id:pick-effort-low");
+  await app.press("id:pick-effort-default");
+  const until = Date.now() + 5_000;
+  let bodies: unknown[] = [];
+  while (Date.now() < until) {
+    bodies = (await app.requests()).filter((r) => r.method === "POST").map((r) => JSON.parse(r.body ?? "{}"));
+    if (bodies.some((b) => JSON.stringify(b).includes("\"default\""))) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  expect(bodies.at(-1)).toEqual({ config: { id: "effort", value: "default" } });
+});

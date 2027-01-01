@@ -391,7 +391,168 @@ pub fn push_args(dest: &Path, work_branch: &str) -> Vec<String> {
 
 /// The title of the commit and of the pull request.
 pub fn title(task: &TaskRef, plan: &RepoPlan) -> String {
-    title_for(task, plan, false)
+    title_for(task, plan, false, &[])
+}
+
+/// What became of a file the run changed, as `git status --porcelain` says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileChange {
+    Added,
+    Changed,
+    Removed,
+}
+
+/// One changed file of the run: its path in the clone and what became of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub change: FileChange,
+}
+
+/// The files in `git status --porcelain`, each with what became of it; `.sm/` and `left_out` not.
+fn changed_files(status: &str, left_out: &[String]) -> Vec<ChangedFile> {
+    status
+        .lines()
+        .filter(|line| line.len() > 3)
+        .filter_map(|line| {
+            let code = &line[..2];
+            let path = status_paths(line).pop()?;
+            if in_sm(&path) || left_out.contains(&path) {
+                return None;
+            }
+            let change = if code == "??" || code.contains('A') {
+                FileChange::Added
+            } else if code.contains('D') {
+                FileChange::Removed
+            } else {
+                FileChange::Changed
+            };
+            Some(ChangedFile { path, change })
+        })
+        .collect()
+}
+
+/// A title that says which files changed (Jan 1): "Add notes.md", "Change src/a.rs and src/b.rs",
+/// "Change 4 files in src". It shows nothing the pull request's own diff does not, so a public repo
+/// may have it. `None` when no file changed.
+fn files_title(files: &[ChangedFile]) -> Option<String> {
+    let verb = |c: FileChange| match c {
+        FileChange::Added => "Add",
+        FileChange::Changed => "Change",
+        FileChange::Removed => "Remove",
+    };
+    let name = |f: &ChangedFile| {
+        if f.path.chars().count() <= 48 {
+            f.path.clone()
+        } else {
+            f.path.rsplit('/').next().unwrap_or(&f.path).to_owned()
+        }
+    };
+    let title = match files {
+        [] => return None,
+        [one] => format!("{} {}", verb(one.change), name(one)),
+        [a, b] if a.change == b.change => format!("{} {} and {}", verb(a.change), name(a), name(b)),
+        [a, b] => format!(
+            "{} {}, {} {}",
+            verb(a.change),
+            name(a),
+            verb(b.change).to_lowercase(),
+            name(b)
+        ),
+        many => {
+            let all = |c: FileChange| many.iter().all(|f| f.change == c);
+            let verb = if all(FileChange::Added) {
+                "Add"
+            } else if all(FileChange::Removed) {
+                "Remove"
+            } else {
+                "Change"
+            };
+            let dirs: Vec<Vec<&str>> = many
+                .iter()
+                .map(|f| {
+                    let mut parts: Vec<&str> = f.path.split('/').collect();
+                    parts.pop();
+                    parts
+                })
+                .collect();
+            let mut common: Vec<&str> = dirs[0].clone();
+            for d in &dirs[1..] {
+                let same = common.iter().zip(d).take_while(|(x, y)| x == y).count();
+                common.truncate(same);
+            }
+            let within = common.join("/");
+            if within.is_empty() || within.chars().count() > 40 {
+                format!("{verb} {} files", many.len())
+            } else {
+                format!("{verb} {} files in {within}", many.len())
+            }
+        }
+    };
+    if title.chars().count() > SHORT_TITLE_CHARS {
+        return Some(format!("Change {} files", files.len()));
+    }
+    Some(title)
+}
+
+/// Whether a line only says the work is done ("All four steps are done."), which tells a reader of
+/// a list of pull requests nothing about the change (Jan 1 live run).
+fn only_says_done(line: &str) -> bool {
+    const SAID: &[&str] = &["done", "finished", "complete", "completed", "ready"];
+    const AROUND: &[&str] = &[
+        "all",
+        "everything",
+        "is",
+        "are",
+        "the",
+        "task",
+        "tasks",
+        "work",
+        "steps",
+        "step",
+        "points",
+        "now",
+        "i",
+        "am",
+        "have",
+        "ve",
+        "m",
+        "it",
+        "s",
+        "of",
+        "them",
+        "and",
+        "has",
+        "been",
+        "that",
+        "this",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "just",
+        "here",
+        "we",
+        "re",
+    ];
+    let words: Vec<String> = line
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    !words.is_empty()
+        && words.iter().any(|w| SAID.contains(&w.as_str()))
+        && words.iter().all(|w| {
+            SAID.contains(&w.as_str())
+                || AROUND.contains(&w.as_str())
+                || w.chars().all(|c| c.is_ascii_digit())
+        })
 }
 
 /// About the length of a pull request title people read in a list.
@@ -403,12 +564,12 @@ const ANSWER_CHARS: usize = 700;
 pub const PLAIN_TITLE: &str = "Changes from a Laelaps task";
 
 /// The title (Dec 29): the task's own title; else the first line of the agent's answer when it
-/// is short and plain; else, in a private repo, the first line of the ask, cut at a word; else a
-/// plain one. A build of an idea in a private repo is what was asked for, `Build "…" from brief 1`, whatever
+/// is short and plain and says more than that the work is done; else (Jan 1) which files changed;
+/// else, in a private repo, the first line of the ask, cut at a word; else a plain one. A build of an idea in a private repo is what was asked for, `Build "…" from brief 1`, whatever
 /// the agent said last (APP-007). Never a branch name or an id. Credentials are scrubbed, an `@name` pings nobody and
 /// `Fixes #12` closes nothing. In a repo that is not known to be private, a build of an idea gives its
 /// brief's number alone (APP-001).
-pub fn title_for(task: &TaskRef, plan: &RepoPlan, private: bool) -> String {
+pub fn title_for(task: &TaskRef, plan: &RepoPlan, private: bool, files: &[ChangedFile]) -> String {
     if let Some(brief) = plan.brief.filter(|_| !private) {
         return format!("Build {brief} from Laelaps");
     }
@@ -423,7 +584,12 @@ pub fn title_for(task: &TaskRef, plan: &RepoPlan, private: bool) -> String {
     }
     let answer = task.answer.as_deref().filter(|_| plan.brief.is_none());
     let answer = answer.and_then(first_plain_line);
-    if let Some(line) = answer.filter(|l| l.chars().count() <= SHORT_TITLE_CHARS) {
+    if let Some(line) =
+        answer.filter(|l| l.chars().count() <= SHORT_TITLE_CHARS && !only_says_done(l))
+    {
+        return harmless(&line);
+    }
+    if let Some(line) = files_title(files) {
         return harmless(&line);
     }
     let ask = private
@@ -591,7 +757,6 @@ fn one_repo(
         ));
     }
     let private = api.private(&plan.repo) == Some(true);
-    let title = title_for(task, plan, private);
     // Attached files live in `.sm/` (sidecar::bridge::files): kept out of git before anything is
     // staged, for a clone whose attachments came before that file was written there too.
     let sm = dest.join(SM_DIR);
@@ -608,6 +773,7 @@ fn one_repo(
     held.left_out = unapproved(&changed, &dest, approvals, |path| {
         super::instructions::blob_on_disk(&dest.join(path))
     });
+    let title = title_for(task, plan, private, &changed_files(&status, &held.left_out));
     if changed.iter().any(|path| !held.left_out.contains(path)) {
         git.run(&dir_args(&dest, &["add", "-A"]))?;
         // Never anything under `.sm/`, even where it was not ignored.
