@@ -6,9 +6,13 @@
 // An admin invites a GitHub account (AUTH-010): the screen shows who that is before it lets them in,
 // then the message to pass on. Your own name, which the others see beside what you write, is yours to
 // change here.
+//
+// Under the members: who can open the live apps (APP-010). That is each of them, by one address, and Laelaps
+// keeps the list at Cloudflare in step, so nobody goes there for it.
 
 import { cleanup, Clipboard, platform, signal, Text, View } from "nsh";
 import { Button as BaseButton, Menu, MenuItem, Select } from "nsh/base";
+import { type PeopleList, peopleList, setAppsEmail } from "../apps";
 import { Button, ButtonRow, Dialog, Field, Icon, LetterTile, Meta, PaneBody, PaneHeader, SectionLabel } from "../components";
 import { ApiError, hub, request, saveSession, session } from "../hub";
 import { type Access, ACCESS, type GithubPerson, type Invite, inviteFailure, inviteMessage, lastDay, listInvites, loginOf, lookUp, makeInvite } from "../invites";
@@ -18,7 +22,7 @@ const ROLES = ["viewer", "member", "admin", "owner"] as const;
 const ROLE_TITLE: Record<string, string> = { viewer: "Viewer", member: "Member", admin: "Admin", owner: "Owner" };
 const rank = (role: string | undefined) => ROLES.indexOf((role ?? "") as (typeof ROLES)[number]);
 
-type Member = { user_id: string; display_name?: string; email?: string | null; github_login?: string | null; role: string };
+type Member = { user_id: string; display_name?: string; email?: string | null; github_login?: string | null; role: string; apps_email?: string | null };
 
 export function membersFailure(error: unknown): string {
   if (!(error instanceof ApiError)) return "Can't reach Laelaps right now. Try again.";
@@ -49,10 +53,11 @@ function Message(props: { invite: Invite }) {
 }
 
 /** Invite someone: their GitHub username, who that is, what they can do, and then the message for them. */
-function InviteDialog(props: { open: boolean; roles: readonly string[]; onClose: () => void; onInvited: () => void }) {
+function InviteDialog(props: { open: boolean; apps: boolean; roles: readonly string[]; onClose: () => void; onInvited: () => void }) {
   const typed = signal("");
   const found = signal<GithubPerson | "unchecked" | null>(null);
   const access = signal<Access>("admin");
+  const email = signal("");
   const note = signal("");
   const busy = signal(false);
   const made = signal<Invite | null>(null);
@@ -60,6 +65,7 @@ function InviteDialog(props: { open: boolean; roles: readonly string[]; onClose:
     typed.set("");
     found.set(null);
     access.set("admin");
+    email.set("");
     note.set("");
     made.set(null);
     props.onClose();
@@ -86,7 +92,7 @@ function InviteDialog(props: { open: boolean; roles: readonly string[]; onClose:
     busy.set(true);
     note.set("");
     try {
-      made.set(await makeInvite({ login: login(), id: person()?.id }, access()));
+      made.set(await makeInvite({ login: login(), id: person()?.id }, access(), email()));
       props.onInvited();
     } catch (error) {
       note.set(inviteFailure(error));
@@ -129,6 +135,9 @@ function InviteDialog(props: { open: boolean; roles: readonly string[]; onClose:
             )}
           </Each>
         </View>
+        <If when={props.apps}>
+          <Field testID="invite-email" label="Their email, to open your live apps" value={email()} onChange={(v) => email.set(v)} placeholder="You can add it later" keyboardType="email-address" />
+        </If>
         <Text testID="invite-reads" class="text-row leading-[1.45] text-muted-foreground">They can read every task and idea here, also those that ran on your own computer.</Text>
       </If>
       <If when={note()}>
@@ -163,12 +172,18 @@ export function Members() {
   /** The invite whose message is shown again. */
   const again = signal<Invite | null>(null);
   const naming = signal(false);
+  /** How the list at Cloudflare stands, once it was asked; `null` where there are no live apps. */
+  const people = signal<PeopleList | null>(null);
+  const addressing = signal<Member | null>(null);
+  const address = signal("");
   const name = signal("");
   let alive = true;
   cleanup(() => {
     alive = false;
   });
+  const lookPeople = (anew = false) => peopleList(anew).then((p) => alive && people.set(p?.set_up ? p : null), () => {});
   const load = async () => {
+    void lookPeople();
     if (admin) void listInvites().then((all) => alive && invites.set(all), () => {});
     try {
       const m = await request<{ members: Member[] }>("GET", "/v1/members");
@@ -198,6 +213,26 @@ export function Members() {
       if (s?.user) await saveSession({ ...s, user: { ...s.user, display_name: mine } });
       naming.set(false);
     });
+  const saveAddress = () =>
+    run(async () => {
+      const whose = addressing();
+      if (!whose) return;
+      try {
+        await setAppsEmail(whose.user_id, address());
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 400) throw error;
+        return void message.set("That email address doesn't look right.");
+      }
+      addressing.set(null);
+    });
+  /** What is to be known about the list, in a line. */
+  const standing = () => {
+    const p = people();
+    if (!p) return "";
+    if (p.words) return `Cloudflare doesn't have this list yet. ${p.words}`;
+    if (!p.managed) return "Laelaps may not change this at Cloudflare yet, so the list there decides until it can.";
+    return p.in_step ? "They sign in with a code that Cloudflare sends to that address." : "Telling Cloudflare…";
+  };
   const offered = ROLES.filter((r) => rank(r) <= myRank).map((r) => ({ value: r, title: ROLE_TITLE[r] }));
   const nameOf = (m: Member) => m.display_name || m.user_id;
   void load();
@@ -310,11 +345,37 @@ export function Members() {
             </View>
           </View>
         </If>
+        <If when={admin && !!people()}>
+          <View testID="apps-people" class="gap-2">
+            <SectionLabel class="px-4">Who can open your live apps</SectionLabel>
+            <View class="overflow-hidden rounded-lg bg-card">
+              <Each of={list()} key={(m) => m.user_id}>
+                {(m) => (
+                  <View testID={`apps-person-${m().user_id}`} class="ml-4 min-h-14 flex-row flex-wrap items-center gap-2 border-t border-border py-2 pr-3 first:border-t-0">
+                    <View class="min-w-40 flex-1 gap-0.5">
+                      <Text class="text-body font-medium text-foreground truncate max-wide:text-input">{nameOf(m())}</Text>
+                      <Text class="text-meta text-muted-foreground truncate">{m().apps_email || "No email yet, so they can't open them"}</Text>
+                    </View>
+                    <If when={rank(m().role) <= myRank}>
+                      <Button testID={`apps-email-${m().user_id}`} variant="ghost" size="sm" label={m().apps_email ? "Change" : "Add their email"} accessibilityLabel={`Email of ${nameOf(m())} for live apps`} disabled={busy()} onPress={() => (address.set(m().apps_email ?? ""), message.set(""), addressing.set(m()))} />
+                    </If>
+                  </View>
+                )}
+              </Each>
+            </View>
+            <Meta testID="apps-people-line" class="px-4">{standing()}</Meta>
+            <If when={!!people()!.words || !people()!.managed}>
+              <View class="flex-row px-4">
+                <Button testID="apps-people-again" size="sm" label="Try again" disabled={busy()} onPress={() => void lookPeople(true)} />
+              </View>
+            </If>
+          </View>
+        </If>
         <If when={!admin}>
           <Meta class="px-4">Only admins can change roles or remove members.</Meta>
         </If>
       </PaneBody>
-      <InviteDialog open={inviting()} roles={ROLES.filter((r) => rank(r) <= myRank)} onClose={() => inviting.set(false)} onInvited={() => void load()} />
+      <InviteDialog open={inviting()} apps={!!people()} roles={ROLES.filter((r) => rank(r) <= myRank)} onClose={() => inviting.set(false)} onInvited={() => void load()} />
       <Dialog open={!!again()} onClose={() => again.set(null)} title={`Invite for ${again()?.github_login ?? ""}`} testID="invite-again">
         <If when={!!again()}>
           <Message invite={again()!} />
@@ -327,8 +388,18 @@ export function Members() {
           <Button testID="name-save" variant="primary" label="Save" disabled={busy() || !name().trim()} onPress={() => void rename()} />
         </ButtonRow>
       </Dialog>
+      <Dialog open={!!addressing()} onClose={() => addressing.set(null)} title={addressing() ? `Live apps for ${nameOf(addressing()!)}` : ""} testID="address-dialog">
+        <Field testID="address-input" label="The email they sign in to your live apps with" value={address()} onChange={(v) => address.set(v)} onSubmit={() => void saveAddress()} keyboardType="email-address" />
+        <If when={!!message()}>
+          <Text testID="address-note" class="text-body text-attention">{message()}</Text>
+        </If>
+        <ButtonRow class="justify-end">
+          <Button testID="address-cancel" label="Cancel" onPress={() => addressing.set(null)} />
+          <Button testID="address-save" variant="primary" label="Save" busy={busy()} disabled={busy()} onPress={() => void saveAddress()} />
+        </ButtonRow>
+      </Dialog>
       <Dialog open={!!removing()} onClose={() => removing.set(null)} title={removing() ? `Remove ${nameOf(removing()!)}?` : ""} testID="remove-dialog">
-        <Text class="text-body text-muted-foreground">They lose access to this org's machines and sessions, and their sessions end now.</Text>
+        <Text class="text-body text-muted-foreground">{`They lose access to this org's machines and sessions, and their sessions end now.${people()?.managed ? " They can't open your live apps any more either, and everyone else signs in to those once more." : ""}`}</Text>
         <ButtonRow class="justify-end">
           <Button testID={`cancel-remove-${removing()?.user_id ?? ""}`} label="Cancel" onPress={() => removing.set(null)} />
           <Button

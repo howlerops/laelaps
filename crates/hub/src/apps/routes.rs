@@ -17,7 +17,7 @@ use super::cloudflare::Account;
 use super::cloudflare_net::{Net, account};
 use super::folder::{Shell, as_the_agent};
 use super::live::{self, Yes};
-use super::{ADDRESS_VAR, tools, views};
+use super::{ADDRESS_VAR, people, tools, views};
 use crate::a2a::forward::{DESK_BINDING, DEV_FIXTURES_HEADER, FLEET_HEADER};
 use crate::attachments::routes::bucket;
 use crate::auth::{Principal, authenticate, dev_fixtures_enabled};
@@ -32,6 +32,9 @@ use crate::workspace_do::credential::workspace_object;
 
 const TOOLS_PATH: &str = "/internal/apps/tools";
 
+/// Where the hub asks for it. Its own forwarding takes `/v1/` alone, so nobody else gets here.
+const PEOPLE_PATH: &str = "/internal/apps/people";
+
 pub fn app_routes() -> Router<AppState> {
     Router::new()
         .route("/v1/threads/{thread_id}/apps", get(list))
@@ -40,6 +43,10 @@ pub fn app_routes() -> Router<AppState> {
         .route("/v1/live", get(all_live))
         .route("/v1/live/{app_id}/undo", post(undo))
         .route("/v1/live/{app_id}/off", post(off))
+        .route("/v1/live/{app_id}/door", post(door))
+        .route("/v1/live/{app_id}/wipe", post(wipe))
+        .route("/v1/live/people", get(look_people).post(ask_people))
+        .route(PEOPLE_PATH, post(sync_people))
         .route(TOOLS_PATH, post(tool))
         .route("/internal/apps/enter/{ticket}", post(enter))
         .route("/internal/apps/visit/{view_id}/{visit}", post(visit))
@@ -89,6 +96,8 @@ async fn list(
         }
         answer["live"] = live.into();
         answer["can_go_live"] = account.is_some().into();
+        // Whether an app is for everybody or for the people here is a choice, where Laelaps may make it so.
+        answer["can_choose"] = (account.is_some() && people::is_managed(&db).await?).into();
         Ok(answer)
     }
     .await;
@@ -219,6 +228,101 @@ async fn off(
     }
     .await;
     respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn door(
+    State(env): State<AppState>,
+    Path(app_id): Path<String>,
+    headers: HeaderMap,
+    req: Request,
+) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = person(&db, &headers).await?;
+        let body = body(req).await?;
+        let everyone = body["everyone"]
+            .as_bool()
+            .ok_or_else(|| ApiError::invalid_request("everyone is true or false"))?;
+        let what = (app_id.as_str(), everyone, body["instead_of"].as_i64());
+        live::door(&db, &set_up(&env)?, &caller, what, now_ms()).await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn wipe(
+    State(env): State<AppState>,
+    Path(app_id): Path<String>,
+    headers: HeaderMap,
+    req: Request,
+) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = person(&db, &headers).await?;
+        let yes = body(req).await?["yes"]
+            .as_bool()
+            .ok_or_else(|| ApiError::invalid_request("yes is true or false"))?;
+        live::wipe(&db, &set_up(&env)?, &caller, (&app_id, yes), now_ms()).await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+async fn people_now(env: &Env, headers: &HeaderMap, anew: bool) -> Response {
+    let result = async {
+        let database = database(env)?;
+        let db = D1::new(&database);
+        let caller = person(&db, headers).await?;
+        people::state(&db, account(env).as_ref(), &caller, (anew, now_ms())).await
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+#[worker::send]
+async fn look_people(State(env): State<AppState>, headers: HeaderMap) -> Response {
+    people_now(&env, &headers, false).await
+}
+
+#[worker::send]
+async fn ask_people(State(env): State<AppState>, headers: HeaderMap) -> Response {
+    people_now(&env, &headers, true).await
+}
+
+/// The hub's alone: nobody else can call the desk.
+#[worker::send]
+async fn sync_people(State(env): State<AppState>, _req: Request) -> Response {
+    let result = async {
+        let database = database(&env)?;
+        if let Some(account) = account(&env) {
+            people::sync(&D1::new(&database), &account, now_ms()).await?;
+        }
+        Ok(Value::Null)
+    }
+    .await;
+    respond(result, StatusCode::OK)
+}
+
+/// Has the desk bring Cloudflare's list in step with the members, from the hub: after each change of them, and
+/// every few minutes. What goes wrong is kept there and tried again, so the change itself stands.
+pub async fn people_changed(env: &Env) {
+    let asked = async {
+        let mut init = worker::RequestInit::new();
+        init.with_method(worker::Method::Post);
+        let url = format!("https://desk{PEOPLE_PATH}");
+        env.service(crate::a2a::forward::DESK_BINDING)?
+            .fetch(url, Some(init))
+            .await
+    };
+    match asked.await {
+        Ok(answer) if answer.status().is_success() => {}
+        Ok(answer) => worker::console_log!("apps' people: the desk said {}", answer.status()),
+        Err(error) => worker::console_log!("apps' people: {error}"),
+    }
 }
 
 fn closed() -> ApiError {

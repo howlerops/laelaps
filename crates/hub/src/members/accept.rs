@@ -12,7 +12,7 @@ use super::db_failure;
 use crate::audit::{self, Event};
 use crate::auth::github::{GithubUser, LINK_BY_LOGIN_MAX_AGE_MS};
 use crate::auth::token::new_id;
-use crate::db::{Db, DbError, opt_text, text};
+use crate::db::{Db, DbError, Param, opt_text, text};
 use crate::threads::ApiError;
 
 /// Takes the open invite of `account`, if there is one: `(user, org)`. `known` is the user who has
@@ -25,7 +25,7 @@ pub async fn accept(
 ) -> Result<Option<(String, String)>, ApiError> {
     let rows = db
         .query(
-            "SELECT i.id, i.org_id, i.role, i.invited_by_user_id FROM org_invites i \
+            "SELECT i.id, i.org_id, i.role, i.invited_by_user_id, i.apps_email FROM org_invites i \
              JOIN members m ON m.org_id = i.org_id AND m.user_id = i.invited_by_user_id \
                AND m.role IN ('owner', 'admin') \
              WHERE i.accepted_at_ms IS NULL AND i.revoked_at_ms IS NULL AND i.expires_at_ms > ?1 \
@@ -48,6 +48,7 @@ pub async fn accept(
     let org = text(row, "org_id").map_err(db_failure)?;
     let role = text(row, "role").map_err(db_failure)?;
     let invited_by = opt_text(row, "invited_by_user_id").map_err(db_failure)?;
+    let apps_email = opt_text(row, "apps_email").map_err(db_failure)?;
     // One sign-in wins it.
     let taken = db
         .execute(
@@ -85,12 +86,13 @@ pub async fn accept(
         }
         // Somebody who is a member already keeps the role they have.
         db.execute(
-            "INSERT INTO members (org_id, user_id, role) VALUES (?, ?, ?) \
+            "INSERT INTO members (org_id, user_id, role, apps_email) VALUES (?, ?, ?, ?) \
              ON CONFLICT (org_id, user_id) DO NOTHING",
             &[
                 org.as_str().into(),
                 user.as_str().into(),
                 role.as_str().into(),
+                Param::opt(apps_email.as_deref()),
             ],
         )
         .await?;

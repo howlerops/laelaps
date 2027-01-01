@@ -16,10 +16,14 @@ pub mod cloudflare;
 #[cfg(target_arch = "wasm32")]
 pub mod cloudflare_net;
 pub mod folder;
+pub mod gate;
+#[cfg(test)]
+mod gate_tests;
 pub mod kinds;
 pub mod live;
 #[cfg(test)]
 mod live_tests;
+pub mod people;
 #[cfg(target_arch = "wasm32")]
 pub mod routes;
 #[cfg(test)]

@@ -562,3 +562,70 @@ fn an_invite_keeps_the_accounts_id_and_everybody_names_themselves() {
         assert_eq!(name(bad).unwrap_err().status, 400);
     }
 }
+
+/// APP-010: each person has one address that live apps know them by, and admins decide which.
+#[test]
+fn live_apps_know_people_by_an_address_that_admins_set() {
+    let db = Fake::new();
+    let owner = seed_org(&db, "org_a", "usr_owner");
+    let (_, adm) = session(&db, &owner, "admin", "ada");
+    let (mia, member) = session(&db, &owner, "member", "mia");
+    let path = format!("/v1/members/{}/email", mia.user_id);
+    let set = |who: &str, path: &str, email: Value| {
+        call(&db, Some(who), "PUT", path, json!({ "email": email }), T0)
+    };
+    let (_, body) = set(&adm, &path, json!(" Mia@Example.com ")).expect("set");
+    assert_eq!(body["apps_email"], "mia@example.com");
+    for bad in [
+        json!(""),
+        json!("mia"),
+        json!("mia@home"),
+        json!("a b@example.com"),
+        json!("mia@example.com,bo@example.com"),
+        json!("mia@@example.com"),
+        json!("mia@example..com"),
+        json!(7),
+    ] {
+        assert_eq!(set(&adm, &path, bad).unwrap_err().status, 400);
+    }
+    // Nobody decides for somebody above them, and a member decides for nobody.
+    let of_owner = set(&adm, "/v1/members/usr_owner/email", json!("x@example.com"));
+    assert_eq!(of_owner.unwrap_err().status, 403);
+    assert_eq!(
+        set(&member, &path, json!("m@example.com"))
+            .unwrap_err()
+            .status,
+        403
+    );
+    let elsewhere = set(&adm, "/v1/members/usr_gone/email", Value::Null);
+    assert_eq!(elsewhere.unwrap_err().status, 404);
+    // An address is for its owner and for admins to see.
+    let seen = |who: &str| {
+        let (_, body) = call(&db, Some(who), "GET", "/v1/members", json!({}), T0).expect("list");
+        let all = body["members"].as_array().expect("members").clone();
+        let of = all.iter().find(|m| m["user_id"] == *mia.user_id);
+        of.expect("mia")["apps_email"].clone()
+    };
+    let (_, viewer) = session(&db, &owner, "viewer", "vic");
+    assert_eq!(seen(&adm), "mia@example.com");
+    assert_eq!(seen(&member), "mia@example.com");
+    assert_eq!(seen(&viewer), Value::Null);
+    let action = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'member.email'";
+    let rows = block_on(crate::db::Db::query(&db, action, &[])).expect("audit");
+    assert_eq!(rows[0]["n"], json!(1));
+
+    // Whoever joins gets the one of their invite.
+    let invite = json!({ "github_login": "bo", "github_id": 42, "apps_email": "Bo@Example.com" });
+    call(&db, Some(&adm), "POST", "/v1/invites", invite, T0).expect("invite");
+    let account = crate::auth::github::GithubUser {
+        id: 42,
+        login: "bo".to_owned(),
+        name: None,
+    };
+    let joined = block_on(super::accept::accept(&db, &account, None, T0 + 1)).expect("accept");
+    let (bo, _) = joined.expect("joined");
+    let (_, body) = call(&db, Some(&adm), "GET", "/v1/members", json!({}), T0).expect("list");
+    let all = body["members"].as_array().expect("members").clone();
+    let of = all.iter().find(|m| m["user_id"] == *bo).expect("bo");
+    assert_eq!(of["apps_email"], "bo@example.com");
+}

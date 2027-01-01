@@ -114,6 +114,9 @@ pub fn member_policy(method: &str, path: &str) -> Option<OrgPolicy> {
     match (method, segments.as_slice()) {
         ("GET", ["v1", "members"]) => make(Role::Viewer, None, None),
         ("PATCH", ["v1", "members", "me"]) => make(Role::Viewer, Some("member.name"), None),
+        ("PUT", ["v1", "members", user_id, "email"]) => {
+            make(Role::Admin, Some("member.email"), Some(user_id))
+        }
         ("PATCH", ["v1", "members", user_id]) => {
             make(Role::Admin, Some("member.role"), Some(user_id))
         }

@@ -13,21 +13,22 @@ const view = (number: number, app = "ada/bars:dist") => ({ id: `apv_${number}`, 
 const live = (more: Record<string, unknown>) => ({ id: "app_1", title: "Bars", url: URL, state: "live", version: 1, view_id: "apv_1", by: "Ada", at_ms: Date.now(), late: false, undo: null, failed: null, ...more });
 
 /** `now` is what the hub has; a press answers with what the test puts there. */
-const start = async (now: { apps?: unknown[]; live?: unknown; can?: boolean }, width = 700) => {
-  const hub = { apps: [view(1)] as unknown[], live: null as unknown, can: true, next: null as Stub | null, ...now };
+const start = async (now: { apps?: unknown[]; live?: unknown; can?: boolean; choose?: boolean }, width = 700) => {
+  const hub = { apps: [view(1)] as unknown[], live: null as unknown, can: true, choose: false, next: null as Stub | null, ...now };
   const press = (): Stub => {
     const answer = hub.next ?? { status: 500, body: {} };
     if ((answer.status ?? 200) === 200) hub.live = answer.body;
     return answer;
   };
   const network = {
-    [`GET ${APPS}`]: () => ({ body: { apps: hub.apps, live: { "ada/bars:dist": hub.live }, can_go_live: hub.can } }),
+    [`GET ${APPS}`]: () => ({ body: { apps: hub.apps, live: { "ada/bars:dist": hub.live }, can_go_live: hub.can, can_choose: hub.choose } }),
     [`POST ${HUB}/v1/apps/apv_1/open`]: { status: 201, body: { url: "https://apps.test/v/one" } },
     [`POST ${HUB}/v1/apps/apv_1/live`]: press,
     [`POST ${HUB}/v1/apps/apv_2/live`]: press,
     [`DELETE ${HUB}/v1/apps/apv_1/live`]: () => ((hub.live = null), { body: null }),
     [`POST ${HUB}/v1/live/app_1/undo`]: press,
     [`POST ${HUB}/v1/live/app_1/off`]: press,
+    [`POST ${HUB}/v1/live/app_1/door`]: press,
   };
   const app = await open("./AppCardAlone.tsx", { network: network as never, width, height: 900 });
   await app.waitFor("id:task-app-open");
@@ -212,4 +213,84 @@ test("Settings lists what is on the internet and takes it off", async () => {
   await app.press("id:live-app_1-off");
   await app.press("id:live-app_1-yes");
   await app.waitUntil(() => !app.shows("id:settings-live-apps"));
+});
+
+// APP-010: where Laelaps keeps the list at Cloudflare, who can open an app is a choice made here.
+test("who can open an app is theirs to say, the first time and later", async () => {
+  for (const width of [700, 390]) {
+    const { app, hub } = await start({ choose: true }, width);
+    await tell(app, "live-app-ship");
+    await app.waitFor("text:Put version 1 on the internet? Everyone with the address can open it, or only the people here, after a sign-in. You can change that later.");
+    hub.next = { body: live({ closed: true }) };
+    await app.press("id:live-app-yes-shut");
+    await app.waitFor("id:live-app-address");
+    await tell(app, "live-app-door");
+    await app.waitFor("text:Open it to everyone? Then anyone with the address can use it, without a sign-in.");
+    hub.next = { body: live({ closed: false, state: "checking" }) };
+    await app.press("id:live-app-yes");
+    await app.waitFor("text:Sent. Checking that its page opens…");
+    expect(app.shows("id:live-app-door")).toBe(false);
+    hub.live = live({ closed: false });
+    await app.waitFor("text:Only the people here", { timeout: 6000 });
+    await tell(app, "live-app-door");
+    hub.next = { body: live({ closed: true }) };
+    await app.press("id:live-app-yes");
+    await app.waitFor("text:Live, put there just now by Ada. Only people on the sign-in list can open it.");
+    expect(said(app)).toEqual([
+      ["/v1/apps/apv_1/live", { signed_in: true, instead_of: null }],
+      ["/v1/live/app_1/door", { everyone: true, instead_of: 1 }],
+      ["/v1/live/app_1/door", { everyone: false, instead_of: 1 }],
+    ]);
+  }
+  // An update leaves that as it is, and an app that keeps things has no such choice.
+  const two = await start({ choose: true, apps: [view(2), view(1)], live: live({ closed: true }) });
+  await tell(two.app, "live-app-ship");
+  expect(two.app.shows("id:live-app-yes-shut")).toBe(false);
+  two.hub.next = { body: live({ closed: true, version: 2, view_id: "apv_2" }) };
+  await two.app.press("id:live-app-yes");
+  await two.app.waitUntil(() => !two.app.shows("id:live-app-ask"));
+  expect(said(two.app)).toEqual([["/v1/apps/apv_2/live", { signed_in: true, instead_of: 1 }]]);
+  const kept = await start({ choose: true, live: live({ closed: true, server: true }) });
+  await kept.app.waitFor("id:live-app-off");
+  expect(kept.app.shows("id:live-app-door")).toBe(false);
+});
+
+test("opening an app to everyone waits for a second yes", async () => {
+  const asks = (id: string, name: string) => ({ asked: { view_id: "apv_1", number: 1, title: "Bars", by: { id, name }, at_ms: Date.now() } });
+  const mine = await start({ choose: true, live: live({ closed: true, ...asks("u", "Ada") }) });
+  await mine.app.waitFor("text:Waiting for the yes of someone else here to open it to everyone.");
+  expect(mine.app.shows("id:live-app-agree")).toBe(false);
+  const other = await start({ choose: true, live: live({ closed: true, ...asks("u2", "Kim") }) });
+  await other.app.waitFor("text:Kim wants to open it to everyone, just now. It takes your yes too.");
+  await tell(other.app, "live-app-agree");
+  other.hub.next = { body: live({ closed: false }) };
+  await other.app.press("id:live-app-yes");
+  await other.app.waitUntil(() => !other.app.shows("id:live-app-agree"));
+  expect(said(other.app)).toEqual([["/v1/apps/apv_1/live", { public: true, instead_of: 1 }]]);
+});
+
+test("what an app saved can be deleted in Settings, off the internet, after a question", async () => {
+  let app_1 = live({ state: "off", kept: true }) as Record<string, unknown>;
+  const network = {
+    [`GET ${HUB}/v1/live`]: () => ({ body: { apps: [app_1] } }),
+    [`POST ${HUB}/v1/live/app_1/wipe`]: () => {
+      app_1 = app_1.wipe ? live({ state: "off", kept: false }) : live({ state: "off", kept: true, wipe: { by: { id: "u2", name: "Kim" }, at_ms: Date.now() } });
+      return { body: app_1 };
+    },
+  };
+  const app = await open("./LiveAppsAlone.tsx", { network: network as never, width: 390, height: 900 });
+  await app.waitFor("text:Off the internet since just now. It still has what people saved.");
+  expect(app.shows("id:live-app_1-open")).toBe(false);
+  await app.press("id:live-app_1-wipe");
+  await app.waitFor("text:Delete everything people saved in Bars? Nobody can bring it back. Its versions that saved things can't go live again either, and a new one starts empty.");
+  await app.press("id:live-app_1-no");
+  expect(said(app)).toEqual([]);
+  await app.press("id:live-app_1-wipe");
+  await app.press("id:live-app_1-yes");
+  // As if Kim had asked first: it takes a yes of this person too.
+  await app.waitFor("text:Kim wants to delete what people saved, just now. It takes your yes too.");
+  await app.press("id:live-app_1-wipe");
+  await app.press("id:live-app_1-yes");
+  await app.waitUntil(() => !app.shows("id:settings-live-apps"));
+  expect(said(app)).toEqual([["/v1/live/app_1/wipe", { yes: true }], ["/v1/live/app_1/wipe", { yes: true }]]);
 });

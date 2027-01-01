@@ -131,11 +131,14 @@ async fn queue(
 /// The Cron Trigger (wrangler.toml `[triggers]`): purges expired device pairings, email sign-in
 /// tokens, invites and old attempt counters, old NOTIFY retry records (M2-011b) and attachments never uploaded (M2-009a), re-wraps org credentials during a master key rotation
 /// (M2-002), prunes old thread events and terminal output (M2-012c), and reconciles the task index (M2-010a).
-/// Every run also sweeps due flow schedules (M5C-013); the five-minute cron does only that.
+/// Every run also sweeps due flow schedules (M5C-013); the five-minute cron does only that, and
+/// has the desk bring the list of who opens live apps in step (APP-010).
 #[cfg(feature = "worker")]
 #[event(scheduled)]
 async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     crate::triggers::routes::sweep_scheduled(&env).await;
+    // Somebody who joined opens live apps too (APP-010).
+    crate::apps::routes::people_changed(&env).await;
     if event.cron() == crate::triggers::SWEEP_CRON {
         return;
     }

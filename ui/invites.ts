@@ -32,8 +32,8 @@ export async function lookUp(login: string): Promise<GithubPerson | "unknown" | 
 }
 
 export const listInvites = async () => (await request<{ invites?: Invite[] }>("GET", "/v1/invites"))?.invites ?? [];
-export const makeInvite = async (who: { login: string; id?: number }, role: Access) =>
-  (await request<{ invite: Invite }>("POST", "/v1/invites", { body: { github_login: who.login, ...(who.id ? { github_id: who.id } : {}), role }, key: true })).invite;
+export const makeInvite = async (who: { login: string; id?: number }, role: Access, email = "") =>
+  (await request<{ invite: Invite }>("POST", "/v1/invites", { body: { github_login: who.login, ...(who.id ? { github_id: who.id } : {}), ...(email.trim() ? { apps_email: email.trim() } : {}), role }, key: true })).invite;
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /** The last day an invite works: "January 13". */
@@ -48,5 +48,6 @@ export function inviteFailure(error: unknown): string {
   if (!(error instanceof ApiError)) return "Can't reach Laelaps right now. Try again.";
   if (error.status === 409) return /member/.test(error.message) ? "They are a member already." : "They have an open invite already.";
   if (error.status === 403) return "Your role does not allow that.";
+  if (error.status === 400) return "That email address doesn't look right. Check it, or leave it out.";
   return "That didn't go through. Try again.";
 }

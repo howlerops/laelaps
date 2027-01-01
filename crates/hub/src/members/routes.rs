@@ -24,6 +24,7 @@ pub fn member_routes() -> Router<AppState> {
     Router::new()
         .route("/v1/members", get(run))
         .route("/v1/members/{user_id}", patch(run).delete(run))
+        .route("/v1/members/{user_id}/email", axum::routing::put(run))
         .route("/v1/invites", get(run).post(run))
         .route("/v1/invites/{invite_id}", axum::routing::delete(run))
 }
@@ -55,7 +56,7 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             .and_then(|value| value.to_str().ok());
         let (caller, policy) = super::gate(&db, authorization, dev, &method, &path).await?;
         let now = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
-        super::handle(
+        let answer = super::handle(
             &db,
             &caller,
             &policy,
@@ -64,7 +65,12 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             now,
             &request_id_of(&parts.headers),
         )
-        .await
+        .await?;
+        // Whoever goes, or opens apps with another address, does so at Cloudflare too.
+        if matches!(policy.action, Some("member.remove" | "member.email")) {
+            crate::apps::routes::people_changed(&env).await;
+        }
+        Ok::<_, ApiError>(answer)
     }
     .await;
     match result {
