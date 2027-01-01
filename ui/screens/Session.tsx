@@ -311,7 +311,15 @@ export function Session(props: { id: string }) {
       );
     }
   };
+  // Jan 1 (real-model run): a message the hub had already queued showed twice for a few seconds, as
+  // "Queued" and as "Sending… / Discard", until the outbox let go of it. One the hub lists is shown once.
   const unsent = () => outbox().filter((entry) => entry.thread_id === props.id);
+  /** The rows of those: one the hub already lists as queued has its row there, and the outbox lets go
+   * of it a moment later (the effect on `unsent` below). */
+  const unsentRows = () => {
+    const queued = new Set(pendingTasks(model()).map((task) => task.task_id));
+    return unsent().filter((entry) => !queued.has(entry.body.task_id));
+  };
   // ---- what the screen reads --------------------------------------------------------------------
   const row = () => threads().find((t) => t.thread_id === props.id);
   /** Whose task it is, when it isn't yours: you read along, and they alone write and answer. */
@@ -359,6 +367,15 @@ export function Session(props: { id: string }) {
   const can = (feature: string) => (machineOf(row()?.machine_id ?? "")?.capabilities?.features ?? []).includes(feature);
   /** What the agent asked last, with its answers as buttons, while nothing runs or waits to go. */
   const back = computed(() => (!person() && live() && model().task === null && !waiting() && unsent().length === 0 ? asked(model().items, true) : { answers: [], key: "" }));
+  // Jan 1 (real-model run): "Sent: Yes, this once" stayed over the conversation after the answer
+  // showed in it ("Yes, this once: Write notes/hello.txt"). Once every question has its answer in the
+  // conversation, the note is gone; a failure ("Could not …") stays until the page is left.
+  effect(() => {
+    const items = model().items;
+    if (!answered().startsWith("Sent: ")) return;
+    const asks = items.filter((item) => item.kind === "interrupt");
+    if (asks.length > 0 && asks.every((item) => item.outcome)) untracked(() => answered.set(""));
+  });
   /** The question that was answered with a press, until the answer shows. */
   const answeredHere = signal("");
   /** On its way to the task. The trail runs once on the page: under the hound while there is nothing
@@ -787,7 +804,7 @@ export function Session(props: { id: string }) {
               </QueueRow>
             )}
           </Each>
-          <Each of={unsent()} key={(entry) => entry.key}>
+          <Each of={unsentRows()} key={(entry) => entry.key}>
             {(entry) => (
               <QueueRow
                 testID={`outbox-${entry().key}`}
