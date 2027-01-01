@@ -31,9 +31,13 @@ export type LiveApp = {
   /** Its address asks for a sign-in, so only the people on that list get in. Always so with `server`:
    * it has one or had one, and keeps what they save (APP-009). Older hubs say neither. */
   closed?: boolean;
+  /** It was shut, and isn't seen to be yet: until then `closed` is false. */
+  closing?: boolean;
   server?: boolean;
   /** Whether what people saved in it is there still, and who wants that deleted (APP-010). */
   kept?: boolean;
+  /** While that is being deleted it is `sending`, and off the internet. */
+  wiping?: boolean;
   wipe?: { by: Person; at_ms: number } | null;
   /** Also beside what is live: the first version of it that keeps things takes a second yes. */
   asked?: { view_id: string; number: number; title: string; server?: boolean; by: Person; at_ms: number };
@@ -73,7 +77,7 @@ export const peopleList = (anew = false) => request<PeopleList>(anew ? "POST" : 
 export const setAppsEmail = (user: string, email: string) => request("PUT", `/v1/members/${encodeURIComponent(user)}/email`, { body: { email: email.trim() || null } });
 
 /** Whether its address answers, as far as the hub knows. */
-export const isThere = (live: LiveApp | null) => live?.state === "live" || live?.state === "checking" || (live?.state === "sending" && live.version !== null);
+export const isThere = (live: LiveApp | null) => live?.state === "live" || live?.state === "checking" || (live?.state === "sending" && live.version !== null && !live.wiping);
 
 /** What went wrong with one of these presses, in words. */
 export function liveFailure(error: unknown): string {

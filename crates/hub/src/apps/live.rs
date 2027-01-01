@@ -19,7 +19,8 @@
 //! Who may sign in is not decided here: one list, for all apps of the account (`people`).
 //!
 //! Where Laelaps may change who gets in (APP-010, `gate`), a release also says whether the app is for everybody
-//! or for the people on that list (`door`), and counts as live once its address does so.
+//! or for the people on that list (`door`), and counts as live once its address does so. Deleting what an app
+//! saved is a release too, so nothing else of the app goes on meanwhile.
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -181,6 +182,8 @@ struct Release {
     closed: bool,
     /// What it does to who gets in, if anything: `open` to everybody, or `shut` but for the list.
     door: Option<String>,
+    /// For an `off`: whether it deletes what the app saved as well.
+    wipe: bool,
     checks: String,
     words: Option<String>,
     by: Option<String>,
@@ -188,12 +191,12 @@ struct Release {
     at_ms: i64,
 }
 
-/// The newest releases of an app, newest first.
+/// The releases of an app, newest first. All of them: an old one can be why the app stays shut.
 async fn releases(db: &impl Db, app_id: &str) -> Result<Vec<Release>, ApiError> {
     let sql = "SELECT r.number, r.kind, r.version, r.state, r.view_id, r.upload, \
-         r.server_upload, r.sign_in, r.closed, r.door, r.checks, r.words, r.user_id, u.display_name AS by_name, r.created_at_ms \
+         r.server_upload, r.sign_in, r.closed, r.door, r.wipe, r.checks, r.words, r.user_id, u.display_name AS by_name, r.created_at_ms \
          FROM live_releases r LEFT JOIN users u ON u.id = r.user_id \
-         WHERE r.app_id = ? ORDER BY r.number DESC LIMIT 100";
+         WHERE r.app_id = ? ORDER BY r.number DESC";
     let rows = db.query(sql, &[app_id.into()]).await.map_err(failed)?;
     let one = |row: &Row| {
         Ok(Release {
@@ -207,6 +210,7 @@ async fn releases(db: &impl Db, app_id: &str) -> Result<Vec<Release>, ApiError> 
             sign_in: opt_text(row, "sign_in")?,
             closed: int(row, "closed")? != 0,
             door: opt_text(row, "door")?,
+            wipe: int(row, "wipe")? != 0,
             checks: text(row, "checks")?,
             words: opt_text(row, "words")?,
             by: opt_text(row, "by_name")?,
@@ -228,6 +232,19 @@ fn done(all: &[Release]) -> impl Iterator<Item = &Release> {
 /// on each version that goes live is for those who sign in, also one of files alone.
 fn keeps(all: &[Release]) -> bool {
     done(all).any(|one| one.sign_in.is_some())
+}
+
+/// Whether the version that is there is known to be for those who sign in alone. One of files that everybody
+/// could open isn't shut before its address was seen to be.
+fn is_closed(all: &[Release]) -> bool {
+    let mut of = done(all);
+    let Some(now) = of.next() else {
+        return false;
+    };
+    // What was there when its address was last seen, or said it was for everybody.
+    let before = of.find(|one| one.state == "live" || !one.closed);
+    let was_open = before.is_some_and(|one| one.kind != "off" && !one.closed);
+    now.closed && !(now.state == "checking" && now.sign_in.is_none() && was_open)
 }
 
 /// Until when the address counts as new: from the first change that put something on it, an update
@@ -279,9 +296,11 @@ fn app_json(app: &App, all: &[Release], now_ms: i64) -> Value {
         "at_ms": now.map(|now| now.at_ms),
         "new_address": state == "checking" && now_ms < new_until,
         "late": state == "checking" && now.is_some_and(late),
-        "closed": now.is_some_and(|now| now.closed),
+        "closed": is_closed(all),
+        "closing": now.is_some_and(|now| now.closed) && !is_closed(all),
         "server": keeps(all),
         "kept": kept(all),
+        "wiping": newest.is_some_and(|one| one.wipe && one.state == "sending"),
         "undo": before(all).map(brief),
         "failed": newest.and_then(|one| one.words.clone()),
     })
@@ -318,6 +337,7 @@ async fn end(
     one.words = words;
     let action = match one.kind.as_str() {
         "undo" => "app.live_undo",
+        "off" if one.wipe => "app.live_wipe",
         "off" => "app.live_off",
         _ => "app.live",
     };
@@ -332,6 +352,19 @@ async fn end(
         detail: json!({ "release": one.number, "ok": state != "failed" }),
     };
     audit::record(db, &event).await?;
+    // The yes of two people was to this once. To open the app again takes them anew.
+    if state != "failed"
+        && one.kind == "ship"
+        && let Some(view_id) = &one.view_id
+    {
+        let sql = "DELETE FROM live_asks WHERE org_id = ? AND place = ? AND view_id = ?";
+        let of = [
+            org_id.into(),
+            app.place.as_str().into(),
+            view_id.as_str().into(),
+        ];
+        db.execute(sql, &of).await.map_err(failed)?;
+    }
     Ok(true)
 }
 
@@ -396,10 +429,10 @@ async fn begin(
     let newest = all.first().map_or(0, |one| one.number);
     let sql = "INSERT INTO live_releases \
          (app_id, number, kind, version, state, view_id, upload, checks, user_id, created_at_ms, \
-          server_upload, sign_in, closed, door) \
+          server_upload, sign_in, closed, door, wipe) \
          SELECT ?1, COALESCE(MAX(number), 0) + 1, ?2, \
            CASE WHEN ?3 > 0 THEN ?3 ELSE COALESCE(MAX(CASE WHEN state <> 'failed' THEN version END), 0) + 1 END, \
-           'sending', ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13 FROM live_releases WHERE app_id = ?1 \
+           'sending', ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14 FROM live_releases WHERE app_id = ?1 \
          HAVING COALESCE(MAX(number), 0) = ?9 \
            AND NOT EXISTS (SELECT 1 FROM live_releases WHERE app_id = ?1 AND state = 'sending')";
     let params = [
@@ -416,6 +449,7 @@ async fn begin(
         Param::opt(new.sign_in.as_deref()),
         i64::from(new.closed).into(),
         Param::opt(new.door.as_deref()),
+        i64::from(new.wipe).into(),
     ];
     let begun = db.execute(sql, &params).await.map_err(failed)?;
     let now = releases(db, &app.id).await?.into_iter().next();
@@ -441,15 +475,38 @@ async fn settle<H: Host>(
     let Some(one) = all.first_mut().filter(|one| one.state == "sending") else {
         return Ok(());
     };
+    if one.wipe {
+        // By one look at a time: a second one could get there when the app has a new server.
+        let sql = "UPDATE live_releases SET created_at_ms = ? \
+             WHERE app_id = ? AND number = ? AND state = 'sending' AND created_at_ms = ?";
+        let of = [
+            now_ms.into(),
+            app.id.as_str().into(),
+            one.number.into(),
+            one.at_ms.into(),
+        ];
+        if now_ms - one.at_ms > CUT_OFF_MS && db.execute(sql, &of).await.map_err(failed)? > 0 {
+            erase(db, account, (org_id, app), one).await?;
+            if one.state == "live" {
+                for gone in all.iter_mut().filter(|one| one.sign_in.is_some()) {
+                    (gone.upload, gone.server_upload) = (None, None);
+                }
+            }
+        }
+        return Ok(());
+    }
     match there(account, app, one).await {
         Some(true) => {
+            if !still_sending(db, app, one.number).await? {
+                return Ok(());
+            }
             let to = match shut_door(account, app, one).await {
                 Ok(()) => Ok(arrived(one)),
                 Err(Refusal::Silent) => return Ok(()),
                 Err(refusal) => Err(refusal.to_string()),
             };
             if to.is_ok() {
-                open_door(account, app, one).await;
+                open_door(db, account, app, one).await?;
             }
             end(db, org_id, app, one, to).await?;
         }
@@ -472,8 +529,11 @@ async fn look<H: Host>(
     all: &mut [Release],
     now_ms: i64,
 ) -> Result<(), ApiError> {
-    // One of files alone that asked for a sign-in may have been opened to everybody since.
-    let opened = |one: &Release| one.state == "live" && one.closed && one.sign_in.is_none();
+    // One of files alone that asked for a sign-in may have been opened to everybody since, and a change that
+    // went wrong may have shut it on its way.
+    let tried = all.first().is_some_and(|one| one.words.is_some());
+    let opened =
+        |one: &Release| one.state == "live" && one.sign_in.is_none() && (one.closed || tried);
     let number = done(all).next().filter(|one| one.kind != "off");
     let number = number.filter(|one| one.state == "checking" || opened(one));
     let Some(number) = number.map(|one| one.number) else {
@@ -553,7 +613,7 @@ async fn state<H: Host>(
         if !asked.is_null() {
             now["asked"] = asked["asked"].take();
         }
-        now["wipe"] = wipe_asked(db, app, now_ms).await?;
+        now["wipe"] = wipe_asked(db, app, &all, now_ms).await?;
     }
     Ok(now)
 }
@@ -808,12 +868,15 @@ pub async fn ship<H: Host>(
         }
     }
     let known = app_at(db, org_id, &view.place).await?;
-    let before = match &known {
-        Some(app) => releases(db, &app.id).await?,
-        None => Vec::new(),
-    };
-    let was_live = done(&before).next().is_some();
-    let kept_before = keeps(&before);
+    // Everything below is held against this, and `begin` refuses when anything came since.
+    let mut all = Vec::new();
+    if let Some(app) = &known {
+        all = releases(db, &app.id).await?;
+        settle(db, account, (org_id, app), &mut all, now_ms).await?;
+    }
+    still(&all, yes.instead_of)?;
+    let was_live = done(&all).next().is_some();
+    let kept_before = keeps(&all);
     let closed = served || kept_before;
     if closed && !yes.signed_in {
         return Err(ApiError::invalid_request(
@@ -829,17 +892,14 @@ pub async fn ship<H: Host>(
     }
     let shuts = closed || !yes.public;
     // Files that were for the list alone become public like an app that was never live.
-    let opens = !shuts && done(&before).next().is_none_or(|now| managed && now.closed);
-    if !was_live {
-        still(&[], yes.instead_of)?;
-    }
+    let opens = !shuts && done(&all).next().is_none_or(|now| managed && now.closed);
     let mut sign_in = None;
     if shuts {
         let asked = asks(account).await?;
         if let Some(app) = &known
             && !managed
         {
-            shut(account, app, &before, &asked).await?;
+            shut(account, app, &all, &asked).await?;
         }
         sign_in = closed.then_some(asked);
     }
@@ -855,9 +915,6 @@ pub async fn ship<H: Host>(
             place_app(db, account, org_id, named, None, now_ms).await?
         }
     };
-    let mut all = releases(db, &app.id).await?;
-    settle(db, account, (org_id, &app), &mut all, now_ms).await?;
-    still(&all, yes.instead_of)?;
     let sign_in_text = sign_in.as_ref().map(SignIn::to_json);
     let now_there = done(&all).next().filter(|now| now.kind != "off");
     // The same version again makes sense when the sign-in was set up anew meanwhile.
@@ -890,7 +947,13 @@ pub async fn ship<H: Host>(
         upload: None,
         server_upload: None,
         closed: shuts,
-        door: managed.then(|| if shuts { "shut" } else { "open" }.to_owned()),
+        // An update of one that is open leaves the door alone: only what two people said yes to opens it.
+        door: match (managed, shuts) {
+            (true, true) => Some("shut".to_owned()),
+            (true, false) if opens => Some("open".to_owned()),
+            _ => None,
+        },
+        wipe: false,
         sign_in: sign_in_text,
         checks: Value::from(checks_of(&view.files)).to_string(),
         words: None,
@@ -933,7 +996,7 @@ pub async fn ship<H: Host>(
             one.server_upload = server;
             turn(db, account, (org_id, &app), &mut one).await?;
             // An update of files alone leaves the ask for the first version that keeps things.
-            if one.state != "failed" && (served || !was_live) {
+            if one.state != "failed" && (opens || served || !was_live) {
                 forget_ask(db, org_id, &view.place).await?;
             }
         }
@@ -948,12 +1011,22 @@ pub async fn ship<H: Host>(
 /// Who wants what the app saved deleted, `{by, at_ms}`, or `null`. It waits for a second person's yes so long.
 const WIPE_ASK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
-async fn wipe_asked(db: &impl Db, app: &App, now_ms: i64) -> Result<Value, ApiError> {
+async fn wipe_asked(
+    db: &impl Db,
+    app: &App,
+    all: &[Release],
+    now_ms: i64,
+) -> Result<Value, ApiError> {
+    // An ask from before it was last there says nothing about what was saved since.
+    let Some(off) = done(all).next().filter(|now| now.kind == "off") else {
+        return Ok(Value::Null);
+    };
+    let from = off.at_ms.max(now_ms - WIPE_ASK_MS);
     let sql = "SELECT a.wipe_user_id, a.wipe_at_ms, u.display_name AS by_name FROM live_apps a \
          JOIN members m ON m.org_id = a.org_id AND m.user_id = a.wipe_user_id \
            AND m.role IN ('owner', 'admin') \
-         JOIN users u ON u.id = a.wipe_user_id WHERE a.id = ? AND a.wipe_at_ms > ?";
-    let of = [app.id.as_str().into(), (now_ms - WIPE_ASK_MS).into()];
+         JOIN users u ON u.id = a.wipe_user_id WHERE a.id = ? AND a.wipe_at_ms >= ?";
+    let of = [app.id.as_str().into(), from.into()];
     let rows = db.query(sql, &of).await.map_err(failed)?;
     Ok(rows.first().map_or(Value::Null, |row| {
         json!({ "by": { "id": row["wipe_user_id"], "name": row["by_name"] }, "at_ms": row["wipe_at_ms"] })
@@ -992,17 +1065,17 @@ pub async fn wipe<H: Host>(
     if !kept(&all) {
         return Err(conflict("nothing_kept", "this app has nothing saved"));
     }
-    let off = done(&all).next().is_some_and(|now| now.kind == "off");
-    if !off || all.first().is_some_and(|one| one.state == "sending") {
+    let off = done(&all).next().filter(|now| now.kind == "off");
+    let Some(off) = off.filter(|_| all[0].state != "sending") else {
         return Err(conflict(
             "still_live",
             "take the app off the internet first, then delete what it saved",
         ));
-    }
+    };
     let sql = "SELECT COUNT(*) AS n FROM members WHERE org_id = ? AND role IN ('owner', 'admin')";
     let rows = db.query(sql, &[org_id.into()]).await.map_err(failed)?;
     let people = rows.first().map_or(Ok(0), |row| int(row, "n"));
-    let asked = wipe_asked(db, &app, now_ms).await?;
+    let asked = wipe_asked(db, &app, &all, now_ms).await?;
     let second = asked["by"]["id"]
         .as_str()
         .is_some_and(|by| by != caller.user_id);
@@ -1019,19 +1092,47 @@ pub async fn wipe<H: Host>(
         audit::record(db, &event).await?;
         return state(db, account, (org_id, &app), now_ms).await;
     }
-    let event = Event::by(caller, "app.live_wipe", "live_app", app_id, "", json!({}));
-    audit::record(db, &event).await?;
-    account
-        .wipe(&app.name)
-        .await
-        .map_err(|error| refused(&error))?;
+    let new = Release {
+        at_ms: now_ms,
+        door: None,
+        wipe: true,
+        ..off.clone()
+    };
+    let mut one = begin(db, caller, &app, &all, new).await?;
+    erase(db, account, (org_id, &app), &mut one).await?;
+    state(db, account, (org_id, &app), now_ms).await
+}
+
+/// Deletes what the app saved, for the release that is to. Without an answer it stays on its way, and a later
+/// look does it again: what is gone already is no fault.
+async fn erase<H: Host>(
+    db: &impl Db,
+    account: &Account<H>,
+    (org_id, app): (&str, &App),
+    one: &mut Release,
+) -> Result<(), ApiError> {
+    if !still_sending(db, app, one.number).await? {
+        return Ok(());
+    }
+    let why = match account.is_open(&app.name).await {
+        Ok(false) | Err(Refusal::Gone) => match account.wipe(&app.name).await {
+            Ok(()) => None,
+            Err(Refusal::Silent) => return Ok(()),
+            Err(refusal) => Some(refusal.to_string()),
+        },
+        Ok(true) => Some("It is on the internet still, so nothing was deleted.".to_owned()),
+        Err(refusal) => Some(refusal.to_string()),
+    };
+    if let Some(why) = why {
+        return end(db, org_id, app, one, Err(why)).await.map(drop);
+    }
     // Nothing of them can be put back: their server is gone, and the front asks it.
     let sql = "UPDATE live_releases SET upload = NULL, server_upload = NULL \
-         WHERE app_id = ? AND sign_in IS NOT NULL";
-    let of = [app.id.as_str().into()];
+         WHERE app_id = ? AND sign_in IS NOT NULL AND number <= ?";
+    let of = [app.id.as_str().into(), one.number.into()];
     db.execute(sql, &of).await.map_err(failed)?;
-    ask_wipe(db, &app, None).await?;
-    state(db, account, (org_id, &app), now_ms).await
+    ask_wipe(db, app, None).await?;
+    end(db, org_id, app, one, Ok("live")).await.map(drop)
 }
 
 /// Changes who gets in and nothing else: the version that is live goes live again with its other door.
@@ -1054,9 +1155,6 @@ async fn turn_door<H: Host>(
     };
     let mut one = begin(db, caller, app, all, new).await?;
     turn(db, account, (org_id, app), &mut one).await?;
-    if one.state != "failed" && !shuts {
-        forget_ask(db, org_id, &app.place).await?;
-    }
     state(db, account, (org_id, app), now_ms).await
 }
 
@@ -1091,7 +1189,8 @@ pub async fn door<H: Host>(
             "this app keeps what people save, so it is only for the people on the list",
         ));
     }
-    if now.closed != everyone {
+    // One that wasn't seen shut yet can be shut once more.
+    if now.closed != everyone && (everyone || now.state == "live") {
         return state(db, account, (org_id, &app), now_ms).await;
     }
     if everyone {
@@ -1171,21 +1270,36 @@ async fn shut_door<H: Host>(account: &Account<H>, app: &App, one: &Release) -> R
 
 /// Lets everybody in, where the release is to. Its files are there by then, so when that can't be done the app
 /// is live for the people on the list, and says so.
-async fn open_door<H: Host>(account: &Account<H>, app: &App, one: &mut Release) {
-    if one.door.as_deref() != Some("open") {
-        return;
+async fn open_door<H: Host>(
+    db: &impl Db,
+    account: &Account<H>,
+    app: &App,
+    one: &mut Release,
+) -> Result<(), ApiError> {
+    if one.door.as_deref() != Some("open") || !still_sending(db, app, one.number).await? {
+        return Ok(());
     }
-    let Err(refusal) = account.for_all(&app.name, &app.title, true).await else {
-        return;
+    let opened = account.for_all(&app.name, &app.title, true).await;
+    // It took so long that it counted as cut off, and somebody shut the app since.
+    let all = releases(db, &app.id).await?;
+    let newest = all.iter().find(|other| other.state != "failed");
+    if newest.is_some_and(|other| other.number != one.number && other.closed) {
+        // Should this fail, the next look sees the app open and says so.
+        let _ = account.for_all(&app.name, &app.title, false).await;
+        return Ok(());
+    }
+    let Err(refusal) = opened else {
+        return Ok(());
     };
     if account.is_for_all(&app.name).await == Ok(true) {
-        return;
+        return Ok(());
     }
     one.door = None;
     one.closed = true;
     one.words = Some(format!(
         "It is live, but only for the people on the list: it couldn't be opened to everyone. {refusal}"
     ));
+    Ok(())
 }
 
 /// Does what is public of a release, and ends it once it is known how it went.
@@ -1244,7 +1358,7 @@ async fn turn<H: Host>(
         },
     };
     if to.is_ok() {
-        open_door(account, app, one).await;
+        open_door(db, account, app, one).await?;
     }
     end(db, org_id, app, one, to).await.map(drop)
 }
@@ -1321,6 +1435,7 @@ pub async fn undo<H: Host>(
         at_ms: now_ms,
         closed: back.sign_in.is_some() || done(&all).next().is_some_and(|now| now.closed),
         door: None,
+        wipe: false,
         ..back.clone()
     };
     let mut one = begin(db, caller, &app, &all, new).await?;
@@ -1355,6 +1470,7 @@ pub async fn off<H: Host>(
         kind: "off".to_owned(),
         at_ms: now_ms,
         door: None,
+        wipe: false,
         ..last.clone()
     };
     let mut one = begin(db, caller, &app, &all, new).await?;

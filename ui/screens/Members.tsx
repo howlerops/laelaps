@@ -364,7 +364,7 @@ export function Members() {
               </Each>
             </View>
             <Meta testID="apps-people-line" class="px-4">{standing()}</Meta>
-            <If when={!!people()!.words || !people()!.managed}>
+            <If when={admin && (!!people()!.words || !people()!.managed)}>
               <View class="flex-row px-4">
                 <Button testID="apps-people-again" size="sm" label="Try again" disabled={busy()} onPress={() => void lookPeople(true)} />
               </View>

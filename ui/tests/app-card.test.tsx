@@ -242,6 +242,14 @@ test("who can open an app is theirs to say, the first time and later", async () 
       ["/v1/live/app_1/door", { everyone: false, instead_of: 1 }],
     ]);
   }
+  // Until it was seen closed it isn't said to be, and it can be pressed once more.
+  const closing = await start({ choose: true, live: live({ state: "checking", closed: false, closing: true }) });
+  await closing.app.waitFor("text:Closing it. Until Laelaps has seen it closed, anyone with the address may still get in.");
+  await tell(closing.app, "live-app-door");
+  closing.hub.next = { body: live({ closed: true }) };
+  await closing.app.press("id:live-app-yes");
+  await closing.app.waitFor("text:Live, put there just now by Ada. Only people on the sign-in list can open it.");
+  expect(said(closing.app)).toEqual([["/v1/live/app_1/door", { everyone: false, instead_of: 1 }]]);
   // An update leaves that as it is, and an app that keeps things has no such choice.
   const two = await start({ choose: true, apps: [view(2), view(1)], live: live({ closed: true }) });
   await tell(two.app, "live-app-ship");
@@ -274,7 +282,7 @@ test("what an app saved can be deleted in Settings, off the internet, after a qu
   const network = {
     [`GET ${HUB}/v1/live`]: () => ({ body: { apps: [app_1] } }),
     [`POST ${HUB}/v1/live/app_1/wipe`]: () => {
-      app_1 = app_1.wipe ? live({ state: "off", kept: false }) : live({ state: "off", kept: true, wipe: { by: { id: "u2", name: "Kim" }, at_ms: Date.now() } });
+      app_1 = app_1.wipe ? live({ state: "sending", kept: true, wiping: true }) : live({ state: "off", kept: true, wipe: { by: { id: "u2", name: "Kim" }, at_ms: Date.now() } });
       return { body: app_1 };
     },
   };
@@ -291,6 +299,7 @@ test("what an app saved can be deleted in Settings, off the internet, after a qu
   await app.waitFor("text:Kim wants to delete what people saved, just now. It takes your yes too.");
   await app.press("id:live-app_1-wipe");
   await app.press("id:live-app_1-yes");
-  await app.waitUntil(() => !app.shows("id:settings-live-apps"));
+  await app.waitFor("text:Off the internet. Deleting what people saved…");
+  for (const button of ["open", "off", "wipe"]) expect(app.shows(`id:live-app_1-${button}`)).toBe(false);
   expect(said(app)).toEqual([["/v1/live/app_1/wipe", { yes: true }], ["/v1/live/app_1/wipe", { yes: true }]]);
 });

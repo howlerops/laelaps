@@ -14,14 +14,6 @@ use super::cloudflare::{Account, Body, Host, Refusal, server_of};
 /// The most pages of rules that are read. An account of apps alone has a rule or two each.
 const PAGES: usize = 20;
 
-/// What a list was changed to, and what is left to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Listed {
-    /// The guard of all apps, whose sign-ins are to be ended when somebody was taken off.
-    pub guard: String,
-    pub changed: bool,
-}
-
 /// The list as Cloudflare has it.
 pub struct Guard {
     id: String,
@@ -40,15 +32,46 @@ fn guards<'a>(rule: &'a Value, kind: &'a str) -> impl Iterator<Item = &'a Value>
     all.filter(move |one| one["type"] == kind)
 }
 
-fn lets_everybody_in(rule: &Value) -> bool {
-    let everybody = |policy: &Value| {
-        policy["decision"] == "bypass"
-            && policy["include"]
-                .as_array()
-                .is_some_and(|all| all.iter().any(|one| one["everyone"].is_object()))
+/// How the name of a rule ends that is ours to make and take away, also when a person made it by the steps in
+/// docs/ops/hub.md.
+const OPEN: &str = ", open to everyone";
+
+/// Whether the rule is one of those: for one Worker alone, and with nothing in it but that everybody gets in.
+fn is_ours(rule: &Value) -> bool {
+    let none = |value: &Value| value.as_array().is_none_or(Vec::is_empty);
+    let named = rule["name"]
+        .as_str()
+        .is_some_and(|name| name.ends_with(OPEN));
+    let alone = rule["destinations"].as_array().map(Vec::len) == Some(1);
+    let Some([policy]) = rule["policies"].as_array().map(Vec::as_slice) else {
+        return false;
     };
-    let policies = rule["policies"].as_array();
-    policies.is_some_and(|all| !all.is_empty() && all.iter().all(everybody))
+    let everybody = matches!(policy["include"].as_array().map(Vec::as_slice),
+        Some([one]) if one["everyone"].is_object());
+    named
+        && alone
+        && policy["decision"] == "bypass"
+        && everybody
+        && none(&policy["exclude"])
+        && none(&policy["require"])
+}
+
+/// Whether the rule is for addresses, and `host` is or may be one of them.
+fn may_be_for(rule: &Value, host: &str) -> bool {
+    let of = |uri: &str| {
+        let uri = uri.split_once("://").map_or(uri, |(_, rest)| rest);
+        let uri = uri.split('/').next().unwrap_or_default().to_lowercase();
+        match (uri.find('*'), uri.rfind('*')) {
+            (Some(first), Some(last)) => {
+                host.starts_with(&uri[..first]) && host.ends_with(&uri[last + 1..])
+            }
+            _ => uri == host,
+        }
+    };
+    let uris = guards(rule, "public").map(|one| &one["uri"]);
+    let older = rule["self_hosted_domains"].as_array().into_iter().flatten();
+    let all = uris.chain(older).chain([&rule["domain"]]);
+    all.filter_map(Value::as_str).any(of)
 }
 
 fn addresses(policy: &Value) -> Vec<String> {
@@ -70,8 +93,18 @@ impl Guard {
 
     /// Whether it lets in anybody but by their address.
     fn others(&self) -> bool {
-        let all = self.now["include"].as_array();
-        all.is_some_and(|all| all.iter().any(|one| one["email"]["email"].is_null()))
+        let mut all = self.now["include"].as_array().into_iter().flatten();
+        all.any(|one| one["email"]["email"].is_null())
+    }
+
+    /// Whether it is another list than `people`, who are sorted.
+    pub fn differs(&self, people: &[String]) -> bool {
+        self.listed() != people || self.others()
+    }
+
+    /// Whether somebody it lets in isn't one of `people`.
+    pub fn loses(&self, people: &[String]) -> bool {
+        self.others() || self.listed().iter().any(|one| !people.contains(one))
     }
 }
 
@@ -130,16 +163,13 @@ impl<H: Host> Account<H> {
     }
 
     /// Makes `people` the list: nobody else gets in. Never an empty one, which Cloudflare has no rule for.
-    pub async fn admit(&self, guard: &Guard, people: &[String]) -> Result<Listed, Refusal> {
-        let listed = |changed| Listed {
-            guard: guard.id.clone(),
-            changed,
-        };
+    /// Answers whether it was another one.
+    pub async fn admit(&self, guard: &Guard, people: &[String]) -> Result<bool, Refusal> {
         if people.is_empty() {
             return Err(said("nobody here has an address"));
         }
-        if guard.listed() == people && !guard.others() {
-            return Ok(listed(false));
+        if !guard.differs(people) {
+            return Ok(false);
         }
         // The call takes the place of the whole policy, so the rest of it is sent as it was.
         let mut new = guard.now.clone();
@@ -164,43 +194,45 @@ impl<H: Host> Account<H> {
         if addresses(&after) != people {
             return Err(Refusal::Silent);
         }
-        Ok(listed(true))
+        Ok(true)
     }
 
     /// Ends every sign-in that was given for the apps. Whoever is on the list signs in again.
-    pub async fn sign_out_all(&self, guard: &str) -> Result<(), Refusal> {
-        let path = format!("/apps/{guard}/revoke_tokens");
+    pub async fn sign_out_all(&self, guard: &Guard) -> Result<(), Refusal> {
+        let path = format!("/apps/{}/revoke_tokens", guard.id);
         let body = Body::Json(json!({}));
         self.access("POST", &path, body).await.map(drop)
     }
 
-    /// Cloudflare's id of the app's Worker, and the rules that are for it alone.
+    /// Cloudflare's id of the app's Worker, and our rules for it. Any other rule for the app was set by hand, and
+    /// what it does is not for us to say, so then nothing is changed.
     async fn own_rules(&self, name: &str) -> Result<(String, Vec<Value>), Refusal> {
         let found = self.own("GET", "/scripts", Body::None).await?;
         let mut all = found.as_array().into_iter().flatten();
         let worker = all.find(|script| script["id"] == name);
         let worker = worker.and_then(|script| script["tag"].as_str());
         let worker = worker.ok_or(Refusal::Gone)?.to_owned();
+        let address = self.address_of(name).await?;
+        let host = address.split("://").last().unwrap_or_default();
         let mut rules = self.rules().await?;
-        rules.retain(|rule| guards(rule, "worker").any(|one| one["worker_id"] == *worker));
+        rules.retain(|rule| {
+            guards(rule, "worker").any(|one| one["worker_id"] == *worker) || may_be_for(rule, host)
+        });
+        if !rules.iter().all(is_ours) {
+            return Err(said("a rule for this app was set up there by hand"));
+        }
         Ok((worker, rules))
     }
 
-    /// Whether a rule lets everybody into the app called `name`.
+    /// Whether everybody is let into the app called `name`.
     pub async fn is_for_all(&self, name: &str) -> Result<bool, Refusal> {
         let (_, rules) = self.own_rules(name).await?;
-        Ok(rules.iter().any(lets_everybody_in))
+        Ok(!rules.is_empty())
     }
 
     /// Lets everybody into the app called `name`, or only the people on the list.
     pub async fn for_all(&self, name: &str, title: &str, all: bool) -> Result<(), Refusal> {
         let (worker, rules) = self.own_rules(name).await?;
-        let alone = |rule: &Value| {
-            lets_everybody_in(rule) && rule["destinations"].as_array().map(Vec::len) == Some(1)
-        };
-        if !rules.iter().all(alone) {
-            return Err(said("a rule for this app was set up there by hand"));
-        }
         if !all {
             for rule in &rules {
                 let id = rule["id"].as_str().ok_or(Refusal::Silent)?;
@@ -218,7 +250,7 @@ impl<H: Host> Account<H> {
         let title: String = title.chars().take(60).collect();
         let rule = json!({
             "type": "self_hosted",
-            "name": format!("{title}, open to everyone"),
+            "name": format!("{title}{OPEN}"),
             "destinations": [{ "type": "worker", "worker_id": worker }],
             "app_launcher_visible": false,
             "policies": [{ "name": "Everyone", "decision": "bypass", "include": [{ "everyone": {} }] }],

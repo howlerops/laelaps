@@ -43,7 +43,7 @@ fn login(team: &str, aud: &str) -> String {
 pub(super) struct Script {
     pub(super) versions: Vec<Version>,
     deployed: usize,
-    open: bool,
+    pub(super) open: bool,
     previews: bool,
 }
 
@@ -61,11 +61,11 @@ pub(super) struct Cloud {
     /// What else happens here while the call whose line has these words is on its way.
     pub(super) meanwhile: Option<(&'static str, &'static str)>,
     /// How many looks at a public page still get what was there before.
-    slow: usize,
+    pub(super) slow: usize,
     urls: Vec<String>,
     /// Where the account's sign-in sends a stranger, and the Workers that it lets everybody into.
     sign_in: Option<String>,
-    everyone: Vec<String>,
+    pub(super) everyone: Vec<String>,
     /// The rules about who gets in, where the key may change them, and the one policy that is a list.
     pub(super) rules: Option<Vec<Value>>,
     pub(super) list: Value,

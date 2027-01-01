@@ -102,8 +102,10 @@ export function LiveApp(props: { newest: AppView; live: Live | null; choose?: bo
       const since = waits()!.server ? "since it keeps what people save" : "since anyone could open it";
       return mine() ? `Waiting for the yes of someone else here, ${since}.` : `${waits()!.by.name} wants to put version ${waits()!.number} on the internet, ${ago(waits()!.at_ms)}. It takes your yes too, ${since}.`;
     }
+    if (live?.wiping) return "Deleting what people saved in it…";
     if (live?.state === "sending") return "Putting it on the internet…";
     if (live?.state === "checking" && live.new_address) return `Sent. The address is new, so it takes about two minutes until it opens${live.closed ? "" : " for everyone"}…`;
+    if (live?.closing) return "Closing it. Until Laelaps has seen it closed, anyone with the address may still get in.";
     if (live?.state === "checking" && live.late && live.server && live.closed) return "It was sent, but Cloudflare doesn't ask for its sign-in there yet. Until it does, the app stays shut. Laelaps keeps looking.";
     if (live?.state === "checking") return live.late ? "It was sent, but its page doesn't answer as it should yet. Laelaps keeps looking." : "Sent. Checking that its page opens…";
     if (live?.state === "live") return `Live, put there ${ago(live.at_ms ?? 0)}${live.by ? ` by ${live.by}` : ""}.${live.closed ? ` ${LISTED}` : ""}${isNewest() ? "" : " The version above isn't live yet."}`;
@@ -141,7 +143,7 @@ export function LiveApp(props: { newest: AppView; live: Live | null; choose?: bo
             <If when={!!props.live?.undo && props.live.state !== "sending"}>
               <Button testID="live-app-undo" variant="ghost" size={size()} label={props.live!.state === "off" ? "Put it back" : "Undo"} onPress={() => ask("undo")} />
             </If>
-            <If when={there() && props.choose === true && !props.live!.server && !onWay() && !opening()}>
+            <If when={there() && props.choose === true && !props.live!.server && (!onWay() || props.live!.closing === true) && !opening()}>
               <Button testID="live-app-door" variant="ghost" size={size()} label={props.live!.closed ? "Open to everyone" : "Only the people here"} onPress={() => ask("door")} />
             </If>
             <If when={there() && props.live!.state !== "sending"}>

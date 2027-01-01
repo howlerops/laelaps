@@ -8,7 +8,7 @@ import { Button, isWide, SectionLabel } from "../components";
 import { session } from "../hub";
 import { ago } from "../ideas";
 
-const shown = (app: LiveApp) => isThere(app) || (app.state === "off" && app.kept === true);
+const shown = (app: LiveApp) => isThere(app) || app.wiping === true || (app.state === "off" && app.kept === true);
 
 export function LiveApps() {
   const apps = signal<LiveApp[]>([]);
@@ -53,7 +53,7 @@ export function LiveApps() {
               <View testID={`live-${app().id}`} class="ml-4 gap-2 border-t border-border py-3 pr-4 first:border-t-0">
                 <View class="gap-0.5">
                   <Text class="text-body font-medium text-foreground max-wide:text-input">{app().title}</Text>
-                  <Text class="text-meta text-muted-foreground">{!isThere(app()) ? `Off the internet since ${ago(app().at_ms ?? 0)}. It still has what people saved.` : `${app().url.replace(/^https:\/\//, "")} · ${ago(app().at_ms ?? 0)}${app().by ? ` by ${app().by}` : ""}${app().closed ? " · sign-in needed" : ""}`}</Text>
+                  <Text class="text-meta text-muted-foreground">{app().wiping ? "Off the internet. Deleting what people saved…" : !isThere(app()) ? `Off the internet since ${ago(app().at_ms ?? 0)}. It still has what people saved.` : `${app().url.replace(/^https:\/\//, "")} · ${ago(app().at_ms ?? 0)}${app().by ? ` by ${app().by}` : ""}${app().closed ? " · sign-in needed" : ""}`}</Text>
                   <If when={wipes(app()) && !!app().wipe}>
                     <Text testID={`live-${app().id}-wipe-line`} class="text-row leading-[1.45] text-foreground">
                       {mine(app()) ? "Waiting for the yes of someone else here to delete what people saved." : `${app().wipe!.by.name} wants to delete what people saved, ${ago(app().wipe!.at_ms)}. It takes your yes too.`}

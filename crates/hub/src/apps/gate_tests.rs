@@ -126,7 +126,8 @@ fn the_list_at_cloudflare_follows_the_members() {
     w.sync(T0 + LATER + 1);
     assert_eq!(
         (w.let_in(), w.cloud().ended),
-        (vec!["ann@example.com".to_owned()], 1)
+        // Once more than for him: everybody who got in by hand is out again too.
+        (vec!["ann@example.com".to_owned()], 2)
     );
 }
 
@@ -171,13 +172,15 @@ fn what_did_not_get_to_cloudflare_is_tried_until_it_did() {
 fn nothing_is_written_over_that_is_not_plainly_ours() {
     let w = World::guarded();
     w.bo("bo@example.com");
-    // Nobody has an address: an empty list is never sent.
+    // Nobody has an address: an empty list is never sent, and nobody who was on it stays.
     w.run("UPDATE users SET email = NULL");
     w.run("UPDATE members SET apps_email = NULL");
     w.sync(T0 + 1);
-    assert_eq!(w.let_in(), ["ann@example.com"]);
+    assert_eq!(w.let_in(), ["nobody@laelaps.invalid"]);
     w.run("UPDATE users SET email = 'ann@example.com' WHERE id = 'usr_ann'");
     w.run("UPDATE members SET apps_email = 'bo@example.com' WHERE user_id = 'usr_bo'");
+    w.run("UPDATE apps_gate SET managed = 0, asked_at_ms = 0");
+    w.cloud().list["include"] = json!([{ "email": { "email": "ann@example.com" } }]);
     for policies in [
         json!([]),
         json!([{ "id": "pol_list", "reusable": true }, { "id": "pol_2", "reusable": true }]),
@@ -188,11 +191,69 @@ fn nothing_is_written_over_that_is_not_plainly_ours() {
     }
     // Without the permission it says so, is no fault, and is found out once it is there.
     w.cloud().rules = None;
-    let now = w.people(T0 + 3);
+    w.people(T0 + 3);
+    let unset = json!({ "set_up": true, "managed": false, "in_step": false, "words": null });
+    assert_eq!(w.people(T0 + 4), unset);
+}
+
+#[test]
+fn a_permission_that_was_taken_away_is_said() {
+    let w = World::guarded();
+    w.bo("bo@example.com");
+    w.sync(T0 + 1);
+    // Somebody goes, and Cloudflare refuses: he can still get in there, so nobody may think it is done.
+    w.run("DELETE FROM members WHERE user_id = 'usr_bo'");
+    let rules = w.cloud().rules.take();
+    let now = w.people(T0 + 2);
     assert_eq!(
-        now,
-        json!({ "set_up": true, "managed": false, "in_step": false, "words": null })
+        (&now["managed"], &now["in_step"]),
+        (&json!(true), &json!(false))
     );
+    assert!(now["words"].is_string());
+    w.cloud().rules = rules;
+    assert_eq!(w.people(T0 + 3)["in_step"], true);
+    assert_eq!(w.let_in(), ["ann@example.com"]);
+    // To have Cloudflare asked anew takes an admin.
+    let anew = |role| {
+        let mut who = w.ann.clone();
+        who.role = role;
+        block_on(people::state(
+            &*w.db,
+            Some(&w.account),
+            &who,
+            (true, T0 + 4),
+        ))
+    };
+    assert_eq!(anew(Role::Admin).expect("admin")["in_step"], true);
+    assert_eq!(anew(Role::Member).unwrap_err().status, 403);
+}
+
+#[test]
+fn what_a_try_that_was_cut_off_wrote_is_set_right_at_once() {
+    let w = World::guarded();
+    // It wrote the list, and nobody noted what.
+    w.run("UPDATE apps_gate SET dirty = 1");
+    w.cloud().list["include"] = json!([{ "email": { "email": "gone@example.com" } }]);
+    assert_eq!(w.people(T0 + 1)["in_step"], true);
+    assert_eq!(w.let_in(), ["ann@example.com"]);
+    // Another one began to write meanwhile, so what is there isn't known yet.
+    w.bo("bo@example.com");
+    w.cloud().meanwhile = Some((
+        "PUT access/policies/pol_list",
+        "UPDATE apps_gate SET dirty = dirty + 1",
+    ));
+    assert_eq!(w.people(T0 + 2)["in_step"], false);
+    assert_eq!(w.people(T0 + 3)["in_step"], true);
+    // Somebody was taken off while the sign-ins of others were ended: they are ended once more.
+    w.run("DELETE FROM members WHERE user_id = 'usr_bo'");
+    w.cloud().meanwhile = Some((
+        "POST access/apps/app_all/revoke_tokens",
+        "UPDATE apps_gate SET revoke = revoke + 1",
+    ));
+    let ended = w.cloud().ended;
+    assert_eq!(w.people(T0 + 4)["in_step"], false);
+    assert_eq!(w.people(T0 + 5)["in_step"], true);
+    assert_eq!(w.cloud().ended, ended + 2);
 }
 
 #[test]
@@ -374,4 +435,227 @@ fn what_an_app_saved_goes_only_off_the_internet_and_with_two() {
     let two = w.serve("<p>two", "two");
     let live = w.ship_closed(&two, None, T0 + 9).expect("again");
     assert_eq!((&live["version"], &live["kept"]), (&json!(2), &json!(true)));
+}
+
+#[test]
+fn a_yes_of_two_is_used_up_by_what_it_was_to() {
+    let mut w = World::guarded();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.bo("bo@example.com");
+    w.ship_closed(&one, None, T0).expect("ship");
+    w.later();
+    let live = w.look(&one, T0);
+    w.door(&live, true, T0 + 1).expect("ask");
+    w.ann.user_id = "usr_bo".to_owned();
+    assert_eq!(w.door(&live, true, T0 + 2).expect("yes")["closed"], false);
+    w.door(&live, false, T0 + 3).expect("shut");
+    // What she agreed to was the time before.
+    let live = w.door(&live, true, T0 + 4).expect("ask");
+    assert_eq!(
+        (&live["closed"], &live["asked"]["by"]["id"]),
+        (&json!(true), &json!("usr_bo"))
+    );
+}
+
+#[test]
+fn an_update_opens_nothing_that_was_shut_meanwhile() {
+    let w = World::guarded();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship(&one, None, T0).expect("ship");
+    w.later();
+    assert_eq!(w.look(&one, T0)["closed"], false);
+    // Somebody took the rule away at Cloudflare.
+    w.cloud().rules.as_mut().expect("rules").truncate(1);
+    let two = w.show("ann/bars:dist", "Bars", "two");
+    let live = w.ship(&two, Some(1), T0 + 1).expect("update");
+    assert_eq!(
+        (&live["version"], &live["closed"]),
+        (&json!(2), &json!(true))
+    );
+    assert_eq!(w.cloud().rules.as_ref().expect("rules").len(), 1);
+}
+
+#[test]
+fn a_rule_for_its_address_or_with_more_in_it_was_made_by_hand() {
+    let w = World::guarded();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship_closed(&one, None, T0).expect("ship");
+    w.later();
+    let live = w.look(&one, T0);
+    let all = json!([{ "decision": "bypass", "include": [{ "everyone": {} }] }]);
+    let of_it = json!([{ "type": "worker", "worker_id": "tag-bars" }]);
+    for rule in [
+        json!({ "name": "x", "destinations": [{ "type": "public", "uri": "bars.our-apps.workers.dev" }], "policies": all }),
+        json!({ "name": "x", "destinations": [{ "type": "public", "uri": "*.workers.dev/help" }], "policies": all }),
+        json!({ "name": "x", "self_hosted_domains": ["bars.our-apps.workers.dev"], "policies": all }),
+        json!({ "name": "x", "domain": "BARS.our-apps.workers.dev/", "policies": all }),
+        json!({ "name": "x", "destinations": of_it, "policies": all }),
+        json!({ "name": "Bars, open to everyone", "destinations": [of_it[0], { "type": "worker", "worker_id": "tag-b" }], "policies": all }),
+        json!({ "name": "Bars, open to everyone", "destinations": of_it, "policies": [
+            { "decision": "bypass", "include": [{ "everyone": {} }], "require": [{ "ip": { "ip": "10.0.0.0/8" } }] }] }),
+    ] {
+        assert_eq!(w.look(&one, T0 + 1)["closed"], true);
+        w.cloud().rules.as_mut().expect("rules").push(rule.clone());
+        let said = w.door(&live, true, T0 + 1).expect("said");
+        let why = said["failed"].as_str().expect("why");
+        assert!(why.contains("by hand"), "{rule}: {why}");
+        let last = w.cloud().rules.as_mut().expect("rules").pop();
+        assert_eq!(last, Some(rule));
+    }
+    // One of another address is no matter.
+    let other = json!({ "id": "app_b", "domain": "foobars.our-apps.workers.dev", "policies": all });
+    w.cloud().rules.as_mut().expect("rules").push(other);
+    let live = w.look(&one, T0 + 2);
+    assert_eq!(w.door(&live, true, T0 + 3).expect("open")["closed"], false);
+    // And one made by the steps we give is ours to take away.
+    w.cloud().rules.as_mut().expect("rules")[2]["name"] = "My bars, open to everyone".into();
+    let live = w.look(&one, T0 + 4);
+    assert_eq!(w.door(&live, false, T0 + 5).expect("shut")["closed"], true);
+}
+
+#[test]
+fn an_app_is_said_to_be_shut_once_it_was_seen() {
+    let w = World::guarded();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship(&one, None, T0).expect("ship");
+    w.later();
+    let live = w.look(&one, T0);
+    // Cloudflare's machines take a moment: strangers still get the page.
+    w.cloud().everyone.push("bars".to_owned());
+    let live = w.door(&live, false, T0 + 1).expect("shut");
+    assert_eq!(
+        (&live["state"], &live["closed"], &live["closing"]),
+        (&json!("checking"), &json!(false), &json!(true))
+    );
+    // It can be pressed once more meanwhile.
+    let live = w.door(&live, false, T0 + 2).expect("again");
+    assert_eq!(live["closing"], true);
+    w.cloud().everyone.clear();
+    let live = w.look(&one, T0 + 3);
+    assert_eq!(
+        (&live["state"], &live["closed"], &live["closing"]),
+        (&json!("live"), &json!(true), &json!(false))
+    );
+}
+
+#[test]
+fn a_change_that_failed_on_the_way_says_who_gets_in_now() {
+    let w = World::guarded();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship(&one, None, T0).expect("ship");
+    w.later();
+    w.look(&one, T0);
+    // The rule was gone already when the new version was refused.
+    let two = w.serve("<p>two", "two");
+    w.cloud().fault = Some(("POST scripts/bars/deployments", Some(400)));
+    let live = w.ship_closed(&two, Some(1), T0 + 1).expect("said");
+    assert!(live["failed"].is_string());
+    assert_eq!(
+        (&live["version"], &live["closed"]),
+        (&json!(1), &json!(true))
+    );
+}
+
+#[test]
+fn one_that_opens_late_shuts_again_what_was_shut_since() {
+    let w = World::guarded();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship_closed(&one, None, T0).expect("ship");
+    w.later();
+    let live = w.look(&one, T0);
+    // While the call is on its way it counts as cut off, and somebody put a version there for the list alone.
+    w.cloud().meanwhile = Some((
+        "POST access/apps",
+        "INSERT INTO live_releases (app_id, number, kind, version, state, upload, closed, door, checks, created_at_ms) \
+         SELECT id, 3, 'ship', 2, 'live', 'v0', 1, 'shut', '[{\"path\":\"\"}]', 0 FROM live_apps",
+    ));
+    let live = w.door(&live, true, T0 + 1).expect("late");
+    assert_eq!(live["closed"], true);
+    assert_eq!(w.cloud().rules.as_ref().expect("rules").len(), 1);
+}
+
+#[test]
+fn an_ask_to_delete_says_nothing_about_what_is_saved_later() {
+    let mut w = World::guarded();
+    w.bo("bo@example.com");
+    w.ann.user_id = "usr_bo".to_owned();
+    let one = w.serve("<p>one", "one");
+    w.ship_closed(&one, None, T0).expect("ask");
+    w.ann.user_id = "usr_ann".to_owned();
+    let live = w.ship_closed(&one, None, T0).expect("ship");
+    let live = w.off(&live, T0 + 1).expect("off");
+    let live = w.wipe(&live, true, T0 + 2).expect("ask");
+    assert_eq!(live["wipe"]["by"]["id"], "usr_ann");
+    // It was there again since, and people saved more.
+    let live = w.undo(&live, 1, T0 + 3).expect("back");
+    assert_eq!(live["wipe"], Value::Null);
+    let live = w.off(&live, T0 + 4).expect("off");
+    w.ann.user_id = "usr_bo".to_owned();
+    let live = w.wipe(&live, true, T0 + 5).expect("ask");
+    assert_eq!(live["wipe"]["by"]["id"], "usr_bo");
+    assert!(w.cloud().scripts.contains_key("laelaps-server-bars"));
+}
+
+#[test]
+fn nothing_else_goes_on_while_what_was_saved_is_deleted() {
+    const MINUTES: i64 = 6 * 60 * 1000;
+    let w = World::guarded();
+    let one = w.serve("<p>one", "one");
+    let live = w.ship_closed(&one, None, T0).expect("ship");
+    let live = w.off(&live, T0 + 1).expect("off");
+    // No answer: it may still be on its way.
+    w.cloud().fault = Some(("DELETE scripts/laelaps-server-bars", Some(500)));
+    let live = w.wipe(&live, true, T0 + 2).expect("sent");
+    assert_eq!(
+        (&live["state"], &live["wiping"]),
+        (&json!("sending"), &json!(true))
+    );
+    assert_eq!(w.undo(&live, 1, T0 + 3).unwrap_err().code, "busy");
+    assert_eq!(w.ship_closed(&one, None, T0 + 4).unwrap_err().code, "busy");
+    assert_eq!(w.look(&one, T0 + 5)["wiping"], true);
+    assert!(w.cloud().scripts.contains_key("laelaps-server-bars"));
+    // A later look finishes it.
+    let live = w.look(&one, T0 + MINUTES);
+    assert_eq!(
+        (
+            &live["state"],
+            &live["kept"],
+            &live["undo"],
+            &live["wiping"]
+        ),
+        (&json!("off"), &json!(false), &Value::Null, &json!(false))
+    );
+    assert!(!w.cloud().scripts.contains_key("laelaps-server-bars"));
+    // One that answers isn't deleted, whatever is known here.
+    let two = w.serve("<p>two", "two");
+    let live = w.ship_closed(&two, None, T0 + MINUTES + 1).expect("again");
+    let live = w.off(&live, T0 + MINUTES + 2).expect("off");
+    w.cloud().scripts.get_mut("bars").expect("bars").open = true;
+    let live = w.wipe(&live, true, T0 + MINUTES + 3).expect("said");
+    assert!(
+        live["failed"]
+            .as_str()
+            .expect("why")
+            .contains("nothing was deleted")
+    );
+    assert!(w.cloud().scripts.contains_key("laelaps-server-bars"));
+}
+
+#[test]
+fn an_app_with_many_changes_still_knows_that_it_keeps_things() {
+    let w = World::guarded();
+    let one = w.serve("<p>one", "one");
+    w.ship_closed(&one, None, T0).expect("ship");
+    w.later();
+    w.run(
+        "WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 150) \
+         INSERT INTO live_releases (app_id, number, kind, version, state, upload, closed, created_at_ms) \
+         SELECT live_apps.id, i, 'ship', i, 'live', 'v0', 1, 0 FROM n, live_apps",
+    );
+    let live = w.look(&one, T0);
+    assert_eq!(
+        (&live["server"], &live["kept"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(w.door(&live, true, T0 + 1).unwrap_err().code, "keeps");
 }
