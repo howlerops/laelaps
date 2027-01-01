@@ -556,3 +556,126 @@ fn the_launch_thread_is_read_from_the_env_when_it_is_an_id() {
     assert_eq!(launch_thread_from_env(env("not an id")), None);
     assert_eq!(launch_thread_from_env(|_: &str| None), None);
 }
+
+/// Runs git in `dir`; its output.
+fn sh_git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// A GitHub with one commit on `main`, and a workspace started ahead of its task from it (M7-020):
+/// its clone waits on a branch named after nothing.
+fn started_early(tmp: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let (origin, root) = (tmp.join("origin"), tmp.join("workspace"));
+    std::fs::create_dir_all(&origin).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    sh_git(&origin, &["init", "-q", "-b", "main"]);
+    std::fs::write(origin.join("a.txt"), "one").unwrap();
+    sh_git(&origin, &["add", "."]);
+    sh_git(&origin, &["commit", "-qm", "one"]);
+    sh_git(tmp, &["clone", "-q", "origin", "workspace/api"]);
+    sh_git(
+        &root.join("api"),
+        &["checkout", "-q", "-B", "sm/early-ws-1"],
+    );
+    (origin, root)
+}
+
+fn early_entry() -> RepoPlan {
+    RepoPlan {
+        work_branch: "sm/early-ws-1".to_owned(),
+        ..entry("acme/api", "api")
+    }
+}
+
+#[test]
+fn a_clone_made_while_the_person_typed_starts_the_task_from_the_newest_commit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (origin, root) = started_early(tmp.path());
+    let meta = tmp.path().join("meta");
+    std::fs::create_dir_all(&meta).unwrap();
+    std::fs::write(
+        meta.join(SEED_FILE),
+        "The work branch is `sm/early-ws-1`.\n",
+    )
+    .unwrap();
+    // Somebody pushed meanwhile.
+    std::fs::write(origin.join("a.txt"), "two").unwrap();
+    sh_git(&origin, &["commit", "-qam", "two"]);
+
+    let plan = vec![early_entry()];
+    let git = CommandGit { run_as: None };
+    settle(&root, &meta, &plan, "sm/fix-login", &git);
+
+    let clone = root.join("api");
+    assert_eq!(
+        sh_git(&clone, &["branch", "--format=%(refname:short)"]),
+        "main\nsm/fix-login"
+    );
+    assert_eq!(
+        sh_git(&clone, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "sm/fix-login"
+    );
+    assert_eq!(
+        std::fs::read_to_string(clone.join("a.txt")).unwrap(),
+        "two",
+        "from the newest commit"
+    );
+    assert_eq!(
+        std::fs::read_to_string(meta.join(SEED_FILE)).unwrap(),
+        "The work branch is `sm/fix-login`.\n"
+    );
+    // The pull request goes by the task's branch, though this runner's plan is the old one.
+    assert_eq!(planned(&meta, plan)[0].work_branch, "sm/fix-login");
+    // A copy of this workspace has a branch of its own.
+    let copy = RepoPlan {
+        work_branch: "sm/second".to_owned(),
+        ..early_entry()
+    };
+    assert_eq!(planned(&meta, vec![copy])[0].work_branch, "sm/second");
+}
+
+#[test]
+fn a_clone_goes_on_the_tasks_branch_when_github_does_not_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (origin, root) = started_early(tmp.path());
+    std::fs::remove_dir_all(origin).unwrap();
+    let git = CommandGit { run_as: None };
+    settle(
+        &root,
+        &tmp.path().join("meta"),
+        &[early_entry()],
+        "sm/fix-login",
+        &git,
+    );
+    assert_eq!(
+        sh_git(&root.join("api"), &["branch", "--format=%(refname:short)"]),
+        "main\nsm/fix-login"
+    );
+}
+
+#[test]
+fn a_branch_that_is_no_branch_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_origin, root) = started_early(tmp.path());
+    let meta = tmp.path().join("meta");
+    for odd in ["--force", "", "a b"] {
+        let git = FakeGit::default();
+        settle(&root, &meta, &[early_entry()], odd, &git);
+        assert!(git.calls.borrow().is_empty(), "{odd:?}");
+    }
+    assert_eq!(
+        planned(&meta, vec![early_entry()])[0].work_branch,
+        "sm/early-ws-1"
+    );
+}

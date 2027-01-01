@@ -1141,3 +1141,83 @@ for (const [size, at] of [["wide", wide], ["phone", phone]] as const) {
     await app.waitUntil(() => app.accessibility("id:task-agent-teumi")?.selected === true);
   });
 }
+
+// ---- the early start (M7-020) ----
+const early = (app: App) => posts(app, "/v1/workspaces/early");
+const EARLY = { egress: TASK.egress, repos: TASK.repos, github: TASK.github, login_from: TASK.login_from };
+const earlyStarts = { [`POST ${HUB}/v1/workspaces/early`]: { body: { early: "started" } } };
+
+test("the first words in the box ask for the task's copy, once, and Start sends the same request with the words", async () => {
+  const app = await boxOn(wide, earlyStarts);
+  expect(early(app).length).toBe(0);
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.waitUntil(() => early(app).length === 1);
+  // None of the words go before Start.
+  expect(JSON.parse(early(app)[0].body ?? "{}")).toEqual(EARLY);
+  await app.press("id:home-start");
+  await app.waitFor("id:standing");
+  expect(early(app).length).toBe(1);
+  expect(posts(app, "/v1/workspaces").length).toBe(1);
+  expect(sentBody(app)).toEqual(TASK);
+});
+
+test("a hub that refuses the early start is not heard of, and Start works", async () => {
+  const app = await boxOn(phone, { [`POST ${HUB}/v1/workspaces/early`]: { status: 500, body: { error: "internal", message: "no" } } });
+  await app.type("id:home-prompt", "Fix the footer");
+  await app.waitUntil(() => early(app).length === 1);
+  expect(app.shows("id:task-problem")).toBe(false);
+  await app.press("id:home-start");
+  await app.waitFor("id:standing");
+  expect(sentBody(app)).toEqual(TASK);
+});
+
+test("New task asks early too, and a full copy waits for its Start", async () => {
+  const app = await boxOn(wide, earlyStarts);
+  await toNewTask(app);
+  await app.waitUntil(() => app.accessibility("id:row-pays")?.label === "Pays with: Your Claude plan");
+  await app.type("id:workspace-prompt", "Fix the footer");
+  await app.waitUntil(() => early(app).length === 1);
+  expect(JSON.parse(early(app)[0].body ?? "{}")).toEqual(EARLY);
+  const other = await open("../App.tsx", wide(earlyStarts));
+  await toCopies(other);
+  await other.press("id:workspace-ws_copy");
+  await other.waitFor("id:workspace-copy");
+  await other.press("id:workspace-copy");
+  await other.waitFor("id:new-workspace-page");
+  await other.type("id:workspace-prompt", "Pricing");
+  await new Promise((done) => setTimeout(done, 600));
+  expect(early(other).length).toBe(0);
+});
+
+test("a repo that is still typed starts nothing", async () => {
+  const app = await open("../App.tsx", wide({ ...earlyStarts, ...noRepos }));
+  await app.waitFor("id:home-prompt");
+  await toNewTask(app);
+  await app.type("id:workspace-prompt", "Fix the footer");
+  await typeIn(app, "repo-1", "acme/si");
+  await new Promise((done) => setTimeout(done, 600));
+  expect(early(app).length).toBe(0);
+});
+
+test("typing to a task whose computer sleeps wakes it, once", async () => {
+  const asleep = { ...copy, machine_id: "mch_copy", run_state: "running" };
+  const task = { thread_id: "th_launch", title: "Pricing page", machine_id: "mch_copy", status: "finished", agent: "teumi", updated_at: "2026-12-24T00:00:00Z" };
+  const app = await open(
+    "../App.tsx",
+    wide({
+      [`GET ${HUB}/v1/threads`]: { body: { threads: [task] } },
+      [`GET ${HUB}/v1/threads/th_launch`]: { body: { ...task, events: [] } },
+      [`GET ${HUB}/v1/workspaces`]: { body: { workspaces: [asleep, home] } },
+      [`POST ${HUB}/v1/workspaces/ws_copy/early-wake`]: { body: { asked: true } },
+    }),
+  );
+  await app.waitFor("id:session-th_launch");
+  await app.press("id:session-th_launch");
+  await app.waitFor("id:composer");
+  const wakes = () => posts(app, "/v1/workspaces/ws_copy/early-wake").length;
+  expect(wakes()).toBe(0);
+  await app.type("id:composer", "Now the");
+  await app.waitUntil(() => wakes() === 1);
+  await app.type("id:composer", "Now the header");
+  expect(wakes()).toBe(1);
+});

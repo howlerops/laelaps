@@ -19,6 +19,10 @@
 //! [`take_seed`]), and holds that prompt until [`prepare`] is done ([`Readiness`]).
 //! `<meta>/repos.json` records what became of each repo.
 //!
+//! A workspace may start ahead of its task, while the person still types it (M7-020). Its clones then
+//! wait on a branch of no meaning, and [`settle`] puts them on the task's own, made from the newest
+//! commit, when the task comes.
+//!
 //! When a task settles, [`pr::publish`] pushes each repo whose tree changed and opens one draft
 //! pull request per repo (M6-001).
 
@@ -40,6 +44,10 @@ pub const SEED_USED_FILE: &str = "seed.used";
 /// The variable the hub names the workspace's launch thread in (M4-007b), at every start and wake
 /// of a workspace made with a task.
 pub const LAUNCH_THREAD_ENV: &str = "SM_LAUNCH_THREAD";
+/// The record of the work branch the task brought (M7-020), under the meta directory: lines of `<the
+/// plan's> <the task's>`. It stands in for the plan's until the hub hands over a plan that has the
+/// task's own, at the next start ([`planned`]).
+pub const WORK_BRANCH_FILE: &str = "work-branch";
 const BODY_MAX_CHARS: usize = 20_000;
 const REASON_MAX_CHARS: usize = 300;
 
@@ -246,6 +254,118 @@ fn own_branch(entry: &RepoPlan, dest: &Path, git: &impl Git) -> Result<(), Strin
         return Ok(());
     }
     git.run(&at(&["checkout", "-b", &entry.work_branch]))
+}
+
+/// The plan as it holds now: on the work branch the task brought, if it brought one ([`settle`]). A
+/// plan with another branch than the one that gave way (a copy of this workspace has its own) stays
+/// as it is.
+pub fn planned(meta: &Path, mut plan: Vec<RepoPlan>) -> Vec<RepoPlan> {
+    let kept = std::fs::read_to_string(meta.join(WORK_BRANCH_FILE)).unwrap_or_default();
+    for entry in &mut plan {
+        let own = kept
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .find(|(was, is)| *was == entry.work_branch && safe_branch(is));
+        if let Some((_, is)) = own {
+            entry.work_branch = is.to_owned();
+        }
+    }
+    plan
+}
+
+/// M7-020: the task of a workspace that was started ahead of it is here, and its work branch is
+/// `branch`. Each clone (nobody has touched it yet) is fetched and put on that branch from the newest
+/// commit of the branch it was cloned from: the person may have typed for a while, and somebody may
+/// have pushed. A fetch that fails leaves it where it stands. `plan` is the plan the clones were made
+/// with. Never fails: a clone that can't be moved is left for the pull request flow to explain.
+pub fn settle(root: &Path, meta: &Path, plan: &[RepoPlan], branch: &str, git: &impl Git) {
+    if !safe_branch(branch) {
+        tracing::warn!("the task's work branch is not a safe branch name; keeping the clone's");
+        return;
+    }
+    for entry in plan {
+        let dest = root.join(&entry.dir);
+        if entry_problem(entry).is_some()
+            || entry.work_branch == branch
+            || !dest.join(".git").exists()
+        {
+            continue;
+        }
+        let at = |rest: &[&str]| -> Vec<String> {
+            let mut args = vec!["-C".to_owned(), dest.display().to_string()];
+            args.extend(rest.iter().map(|a| (*a).to_owned()));
+            args
+        };
+        let base = entry
+            .branch
+            .as_ref()
+            .map_or_else(|| "origin/HEAD".to_owned(), |b| format!("origin/{b}"));
+        let moved = git
+            .run(&at(&[
+                "-c",
+                "credential.helper=",
+                "fetch",
+                "--quiet",
+                "origin",
+            ]))
+            .and_then(|()| git.run(&at(&["checkout", "--no-track", "-B", branch, &base])))
+            .or_else(|error| {
+                tracing::warn!(%error, dir = %entry.dir, "the clone stays at the commit it has");
+                git.run(&at(&["checkout", "-B", branch]))
+            });
+        match moved {
+            Ok(()) => {
+                let _ = git.run(&at(&["branch", "-D", &entry.work_branch]));
+            }
+            Err(error) => {
+                tracing::warn!(%error, dir = %entry.dir, "could not put a clone on the task's work branch");
+            }
+        }
+    }
+    let mut kept = String::new();
+    for entry in plan {
+        let _ = writeln!(kept, "{} {branch}", entry.work_branch);
+    }
+    let kept = std::fs::create_dir_all(meta)
+        .and_then(|()| std::fs::write(meta.join(WORK_BRANCH_FILE), kept));
+    if let Err(error) = kept {
+        tracing::warn!(%error, "could not keep the task's work branch");
+    }
+    // The first prompt from the issues names the branch.
+    let seed_path = meta.join(SEED_FILE);
+    if let (Ok(seed), Some(first)) = (std::fs::read_to_string(&seed_path), plan.first())
+        && seed.contains(&first.work_branch)
+    {
+        let _ = std::fs::write(&seed_path, seed.replace(&first.work_branch, branch));
+    }
+}
+
+/// [`settle`] on a thread of its own, with the plan in the environment. The answer opens when it is
+/// done, and is open already when there is nothing to do. `done` runs before it opens, whatever came
+/// of it.
+pub fn settle_from_env(
+    root: PathBuf,
+    meta: PathBuf,
+    run_as: Option<String>,
+    branch: String,
+    done: impl FnOnce() + Send + 'static,
+) -> Readiness {
+    let Some(Ok(plan)) = plan_from_env(|name| std::env::var(name).ok()) else {
+        done();
+        return Readiness::ready();
+    };
+    let (signal, readiness) = Readiness::pending();
+    let started = std::thread::Builder::new()
+        .name("repo-settle".to_owned())
+        .spawn(move || {
+            let _open_when_done = signal;
+            settle(&root, &meta, &plan, &branch, &CommandGit { run_as });
+            done();
+        });
+    if let Err(error) = started {
+        tracing::warn!(%error, "could not start moving the clones to the task's branch");
+    }
+    readiness
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -681,6 +801,7 @@ pub fn spawn_from_env(root: PathBuf, meta: PathBuf, run_as: Option<String>) -> R
         .name("repo-prepare".to_owned())
         .spawn(move || {
             let _open_when_done = signal;
+            let plan = planned(&meta, plan);
             let issues = GithubIssues::new(ca.as_deref());
             let git = CommandGit { run_as };
             let prepared = match &issues {

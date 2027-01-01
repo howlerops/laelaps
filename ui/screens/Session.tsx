@@ -25,6 +25,7 @@ import { type Draft, Editor, StartedWith, taskContext, TaskSuggestions } from ".
 import { AppCard } from "./AppCard";
 import { PullCards } from "./PullCards";
 import { copyName, mayCopy, openCopy, openTaskLike } from "./draft";
+import { typingTo } from "./early";
 import { AttachButtons, FileChips } from "./Files";
 import { ModFooter, ModHeaderActions } from "./Mods";
 import { Picks } from "./Picks";
@@ -820,7 +821,10 @@ export function Session(props: { id: string }) {
                 testID="composer"
                 multiline
                 value={draft()}
-                onChange={(e) => draft.set(e.value)}
+                onChange={(e) => {
+                  draft.set(e.value);
+                  typingTo(workspace(), e.value);
+                }}
                 placeholder={started() ? "Ask for the next change" : "Add something"}
                 accessibilityLabel="Message"
                 class="max-h-40 min-h-6 flex-1 text-body leading-[1.5] text-foreground placeholder:text-muted-foreground max-wide:text-input"

@@ -113,6 +113,11 @@ Sequenced frames (`event`, `thread_open`, `thread_close`, `command_result`, `int
   with no record of the thread (a computer brought back with only its files) refuses it with
   `unknown_thread` and starts no agent, and the hub sends the message once more with the earlier
   turns as a marked note. The hub leaves the field out for any other runner.
+- `capabilities.features` carries `launch_branch` when a sandbox runner can be started ahead of its task
+  (M7-020): at the first `dispatch` or `prompt` it looks for the file `launch-branch` in its state
+  folder, which the hub writes with the task's work branch, puts the clones on that branch from the
+  newest commit, and only then starts the agent. The hub gives a task no early workspace whose runner
+  doesn't say so.
 - `capabilities.features` carries `permission_mode:<mode>` (`plan`, `default`, `acceptEdits` or
   `bypassPermissions`): the machine's **local** permission mode (`sm rc --permission-mode`),
   the loosest mode a remote request can get (see `dispatch`). Absent means the runner did not say.

@@ -34,7 +34,7 @@ const COLUMNS: &str = "id, org_id, name, status, instance, egress, run_state, qu
     copies_setup, test_model, credential_check, fork_from, EXISTS (SELECT 1 FROM workspace_credentials c WHERE c.org_id = workspaces.org_id \
     AND c.workspace_id = workspaces.id AND c.host = 'api.anthropic.com') AS claude_api_key";
 
-fn db_failure(error: DbError) -> ApiError {
+pub(super) fn db_failure(error: DbError) -> ApiError {
     if error.to_string().contains("UNIQUE") {
         return ApiError::new(409, "conflict", "a workspace with this name already exists");
     }
@@ -202,7 +202,7 @@ pub fn parse_instance(value: Option<&Value>) -> Result<InstanceType, ApiError> {
 }
 
 /// The API shape of a workspace row.
-fn to_json(row: &crate::db::Row) -> Value {
+pub(super) fn to_json(row: &crate::db::Row) -> Value {
     let egress = row
         .get("egress")
         .and_then(Value::as_str)
@@ -251,7 +251,11 @@ fn to_json(row: &crate::db::Row) -> Value {
     })
 }
 
-async fn row(db: &impl Db, org_id: &str, workspace_id: &str) -> Result<crate::db::Row, ApiError> {
+pub(super) async fn row(
+    db: &impl Db,
+    org_id: &str,
+    workspace_id: &str,
+) -> Result<crate::db::Row, ApiError> {
     db.query(
         &format!("SELECT {COLUMNS} FROM workspaces WHERE id = ? AND org_id = ? AND kind = 'cloud'"),
         &[workspace_id.into(), org_id.into()],
@@ -263,14 +267,15 @@ async fn row(db: &impl Db, org_id: &str, workspace_id: &str) -> Result<crate::db
     .ok_or_else(|| ApiError::new(404, "not_found", "no such workspace"))
 }
 
-/// `GET /v1/workspaces`: the org's cloud workspaces, newest first. Viewer.
+/// `GET /v1/workspaces`: the org's cloud workspaces, newest first. One started ahead of its task is
+/// not among them until the task takes it ([`super::early`]). Viewer.
 pub async fn list(db: &impl Db, caller: &Principal) -> Result<Value, ApiError> {
     caller.require(Role::Viewer)?;
     let rows = db
         .query(
             &format!(
                 "SELECT {COLUMNS} FROM workspaces WHERE org_id = ? AND kind = 'cloud' \
-                 AND status != 'archived' ORDER BY created_at DESC, id DESC"
+                 AND status != 'archived' AND early IS NULL ORDER BY created_at DESC, id DESC"
             ),
             &[caller.org_id.as_str().into()],
         )
@@ -350,8 +355,104 @@ where
     M: SandboxMachines,
     W: WorkspaceControl,
 {
-    caller.require(Role::Admin)?;
     let sources: crate::credentials::Sources<'s> = keys.into();
+    let checked = check(db, caller, body, sources, now_ms, logins).await?;
+    create_checked(
+        db,
+        machines,
+        workspace,
+        caller,
+        &checked,
+        limits,
+        sources,
+        workspace_id,
+        now_ms,
+        request_id,
+        None,
+    )
+    .await
+}
+
+/// A create's body, checked: nothing of it is written yet ([`check`], [`create_checked`]).
+#[derive(Debug, Clone)]
+pub struct Checked {
+    /// What the person called it; empty for one started early, which has no name yet (M7-020).
+    pub(super) name: String,
+    instance: InstanceType,
+    egress: Vec<String>,
+    credentials: Vec<(String, crate::credentials::Binding)>,
+    repos: Vec<super::repos::RepoChoice>,
+    brief: Option<i64>,
+    public_repos: bool,
+    login_from: Option<String>,
+    copies_setup: bool,
+    borrows_chatgpt: bool,
+    fork_from: Option<String>,
+    pub(super) task: Option<super::launch::Task>,
+    test_model: bool,
+    credential_check: bool,
+    image: Option<String>,
+    sleep_after_ms: Option<u64>,
+}
+
+impl Checked {
+    /// The repos as the workspace `workspace_id` called `name` has them: where each goes, and the
+    /// branch its work is on.
+    pub(super) fn repos_for(
+        &self,
+        name: &str,
+        workspace_id: &str,
+    ) -> Result<Vec<super::repos::RepoPlan>, ApiError> {
+        super::repos::plan(&self.repos, name, workspace_id, self.brief)
+    }
+
+    /// Everything that decides how the workspace is made, and nothing of the task or the name: a
+    /// workspace started early fits a create with the same one (M7-020, [`super::early`]).
+    pub(super) fn shape(&self) -> String {
+        let repos: Vec<Value> = self
+            .repos
+            .iter()
+            .map(|r| json!([r.repo().to_ascii_lowercase(), r.branch, r.issue]))
+            .collect();
+        let credentials: Vec<Value> = self
+            .credentials
+            .iter()
+            .map(|(id, binding)| json!([id, binding.shape()]))
+            .collect();
+        json!([
+            self.instance,
+            self.egress,
+            credentials,
+            repos,
+            self.public_repos,
+            self.login_from,
+            self.copies_setup,
+            self.borrows_chatgpt,
+            self.test_model,
+            self.credential_check,
+            self.image,
+            self.sleep_after_ms,
+        ])
+        .to_string()
+    }
+
+    /// Whether the workspace is made ahead of its task at all: a full copy takes its source's files
+    /// as they are when it starts, and a build is its brief's.
+    pub(super) fn can_start_early(&self) -> bool {
+        self.fork_from.is_none() && self.brief.is_none()
+    }
+}
+
+/// Checks everything a create's body asks for, and writes nothing. `logins` as for [`create_with`].
+pub async fn check(
+    db: &impl Db,
+    caller: &Principal,
+    body: &Value,
+    sources: crate::credentials::Sources<'_>,
+    now_ms: u64,
+    logins: Option<crate::workspace_do::LoginKinds>,
+) -> Result<Checked, ApiError> {
+    caller.require(Role::Admin)?;
     let name = body
         .get("name")
         .and_then(Value::as_str)
@@ -365,12 +466,9 @@ where
     let mut credentials =
         crate::credentials::checked_many(db, caller, body.get("credentials")).await?;
     // The repos to clone (M4-003) and the GitHub credential for exactly those.
-    let repos = super::repos::plan(
-        &super::repos::parse_repos(body.get("repos"))?,
-        name,
-        workspace_id,
-        crate::ideas::builds::named(body.get("build"))?.map(|(_, number)| number),
-    )?;
+    let choices = super::repos::parse_repos(body.get("repos"))?;
+    let brief = crate::ideas::builds::named(body.get("build"))?.map(|(_, number)| number);
+    let repos = super::repos::plan(&choices, name, "", brief)?;
     if !repos.is_empty() {
         for host in super::repos::GITHUB_HOSTS {
             if !egress.iter().any(|h| h == host) {
@@ -527,11 +625,6 @@ where
             borrows_chatgpt,
         )?;
     }
-    let task_text = task
-        .as_ref()
-        .and_then(|task| serde_json::to_string(task).ok());
-    let repos_text = (!repos.is_empty())
-        .then(|| serde_json::to_string(&repos).unwrap_or_else(|_| "[]".to_owned()));
     let image = body
         .get("image")
         .and_then(Value::as_str)
@@ -542,6 +635,70 @@ where
             ApiError::invalid_request("sleep_after_ms must be a whole number of milliseconds")
         })?),
     };
+    Ok(Checked {
+        name: name.to_owned(),
+        instance,
+        egress,
+        credentials,
+        repos: choices,
+        brief,
+        public_repos,
+        login_from,
+        copies_setup,
+        borrows_chatgpt,
+        fork_from,
+        task,
+        test_model,
+        credential_check,
+        image: image.map(str::to_owned),
+        sleep_after_ms,
+    })
+}
+
+/// Makes the workspace [`check`] found in order: writes it, then admits and starts it. `early` is
+/// [`super::early`]'s: the workspace is started ahead of its task, hidden until it gets one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn create_checked<M, W>(
+    db: &impl Db,
+    machines: &M,
+    workspace: &W,
+    caller: &Principal,
+    checked: &Checked,
+    limits: Limits,
+    sources: crate::credentials::Sources<'_>,
+    workspace_id: &str,
+    now_ms: u64,
+    request_id: &str,
+    early: Option<&super::early::Early>,
+) -> Result<Created, ApiError>
+where
+    M: SandboxMachines,
+    W: WorkspaceControl,
+{
+    let Checked {
+        name,
+        instance,
+        egress,
+        credentials,
+        public_repos,
+        login_from,
+        copies_setup,
+        borrows_chatgpt,
+        fork_from,
+        task,
+        test_model,
+        credential_check,
+        image,
+        sleep_after_ms,
+        ..
+    } = checked.clone();
+    let image = image.as_deref();
+    let repos = checked.repos_for(&name, workspace_id)?;
+    let task_text = task
+        .as_ref()
+        .and_then(|task| serde_json::to_string(task).ok());
+    let repos_text = (!repos.is_empty())
+        .then(|| serde_json::to_string(&repos).unwrap_or_else(|_| "[]".to_owned()));
     let instance_name = serde_json::to_value(instance)
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
@@ -550,13 +707,13 @@ where
     db.execute(
         "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, instance, egress, \
          run_state, queued_at, repos, pending_task, login_from, borrows_chatgpt, copies_setup, \
-         public_repos, test_model, credential_check, fork_from) \
+         public_repos, test_model, credential_check, fork_from, early, early_at, early_key) \
          VALUES (?, ?, ?, 'cloud', ?, ?, ?, 'queued', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, \
-         ?, ?, ?, ?, ?, ?, ?)",
+         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         &[
             workspace_id.into(),
             caller.org_id.as_str().into(),
-            name.into(),
+            name.as_str().into(),
             caller.user_id.as_str().into(),
             instance_name.as_str().into(),
             egress_text.as_str().into(),
@@ -569,6 +726,9 @@ where
             Param::Int(i64::from(test_model)),
             Param::Int(i64::from(credential_check)),
             fork_from.clone().map_or(Param::Null, Param::Text),
+            early.map_or(Param::Null, |_| super::early::WANTED.into()),
+            early.map_or(Param::Null, |e| Param::Int(e.at_ms)),
+            early.map_or(Param::Null, |e| Param::Text(e.key.clone())),
         ],
     )
     .await
@@ -610,6 +770,7 @@ where
                 "borrows_chatgpt": borrows_chatgpt,
                 "copies_setup": copies_setup,
                 "fork_from": fork_from,
+                "early": early.is_some(),
             }),
         ),
     )
