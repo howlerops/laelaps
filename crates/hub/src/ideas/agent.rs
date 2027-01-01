@@ -158,7 +158,7 @@ pub fn definitions() -> Value {
                 "properties": {
                     "title": {"type": "string", "maxLength": TITLE_MAX_CHARS, "description": "What the page shows, in a few words."},
                     "html": {"type": "string", "minLength": 1, "description": "The whole page: one HTML document with its CSS and JavaScript in it."},
-                    "sketch": {"type": "string", "description": "The id of the sketch this is a new version of; left out, it is a new sketch."},
+                    "sketch": {"type": "string", "description": "Only to change a sketch they want changed: its id. Left out, it is a new sketch."},
                     "base": {"type": "integer", "minimum": 1, "description": "With sketch: the version you changed."},
                 },
                 "required": ["title", "html"],
@@ -233,7 +233,8 @@ idea_save_page.";
 const SKETCH: &str = "Builds a sketch of the idea, a clickable web page, when they say \"show me\" or \
 ask to see, try or mock something up. Send one HTML document with plain CSS and JavaScript in it, \
 made for a phone first. It is on its own, with no internet: no library, font, picture or data from \
-anywhere. To change one, read it with idea_read_sketch, then send the whole page with sketch and base.";
+anywhere. Another one is a new sketch. To change one: idea_read_sketch, then the whole page with sketch \
+and base.";
 
 /// How a sketch is made: all the say this has over how one turns out.
 pub const SKETCH_GUIDE: &str = "How to build a sketch with idea_save_sketch, a clickable web page that \
@@ -252,8 +253,16 @@ canvas. Nothing is kept when it is closed, and links to other pages go nowhere, 
 shown with JavaScript.\n\
 - People can hand its link to others, so leave out keys, private details and what was said in \
 confidence. Laelaps marks it as a sketch by itself.\n\
-- Every version is kept: to change one, send the whole page again with sketch and base, and read it \
-with idea_read_sketch first if you don't have it as it is.\n";
+- \"Show me\", \"another\" or \"a different one\" is a new sketch beside the ones there are: leave sketch \
+and base out.\n\
+- Only when they ask to change one that is there, send the whole page again with sketch and base, and \
+read it with idea_read_sketch first if you don't have it as it is. Every version is kept. Its link goes \
+on showing the version they shared, until they put the new one on it themselves.\n";
+
+/// With a question that asks for one more, like the button's own "Show me another".
+pub const ANOTHER: &str = "They want another sketch, beside the ones there are: make a new one with \
+idea_save_sketch and leave sketch and base out, so that none of those changes. Show something else of \
+the idea, or the same in a clearly different way.\n";
 
 /// The arguments of a call: only the names in `known`, so that a task that tries to name another
 /// idea is told so and does not take this one for it.
@@ -335,8 +344,8 @@ pub async fn call(db: &impl Db, grant: &Grant, call: Call<'_>) -> Result<Option<
                 .await?;
             Ok(Some(format!(
                 "Saved: it is version {number} of the sketch {sketch}, and it shows on the idea's page \
-                 under Sketches. They open it there; its link is theirs to turn on and off, and you \
-                 have no address to give. Say in a line or two what they can try in it."
+                 under Sketches. They open it there; its link is theirs to turn on and off, it shows \
+                 the version they put on it, and you have no address to give. Say in a line or two what they can try in it."
             )))
         }
         "idea_detour" => {

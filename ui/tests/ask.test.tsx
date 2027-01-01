@@ -626,7 +626,7 @@ test("Show me pressed while a question is on its way goes after it", async () =>
   await app.waitFor("id:sketch-show");
   await app.press("id:sketch-show");
   await app.waitUntil(() => asks(app).length === 2);
-  expect(JSON.parse(asks(app)[1]!.body!).text).toBe("Show me");
+  expect(JSON.parse(asks(app)[1]!.body!).text).toBe("Show me another");
 });
 
 test("Show me pressed while a new conversation begins goes on in that one", async () => {
@@ -642,7 +642,7 @@ test("Show me pressed while a new conversation begins goes on in that one", asyn
   await app.waitFor("id:sketch-show");
   await app.press("id:sketch-show");
   await app.waitUntil(() => asks(app).length === 2, { timeout: 5000 });
-  expect(asks(app).map((r) => [JSON.parse(r.body!).text, JSON.parse(r.body!).fresh])).toEqual([["Hi", true], ["Show me", undefined]]);
+  expect(asks(app).map((r) => [JSON.parse(r.body!).text, JSON.parse(r.body!).fresh])).toEqual([["Hi", true], ["Show me another", undefined]]);
 });
 
 test("Show me pressed while a cloud computer is made for the first question goes there too", async () => {
@@ -658,7 +658,7 @@ test("Show me pressed while a cloud computer is made for the first question goes
   await app.waitFor("id:sketch-show");
   await app.press("id:sketch-show");
   await app.waitUntil(() => asks(app).length === 2, { timeout: 5000 });
-  expect(JSON.parse(asks(app)[1]!.body!)).toEqual({ text: "Show me", machine_id: "cloud" });
+  expect(JSON.parse(asks(app)[1]!.body!)).toEqual({ text: "Show me another", machine_id: "cloud" });
 });
 
 test("Show me pressed while a question is on its way goes nowhere when that one fails", async () => {
@@ -797,6 +797,7 @@ test("a button that ended with nothing saved is seen, but not when Teumi asked s
   const step = (status: string, name = "idea_save_sketch") => ({ kind: "tool", title: `fleet ${name}`, toolKind: "other", status }) as never;
   expect(idledFrom([user("Show me"), step("completed", "idea_read"), text("Let me build it."), run("finished")])).toBe("Show me");
   expect(idledFrom([user("Draft the page for me"), step("failed", "idea_save_page"), text("It didn't go."), run("finished")])).toBe("Draft the page for me");
+  expect(idledFrom([user("Show me another"), text("Let me build it."), run("finished")])).toBe("Show me another");
   expect(idledFrom([user("Show me"), step("completed"), text("Here it is."), run("finished")])).toBe("");
   expect(idledFrom([user("Show me"), text("What should it show?"), run("finished")])).toBe("");
   expect(idledFrom([user("Show me"), { kind: "interrupt", outcome: { type: "resolved" } } as never, text("I left it."), run("finished")])).toBe("");

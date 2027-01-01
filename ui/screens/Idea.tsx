@@ -693,7 +693,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
                   <PhoneNext next={phoneNext()!} onPick={hand} />
                 </If>
               </If>
-              <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
+              <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me another" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
               <Builds idea={props.id} builds={builds()} />
               <Thoughts idea={props.id} thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOff={(t) => void goOffOn(t)} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
               <Detours idea={props.id} detours={detours().detours} starting={beside()} onStarting={(is) => beside.set(is)} />

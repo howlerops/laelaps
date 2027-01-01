@@ -1,5 +1,5 @@
 //! The `laelaps-sketch` Worker (IDEA-026): opens the sketches of ideas, the web pages an agent built,
-//! for whoever has the link: `/{secret}` is the newest version. `/{secret}/{n}/{proof}` is version `n`,
+//! for whoever has the link: `/{secret}` is the version that was shared. `/{secret}/{n}/{proof}` is version `n`,
 //! an address that only the group is shown.
 //!
 //! With the link off it opens for the people who are signed in to Laelaps (IDEA-043), as an app does
@@ -90,7 +90,7 @@ fn version(part: &str) -> Option<u32> {
         .filter(|n: &u32| *n > 0 && n.to_string() == part)
 }
 
-/// What an address asks for. Version 0 is the newest.
+/// What an address asks for. Version 0 is the one on the link, and for a signed-in person the newest.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Asked<'a> {
     /// A link: its secret, the version, and what opens that version.
@@ -138,7 +138,7 @@ pub fn visit_of<'a>(cookies: &'a str, sketch: &str) -> Option<&'a str> {
     })
 }
 
-/// What `path` names: the secret of a link, the version (0: the newest) and what opens that version;
+/// What `path` names: the secret of a link, the version (0: the one on it) and what opens that version;
 /// or `None` when it names no sketch.
 pub fn named(path: &str) -> Option<(&str, u32, &str)> {
     let mut parts = path.strip_prefix('/')?.split('/');

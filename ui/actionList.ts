@@ -73,6 +73,7 @@ export const ACTIONS = {
   // sketches
   "show-me": { label: "Show me: have a sketch made", words: ["mockup", "page", "draw"], tools: ["idea_save_sketch"] },
   "sketch-link-on": { label: "Share with a link:", words: ["turn on", "public", "sketch"] },
+  "sketch-link-version": { label: "Show on the link:", words: ["share", "update", "public", "sketch"] },
   "sketch-link-off": { label: "Turn off the link of", words: ["share", "sketch"] },
   "open-sketch": { label: "Open the sketch", tools: ["idea_read_sketch"] },
   "copy-sketch-link": { label: "Copy the link of", words: ["share", "sketch"] },

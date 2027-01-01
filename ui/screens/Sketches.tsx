@@ -1,10 +1,11 @@
 // The sketches of an idea (IDEA-026, IDEA-027): web pages Teumi built when somebody said "show me". One
 // opens on an address of its own, in the browser and never in the app: for whoever is signed in with a
-// press (IDEA-043), and for anybody who has its link while that is on.
+// press (IDEA-043), and for anybody who has its link while that is on. The link shows the version somebody
+// put on it, whatever Teumi builds after that (IDEA-045).
 
 import { Clipboard, signal, Text, View } from "nsh";
 import { Button, isWide, Meta, SectionLabel, toast } from "../components";
-import { ago, ideaFailure, linkSketch, openSketch, type Sketch, whoOf } from "../ideas";
+import { ago, ideaFailure, linkSketch, openSketch, type Sketch, unlinkSketch, whoOf } from "../ideas";
 
 export function Sketches(props: { idea: string; sketches: Sketch[]; onShow: () => void; onChanged: () => void; onDelete: (sketch: Sketch) => void }) {
   return (
@@ -29,14 +30,19 @@ function Row(props: { idea: string; sketch: Sketch; onChanged: () => void; onDel
   const earlier = signal(false);
   const link = () => props.sketch.link;
   const older = () => props.sketch.versions.slice(1);
-  const turn = async (on: boolean) => {
+  /** The version on the link, or 0. */
+  const shared = () => (link() ? (link()!.version ?? props.sketch.version) : 0);
+  const behind = () => shared() > 0 && shared() !== props.sketch.version;
+  /** Puts `version` on the link, or with 0 turns it off. */
+  const share = async (version: number) => {
     if (busy()) return;
     busy.set(true);
     note.set("");
     try {
-      await linkSketch(props.idea, props.sketch.id, on);
+      const was = shared();
+      await (version ? linkSketch(props.idea, props.sketch.id, version) : unlinkSketch(props.idea, props.sketch.id));
       props.onChanged();
-      toast(on ? "Its link is on" : "Its link is off");
+      toast(!version ? "Its link is off" : was ? `Its link shows version ${version} now` : "Its link is on");
     } catch (error) {
       note.set(ideaFailure(error).replace(" Your words are kept on this device.", " Try again in a moment."));
     }
@@ -64,16 +70,23 @@ function Row(props: { idea: string; sketch: Sketch; onChanged: () => void; onDel
         <Meta>{`Version ${props.sketch.version} · by ${whoOf(props.sketch.by)}, ${ago(props.sketch.updated_at_ms)}`}</Meta>
       </View>
       <Text testID={`sketch-state-${props.sketch.id}`} class="text-row leading-[1.45] text-muted-foreground">
-        {link() ? "Anyone with its link can open the newest version, on any phone or computer." : "Only people signed in to this Laelaps can open it."}
+        {!link()
+          ? "Only people signed in to this Laelaps can open it."
+          : behind()
+            ? `Its link still shows version ${shared()}. Only people signed in here can open version ${props.sketch.version}.`
+            : `Anyone with its link can open version ${shared()}, on any phone or computer. What Teumi builds next isn't on the link until you put it there.`}
       </Text>
       <View class="flex-row flex-wrap items-center gap-2">
         <Button testID={`sketch-open-${props.sketch.id}`} action="open-sketch" about={props.sketch.title} variant="primary" size={size()} label="Open" disabled={busy()} onPress={() => void open()} />
         <If when={!link()}>
-          <Button testID={`sketch-on-${props.sketch.id}`} action="sketch-link-on" about={props.sketch.title} size={size()} label="Share with a link" disabled={busy()} onPress={() => void turn(true)} />
+          <Button testID={`sketch-on-${props.sketch.id}`} action="sketch-link-on" about={props.sketch.title} size={size()} label="Share with a link" disabled={busy()} onPress={() => void share(props.sketch.version)} />
+        </If>
+        <If when={behind()}>
+          <Button testID={`sketch-update-${props.sketch.id}`} action="sketch-link-version" about={`version ${props.sketch.version} of ${props.sketch.title}`} size={size()} label={`Show version ${props.sketch.version} on the link`} disabled={busy()} onPress={() => void share(props.sketch.version)} />
         </If>
         <If when={!!link()}>
           <Button testID={`sketch-copy-${props.sketch.id}`} action="copy-sketch-link" about={props.sketch.title} size={size()} label="Copy link" onPress={() => void copy()} />
-          <Button testID={`sketch-off-${props.sketch.id}`} action="sketch-link-off" about={props.sketch.title} size={size()} label="Turn off the link" disabled={busy()} onPress={() => void turn(false)} />
+          <Button testID={`sketch-off-${props.sketch.id}`} action="sketch-link-off" about={props.sketch.title} size={size()} label="Turn off the link" disabled={busy()} onPress={() => void share(0)} />
         </If>
         <If when={older().length > 0}>
           <Button testID={`sketch-earlier-${props.sketch.id}`} action="older-sketches" about={props.sketch.title} variant="ghost" size={size()} label={earlier() ? "Hide earlier versions" : "Earlier versions"} onPress={() => earlier.set(!earlier())} />
@@ -84,7 +97,10 @@ function Row(props: { idea: string; sketch: Sketch; onChanged: () => void; onDel
         <Each of={older()} key={(v) => String(v.number)}>
           {(version) => (
             <View class="flex-row items-center gap-2">
-              <Meta class="flex-1">{`Version ${version().number} · ${ago(version().created_at_ms)}`}</Meta>
+              <Meta class="flex-1">{`Version ${version().number} · ${ago(version().created_at_ms)}${shared() === version().number ? " · on the link" : ""}`}</Meta>
+              <If when={shared() > 0 && shared() !== version().number}>
+                <Button testID={`sketch-update-${props.sketch.id}-${version().number}`} action="sketch-link-version" about={`version ${version().number} of ${props.sketch.title}`} variant="ghost" size={size()} label="Show on the link" disabled={busy()} onPress={() => void share(version().number)} />
+              </If>
               <Button testID={`sketch-open-${props.sketch.id}-${version().number}`} action="open-sketch" about={`${props.sketch.title}, version ${version().number}`} size={size()} label="Open" disabled={busy()} onPress={() => void open(version().number)} />
             </View>
           )}

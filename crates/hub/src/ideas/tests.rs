@@ -1968,7 +1968,7 @@ fn an_agent_shows_the_idea_and_every_version_stays() {
     assert_eq!((html(1), html(2)), (json!(DRAWN), json!(next)));
 
     // The agent finds it on the idea, and reads it back; never its link.
-    block_on(writer(&w.db, &w.ann, T0).sketch_link(&w.idea, &id, true, AT)).expect("on");
+    block_on(writer(&w.db, &w.ann, T0).sketch_link(&w.idea, &id, (true, None), AT)).expect("on");
     let idea = tool(&w, "th_1", "idea_read", json!({})).expect("read");
     assert!(
         idea.contains(&format!("- {id} \"The bell\", version 2")),
@@ -2166,7 +2166,7 @@ fn a_link_opens_while_it_is_on_and_never_again_after() {
     let next = DRAWN.replace("Ring", "Ring again");
     save(json!({ "sketch": id, "base": 1, "title": "The bell", "html": next }));
     let link = |by: &Principal, on: bool| {
-        block_on(writer(&w.db, by, T0 + 3).sketch_link(&w.idea, &id, on, AT))
+        block_on(writer(&w.db, by, T0 + 3).sketch_link(&w.idea, &id, (on, None), AT))
     };
 
     let on = link(&w.ann, true).expect("on");
@@ -2177,6 +2177,7 @@ fn a_link_opens_while_it_is_on_and_never_again_after() {
     assert_eq!(link(&w.ben, true).expect("still on")["link"], on["link"]);
     assert_eq!(drawn(&w, &w.ben)[0]["link"]["url"], url);
     let newest = opened(&w, &url).expect("opens");
+    assert_eq!(on["link"]["version"], 2);
     assert_eq!(
         (&newest["html"], &newest["newest"]),
         (&json!(next), &json!(2))
@@ -2233,14 +2234,15 @@ fn a_link_opens_while_it_is_on_and_never_again_after() {
 
     // A hub without an address for them turns none on.
     link(&w.ann, false).expect("off");
-    let nowhere = block_on(writer(&w.db, &w.ann, T0).sketch_link(&w.idea, &id, true, ""));
+    let nowhere = block_on(writer(&w.db, &w.ann, T0).sketch_link(&w.idea, &id, (true, None), ""));
     assert_eq!(nowhere.expect_err("no address").code, "no_sketch_address");
     // A link of a sketch that is deleted, or whose idea is, opens nothing.
     let url = link(&w.ann, true).expect("on")["link"]["url"].clone();
     block_on(writer(&w.db, &w.ben, T0).delete_sketch(&w.idea, &id)).expect("delete");
     assert_eq!(opened(&w, &url), None);
     let (id, _) = save(json!({ "title": "The bell", "html": DRAWN }));
-    let on = block_on(writer(&w.db, &w.ann, T0).sketch_link(&w.idea, &id, true, AT)).expect("on");
+    let on = block_on(writer(&w.db, &w.ann, T0).sketch_link(&w.idea, &id, (true, None), AT))
+        .expect("on");
     let ann = writer(&w.db, &w.ann, T0);
     block_on(ann.delete(&w.idea)).expect("delete the idea");
     assert_eq!(opened(&w, &on["link"]["url"]), None);
@@ -2252,6 +2254,113 @@ fn a_link_opens_while_it_is_on_and_never_again_after() {
         (&there["title"], &there["link"]),
         (&json!("The bell"), &Value::Null)
     );
+}
+
+#[test]
+fn a_link_shows_what_was_shared_until_a_person_puts_another_version_on_it() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let save = |args: Value| saved(&tool(&w, "th_1", "idea_save_sketch", args).expect("save"));
+    let page = |word: &str| DRAWN.replace("Ring", word);
+    let (id, _) = save(json!({ "title": "The bell", "html": page("One") }));
+    let next = |base: i64, word: &str| {
+        save(json!({ "sketch": id, "base": base, "title": word, "html": page(word) }))
+    };
+    let link = |version: Value| {
+        let put = (true, Some(&version));
+        block_on(writer(&w.db, &w.ben, T0 + 3).sketch_link(&w.idea, &id, put, AT))
+    };
+    let on = link(Value::Null).expect("on");
+    let url = on["link"]["url"].clone();
+    assert_eq!(on["link"]["version"], 1);
+
+    // The agent saves two more: whoever has the link sees what was shared, and is not told of them.
+    next(1, "Two");
+    next(2, "Three");
+    let shown = || opened(&w, &url).expect("opens");
+    assert_eq!(
+        (
+            shown()["html"].clone(),
+            shown()["number"].clone(),
+            shown()["newest"].clone()
+        ),
+        (json!(page("One")), json!(1), json!(1))
+    );
+    let there = &drawn(&w, &w.ann)[0];
+    assert_eq!(
+        (&there["version"], &there["link"]["version"]),
+        (&json!(3), &json!(1))
+    );
+    // On again without a version changes nothing either.
+    assert_eq!(link(Value::Null).expect("still on")["link"], on["link"]);
+    assert_eq!(shown()["number"], 1);
+
+    // A person puts another on it, at the same address, and an earlier one again.
+    for number in [3, 2] {
+        let put = link(json!(number)).expect("put");
+        assert_eq!(
+            (&put["link"]["url"], &put["link"]["version"]),
+            (&url, &json!(number))
+        );
+        assert_eq!(shown()["number"], number);
+    }
+    for stray in [json!(0), json!(4), json!("3"), json!(1.5)] {
+        assert_eq!(
+            link(stray.clone()).expect_err("no such version").status,
+            400,
+            "{stray}"
+        );
+    }
+    assert_eq!(shown()["number"], 2);
+    let audited = "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'idea.sketch_link_version'";
+    assert_eq!(w.db.count(audited), 2);
+
+    // Off, and on with the version the person sees, though a newer one has come since.
+    let off = writer(&w.db, &w.ann, T0 + 4);
+    block_on(off.sketch_link(&w.idea, &id, (false, None), AT)).expect("off");
+    let left = "SELECT COUNT(*) AS n FROM idea_sketches WHERE link_number IS NOT NULL";
+    assert_eq!(w.db.count(left), 0);
+    let again = link(json!(2)).expect("on again");
+    assert_eq!(
+        opened(&w, &again["link"]["url"]).expect("opens")["number"],
+        2
+    );
+}
+
+#[test]
+fn a_link_from_before_goes_back_to_what_was_shared() {
+    let w = World::new();
+    task(&w, &w.ann, "th_1");
+    let save = |args: Value| saved(&tool(&w, "th_1", "idea_save_sketch", args).expect("save"));
+    let (id, _) = save(json!({ "title": "The bell", "html": DRAWN }));
+    save(
+        json!({ "sketch": id, "base": 1, "title": "The bell", "html": DRAWN.replace("Ring", "Two") }),
+    );
+    let run = |sql: &str| block_on(w.db.execute(sql, &[])).expect("sql");
+    // The hub that ran before this one turns a link on with no word of the version: the newest there is.
+    let before = format!(
+        "UPDATE idea_sketches SET link = '{}', link_by = 'usr_ann', link_at_ms = {T0}",
+        "a".repeat(32)
+    );
+    run(&before);
+    assert_eq!(drawn(&w, &w.ann)[0]["link"]["version"], 2);
+    // As the migration finds it: shared with the first version there, and the second came later.
+    run("UPDATE idea_sketches SET link_number = NULL");
+    run("DROP TRIGGER idea_sketch_versions_only_wiped");
+    run(&format!(
+        "UPDATE idea_sketch_versions SET created_at_ms = {T0} + number - 1"
+    ));
+    let all = crate::db::MIGRATIONS;
+    let (_, sql) = all
+        .iter()
+        .find(|(name, _)| name.starts_with("0082_"))
+        .expect("0082");
+    let (_, rest) = sql
+        .split_once("UPDATE idea_sketches")
+        .expect("the links there are");
+    let (fill, _) = rest.split_once(';').expect("an end");
+    run(&format!("UPDATE idea_sketches{fill}"));
+    assert_eq!(drawn(&w, &w.ann)[0]["link"]["version"], 1);
 }
 
 #[test]
@@ -2376,6 +2485,16 @@ fn how_to_build_a_sketch_comes_with_the_question() {
     assert!(told("idk_1", "Who is it for?"));
     assert!(!told("idk_2", "And then?"));
     assert!(told("idk_3", "Show me"));
+    // One more is told to be a sketch of its own, and only then.
+    for (key, text, another) in [
+        ("idk_4", "Show me another", true),
+        ("idk_5", "Show me", false),
+    ] {
+        ask(&w, &tasks, &w.ann, key, json!({ "text": text })).expect("ask");
+        let along = parts(&tasks.take()[0]).1;
+        assert!(along.contains(agent::SKETCH_GUIDE), "{along}");
+        assert_eq!(along.contains(agent::ANOTHER), another, "{along}");
+    }
     // Teumi gives its model the first line of what a tool says of itself, up to 400 characters.
     for tool in agent::definitions().as_array().expect("tools") {
         let said = tool["description"].as_str().expect("description");
@@ -2428,7 +2547,7 @@ fn a_task_and_a_stranger_reach_no_other_ideas_sketch() {
     let viewer = join(&w.db, &w.ann, "usr_vi", Role::Viewer);
     assert_eq!(drawn(&w, &viewer).len(), 1);
     for (who, status) in [(&eve, 404), (&viewer, 403)] {
-        let on = block_on(writer(&w.db, who, T0).sketch_link(&w.idea, &id, true, AT));
+        let on = block_on(writer(&w.db, who, T0).sketch_link(&w.idea, &id, (true, None), AT));
         assert_eq!(on.expect_err("not theirs").status, status);
         let gone = block_on(writer(&w.db, who, T0).delete_sketch(&w.idea, &id));
         assert_eq!(gone.expect_err("not theirs").status, status);
@@ -2440,7 +2559,7 @@ fn a_task_and_a_stranger_reach_no_other_ideas_sketch() {
         .as_str()
         .expect("id")
         .to_owned();
-    let on = block_on(writer(&w.db, &eve, T0).sketch_link(&theirs, &id, true, AT));
+    let on = block_on(writer(&w.db, &eve, T0).sketch_link(&theirs, &id, (true, None), AT));
     assert_eq!(on.expect_err("another idea's").status, 404);
     assert_eq!(drawn(&w, &w.ann)[0]["link"], Value::Null);
 }

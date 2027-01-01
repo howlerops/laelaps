@@ -127,6 +127,13 @@ const story = async (machine: Machine) => {
   await pressWhenThere(app, `id:sketch-on-${drawn.id}`);
   await app.waitFor(`id:sketch-copy-${drawn.id}`, { timeout: 30000 });
   expect((await read(`/v1/ideas/${idea.id}/sketches`)).sketches[0].link.url).toMatch(/\/[0-9a-f]{32}$/);
+  // Another one is a sketch of its own, which nobody shared; what was shared stays on its link (IDEA-045).
+  await app.press("id:sketch-show");
+  await app.waitFor("text:Let Teumi add this sketch?", { timeout: 30000 });
+  await app.press("text:/^Yes, this once$/");
+  await says(app, "Another one: true.");
+  const two = (await read(`/v1/ideas/${idea.id}/sketches`)).sketches;
+  expect(two.map((s: any) => [s.title, s.version, s.link?.version ?? null])).toEqual([["The gong", 1, null], ["The bell", 2, 2]]);
 
   // From an old version it is refused, and nothing is kept of it.
   await ask("Save over version 2");

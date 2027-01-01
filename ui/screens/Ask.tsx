@@ -1082,7 +1082,7 @@ export function cutOffFrom(items: Item[]): string {
 }
 
 /** What a button said that has Teumi save something: a sketch, the page, side thoughts, thoughts. */
-const SAVES = /^(show me|draft the page for me|write the rest for me|suggest side thoughts|pick out what matters in these notes|pull out what matters from (these files|this file))$/i;
+const SAVES = /^(show me( another)?|draft the page for me|write the rest for me|suggest side thoughts|pick out what matters in these notes|pull out what matters from (these files|this file))$/i;
 
 /** What a button asked for when Teumi ended well and saved nothing, or "". It may have asked something
  * first, or somebody said no to it: then nothing is wrong. */
@@ -1118,7 +1118,7 @@ export function permission(interrupt: Item, step: Item | undefined, idea: Idea, 
   if (ours.what === "a sketch") {
     const said = lineOf(title);
     const message = said ? `“${said}”, a web page to click through.` : undefined;
-    if (writesOver(tool)) return { ask: "Let Teumi change this sketch?", message, risk: "Its earlier versions stay. If its link is on, whoever has the link sees the new one straight away.", plain: true };
+    if (writesOver(tool)) return { ask: "Let Teumi change this sketch?", message, risk: "Its earlier versions stay. If its link is on, it goes on showing the version you shared, until one of you puts the new one on it.", plain: true };
     return { ask: ours.ask, message, risk: "It changes nothing on the page. Nobody outside can open it until one of you turns on its link.", plain: true };
   }
   // Which detour: the one that is named, or this page itself. One that is not on the page yet has no name here.

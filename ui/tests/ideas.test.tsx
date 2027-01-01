@@ -82,11 +82,13 @@ const hub = (start: { title: string; body: string } | null) => {
     ...Object.fromEntries(
       [true, false].map((on) => [
         `${on ? "POST" : "DELETE"} ${HUB}/v1/ideas/id_1/sketches/ids_1/link`,
-        answer(() => {
-          links += on ? 1 : 0;
-          sketches[0]!.link = on ? { url: `https://sketch.test/${links}`, by: ADA, at_ms: ++clock } : null;
-          return { body: sketches[0] };
-        }),
+        (r: Parameters<typeof read>[0]) =>
+          answer(() => {
+            const was = sketches[0]!.link;
+            links += on && !was ? 1 : 0;
+            sketches[0]!.link = on ? { ...(was ?? { url: `https://sketch.test/${links}`, by: ADA, at_ms: ++clock }), version: read(r).version } : null;
+            return { body: sketches[0] };
+          })(),
       ]),
     ),
     [`GET ${HUB}/v1/ideas/id_1/talks`]: answer(() => ({ body: { talks: [...talks].reverse().map((t) => ({ ...t, body: undefined })) } })),
@@ -334,7 +336,22 @@ test("a sketch opens for whoever is signed in, and its link is a choice of its o
   await pressOnceFree(app, "id:sketch-on-ids_1");
   await pressWhenThere(app, "id:sketch-copy-ids_1");
   await says(app, "Copied");
-  await says(app, "Anyone with its link can open the newest version");
+  await says(app, "Anyone with its link can open version 2");
+  // Teumi builds the next one: the link stays as it is, and says so, until somebody puts that on it.
+  at.sketches[0]!.version = 3;
+  at.sketches[0]!.versions.unshift(version(3));
+  await says(app, "Its link still shows version 2. Only people signed in here can open version 3.");
+  const shown = () => (at.sketches[0]!.link as { url: string; version: number } | null);
+  expect(shown()).toMatchObject({ url: "https://sketch.test/1", version: 2 });
+  await pressOnceFree(app, "id:sketch-update-ids_1");
+  await says(app, "Anyone with its link can open version 3");
+  expect(shown()).toMatchObject({ url: "https://sketch.test/1", version: 3 });
+  expect(app.shows("id:sketch-update-ids_1")).toBe(false);
+  // And an earlier one again.
+  await pressOnceFree(app, "id:sketch-update-ids_1-1");
+  await says(app, "Its link still shows version 1.");
+  await says(app, "on the link");
+  expect(shown()).toMatchObject({ url: "https://sketch.test/1", version: 1 });
   await pressOnceFree(app, "id:sketch-open-ids_1");
   await app.waitUntil(() => app.openedUrls().includes("https://sketch.test/open/3"));
   await pressOnceFree(app, "id:sketch-off-ids_1");

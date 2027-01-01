@@ -11,7 +11,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::agent::{SKETCH_GUIDE, detour_lines, named, quoted, sketch_lines, str_of, talk_lines};
+use super::agent::{
+    ANOTHER, SKETCH_GUIDE, detour_lines, named, quoted, sketch_lines, str_of, talk_lines,
+};
 use super::cloud::{self, CLOUD, Cloud, Clouds, Wants};
 use super::{Writer, derived, detours, failed, files, get, no_key, sketches, talks};
 use crate::a2a::Threads;
@@ -505,6 +507,9 @@ impl<D: Db> Writer<'_, D> {
             if first || shows(question) {
                 along.push_str(SKETCH_GUIDE);
             }
+            if one_more(question) {
+                along.push_str(ANOTHER);
+            }
             if first || start || draft.is_some() || said.is_some() {
                 along.push_str(ASKING);
             }
@@ -816,6 +821,11 @@ fn delivered(sent: Result<(), ApiError>) -> Result<Option<bool>, ApiError> {
 /// Whether a question asks for a sketch in so many words ("Show me", the button's own).
 fn shows(question: &str) -> bool {
     question.to_lowercase().contains("show me")
+}
+
+/// Whether it asks for one more sketch ("Show me another", the button's own once there is one).
+fn one_more(question: &str) -> bool {
+    question.to_lowercase().contains("show me another")
 }
 
 /// The files on the idea by name, and which of them came with this question. The agent has no way to

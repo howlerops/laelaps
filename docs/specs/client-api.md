@@ -1558,7 +1558,7 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/detour/back` `{words, of?}` | for a detour: the idea it went off from, with these words at the end of its page; `409` when that is not `of`, the one the person saw |
 | `GET /v1/ideas/{id}/sketches` | `{sketches}`, newest first, each with its versions, without their pages (IDEA-026) |
 | `POST /v1/ideas/{id}/sketches/{sketch_id}/open` `{version?}` | `{url}`: opens the newest version, or that one, once within two minutes, in the browser of whoever asked, with its link on or off (IDEA-043); `409 no_sketch_address` as below |
-| `POST /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link on; `409 no_sketch_address` when the hub has no address for them |
+| `POST /v1/ideas/{id}/sketches/{sketch_id}/link` `{version?}` | the sketch, its link on and showing that version, the newest when it is left out (IDEA-045); `409 no_sketch_address` when the hub has no address for them |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}/link` | the sketch, its link off |
 | `DELETE /v1/ideas/{id}/sketches/{sketch_id}` | `{id, deleted: true}`: every version of it is deleted for good |
 | `GET /v1/ideas/{id}/builds` | `{builds}` whose task started, newest first, each with the pull requests that task opened (APP-001) |
@@ -1764,9 +1764,12 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   refused with `conflict` over any but the newest. One HTML document of at most 256 KB, stored to the
   letter; one that loads a script or a stylesheet, or reaches for the network, is refused. At most 50
   per idea, 500 versions of them and 20 MB in all (`409 sketches_full`). Never in a repository.
-  - `link` is `null`, or `{url, by, at_ms}` while a person has it on. `url` opens the newest version
-    for anyone who has it. An earlier one opens from the `url` in `versions`, which nobody can tell from
-    the link: it may hold what was taken out before the link was handed on. Off, or with the sketch or idea deleted, it opens
+  - `link` is `null`, or `{url, version, by, at_ms}` while a person has it on. `url` opens
+    `version` for anyone who has it, and goes on doing so when an agent saves a newer one: a person puts
+    that on the link, or an earlier one, with the same `POST` and its number (IDEA-045). On while it is
+    on, without a number, changes nothing. Another version opens from its `url` in `versions`, which
+    nobody can tell from the link: it may hold what was taken out before the link was handed on, and the
+    link doesn't say that there is a newer one. Off, or with the sketch or idea deleted, it opens
     nothing from the next visit on, and on again is another address (128 random bits). An idea that is
     brought back has its sketches, with every link off. No agent has a
     tool for it, and none is told the address.
@@ -1792,7 +1795,7 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
 - A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
 - Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete`, `idea.talk_add`,
   `idea.talk_delete`, `idea.thoughts_add`, `idea.thought_delete`, `idea.thoughts_clear`, `idea.ask`,
-  `idea.sketch_save`, `idea.sketch_link_on`, `idea.sketch_link_off`, `idea.sketch_delete`,
+  `idea.sketch_save`, `idea.sketch_link_on`, `idea.sketch_link_version`, `idea.sketch_link_off`, `idea.sketch_delete`,
   `idea.file_add`, `idea.file_delete`, `idea.file_restore`, `idea.file_purge`, `idea.delete`,
   `idea.restore` and `idea.purge`, without the words and without a link's address; the cron's own step
   is not audited. What an agent did is under its person, with the task as
