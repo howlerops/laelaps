@@ -191,8 +191,9 @@ export const unlistedOf = (items: Item[]): number =>
   }, 0);
 
 /** What a step with no words of its own did: "Changed 118 files". */
-function didLine(step: Pick<WorkStep, "changed" | "ran" | "helpers" | "used">): string {
+function didLine(step: Pick<WorkStep, "changed" | "ran" | "helpers" | "used" | "now">): string {
   if (step.changed.length > 0) return `Changed ${plural(step.changed.length, "file")}`;
+  if (WRITES.has(step.now?.toolKind ?? "")) return "Changing a file";
   if (step.ran.length === 1) return clip(`Ran ${step.ran[0]!.command}`, NAME_MAX);
   if (step.ran.length > 1) return `Ran ${plural(step.ran.length, "command")}`;
   if (step.helpers.length > 0) return `Started ${plural(step.helpers.length, "helper")}`;

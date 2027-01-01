@@ -32,7 +32,8 @@ with the person's words, and open on a press. The Files tab is the whole task.
 - Order: what stood before the plan, then the plan's own order.
 
 **Name.** The point's text. Without a plan, the first sentence of what the agent said, 60 characters at
-most. Without words, what it did: "Changed 118 files", "Ran cargo test", "Looked around"; such a row has no count of its own.
+most. Without words, what it did: "Changed 118 files", "Ran cargo test", "Looked around", and "Changing a file" while its
+first change runs or waits for a yes; such a row has no count of its own.
 
 **Why.** What the agent said between the call before and the step's first call; if nothing, its first words
 in the step. Without a plan, what is left after the name's sentence, or all of it when the name was cut; then no words means the name said it all. Markdown's marks go, and 200 characters
@@ -50,6 +51,9 @@ closed row then also says "1 failed" in red, when no later run of that command p
 | Changed | every file its calls changed, a command's too | "37 to read, 57 folded" and +/− |
 | Ran | commands | "cargo test 3 times: 2 failed, last passed" |
 | Used | tools of any other kind | their names |
+
+**A file counts once its call has ended well.** An agent tells the lines of a change before it writes them, also while it
+waits for a yes. Until the call has ended, and after a no, the file is in no list, no count and no +/−.
 | Helpers | helpers it started | "2 helpers, 1 working" |
 | Thought | the agent's own thoughts, where it tells them | "3 times" |
 | Now | the call that is going on | the command, and for how long |

@@ -652,7 +652,9 @@ function namedOf(value: unknown): Item["named"] {
 export function changedFiles(items: Item[]): Changed[] {
   const files = new Map<string, Changed>();
   for (const item of items) {
-    if (item.status === "failed") continue;
+    // A call tells its diff before it writes, also while it waits for a yes: nothing has changed yet,
+    // and after a no (it ends as failed) nothing ever did.
+    if (item.status === "failed" || going(item.status)) continue;
     // An edit that takes a passage out leaves nothing in its place, and the file stays.
     const takes = item.toolKind === "delete" || item.toolKind === "move" || item.toolKind === "execute" || !!commandOf(item);
     for (const diff of item.diffs ?? []) {

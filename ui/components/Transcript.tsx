@@ -83,8 +83,9 @@ function UserLine(props: { item: Item; by: string }) {
         <View class="flex-row flex-wrap gap-1.5">
           <Each of={props.item.files ?? []}>
             {(name) => (
-              <View class="h-6 flex-row items-center rounded-sm bg-accent px-2">
-                <Text class="font-mono text-meta text-muted-foreground">{name()}</Text>
+              // No wider than the message: a long name takes a second line there, and is cut after that.
+              <View testID={`file-of-${props.item.key}`} class="min-h-6 max-w-full flex-row items-center rounded-sm bg-accent px-2 py-0.5">
+                <Text class="shrink font-mono text-meta text-muted-foreground line-clamp-2">{name()}</Text>
               </View>
             )}
           </Each>
@@ -99,6 +100,8 @@ function AgentText(props: { item: Item }) {
     <View testID={`msg-${props.item.key}`} accessibilityLabel={lineOf(props.item) ?? undefined}>
       <TextView
         markdown={withoutSuggestions(props.item.text ?? "")}
+        // What stands on a line of its own stays there, as the agent's own terminal shows it.
+        preserveLineBreaks
         class={join(PROSE, "gap-3")}
         classes={{
           paragraph: PROSE,
