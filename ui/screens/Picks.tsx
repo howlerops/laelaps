@@ -14,39 +14,38 @@ const WAIT_MS = 15_000;
 export function Picks(props: { threadId: string; session: unknown; /** The agent can hear of a change now. */ awake: boolean; agent: string; /** Its agent asks another way only from its next turn on (Claude Code). */ atNext?: boolean }) {
   const open = signal(false);
   const note = signal("");
-  /** The change on its way: what was pressed, and whether it is late. */
-  const sent = signal<{ id: string; value: string; late: boolean } | null>(null);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  cleanup(() => clearTimeout(timer));
+  /** The changes on their way, one for each choice pressed: what was pressed, and whether it is late. */
+  const sent = signal<Record<string, { value: string; late: boolean }>>({});
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  cleanup(() => timers.forEach((t) => clearTimeout(t)));
   const picks = computed(() => picksOf(props.session));
-  const settle = () => {
-    clearTimeout(timer);
-    sent.set(null);
+  const settle = (id: string) => {
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+    const { [id]: _gone, ...rest } = untracked(sent);
+    sent.set(rest);
   };
   // The state says it: the change is through, whoever made it.
   effect(() => {
     const on = sent();
-    if (on && picks().some((pick) => pick.id === on.id && pick.now === on.value)) {
+    const through = picks().filter((pick) => on[pick.id]?.value === pick.now);
+    if (through.length > 0) {
       untracked(() => {
-        settle();
-        note.set("");
+        for (const pick of through) settle(pick.id);
+        if (Object.keys(sent()).length === 0) note.set("");
       });
     }
   });
-  const choose = async (pick: Pick, value: string) => {
-    if (sent()?.late === false) return;
-    if (value === pick.now) {
-      settle();
-      note.set("");
-      return;
-    }
-    clearTimeout(timer);
-    sent.set({ id: pick.id, value, late: false });
-    note.set("");
+  // Jan 1 (live run): a press while another change was on its way was dropped, so picking the mode,
+  // the model and the effort one after another kept the old model. Every press now goes, one after
+  // another in the order pressed; a later press on the same choice replaces one not sent yet.
+  let tail: Promise<void> = Promise.resolve();
+  const post = async (id: string, value: string) => {
+    if (untracked(sent)[id]?.value !== value) return;
     try {
-      await request("POST", `/v1/threads/${encodeURIComponent(props.threadId)}/session`, { body: pickBody(pick.id, value), key: true });
+      await request("POST", `/v1/threads/${encodeURIComponent(props.threadId)}/session`, { body: pickBody(id, value), key: true });
     } catch (error) {
-      settle();
+      if (untracked(sent)[id]?.value === value) settle(id);
       note.set(
         error instanceof ApiError && error.status === 403 ? "Only the person whose task this is can change it."
         : error instanceof ApiError ? `That didn't change (${error.status}). Try again.`
@@ -54,14 +53,35 @@ export function Picks(props: { threadId: string; session: unknown; /** The agent
       );
       return;
     }
-    if (sent()?.value !== value) return;
+    if (untracked(sent)[id]?.value !== value) return;
     if (!props.awake) note.set("It changes when the task's computer is awake again.");
-    timer = setTimeout(() => {
-      const on = sent();
-      if (!on) return;
-      sent.set({ ...on, late: true });
-      note.set(props.awake ? `${props.agent} hasn't taken it yet, so what it had still counts.` : "It changes when the task's computer is awake again.");
-    }, WAIT_MS);
+    clearTimeout(timers.get(id));
+    timers.set(
+      id,
+      setTimeout(() => {
+        const on = untracked(sent)[id];
+        if (!on || on.value !== value) return;
+        sent.set({ ...untracked(sent), [id]: { ...on, late: true } });
+        note.set(props.awake ? `${props.agent} hasn't taken it yet, so what it had still counts.` : "It changes when the task's computer is awake again.");
+      }, WAIT_MS),
+    );
+  };
+  const choose = (pick: Pick, value: string) => {
+    const on = untracked(sent)[pick.id];
+    if (on?.value === value && !on.late) return;
+    if (value === pick.now) {
+      // Back to what it has: nothing to wait for, but a change still on its way is taken back.
+      if (on) {
+        settle(pick.id);
+        tail = tail.then(() => request("POST", `/v1/threads/${encodeURIComponent(props.threadId)}/session`, { body: pickBody(pick.id, value), key: true }).then(() => undefined, () => undefined));
+      }
+      note.set("");
+      return;
+    }
+    clearTimeout(timers.get(pick.id));
+    sent.set({ ...untracked(sent), [pick.id]: { value, late: false } });
+    note.set("");
+    tail = tail.then(() => post(pick.id, value));
   };
   return (
     <If when={picks().length > 0}>
@@ -87,14 +107,14 @@ export function Picks(props: { threadId: string; session: unknown; /** The agent
                   <Each of={pick().choices} key={(choice) => choice.id}>
                     {(choice) => {
                       const chosen = () => pick().now === choice().id;
-                      const going = () => sent()?.id === pick().id && sent()?.value === choice().id;
+                      const going = () => sent()[pick().id]?.value === choice().id;
                       return (
                         <BaseButton
                           testID={`pick-${pick().id}-${choice().id}`}
                           role="radio"
                           accessibilityLabel={choice().name}
                           accessibilityState={{ selected: chosen(), busy: going() }}
-                          onPress={() => void choose(pick(), choice().id)}
+                          onPress={() => choose(pick(), choice().id)}
                           class="min-h-9 max-wide:min-h-11 flex-row items-start gap-2 rounded-md px-2 py-1.5 hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                         >
                           <View class="w-4 items-center pt-0.5">
@@ -109,7 +129,7 @@ export function Picks(props: { threadId: string; session: unknown; /** The agent
                             </If>
                           </View>
                           <If when={going()}>
-                            <Text class="pt-0.5 text-meta text-muted-foreground">{sent()?.late ? "Waiting" : "Changing…"}</Text>
+                            <Text class="pt-0.5 text-meta text-muted-foreground">{sent()[pick().id]?.late ? "Waiting" : "Changing…"}</Text>
                           </If>
                         </BaseButton>
                       );
