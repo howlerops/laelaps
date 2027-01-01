@@ -9,8 +9,10 @@ import { ago } from "../ideas";
 
 type Step = "ship" | "undo" | "off" | "no";
 /** A question, with what the person saw when it opened: their yes is to that, whatever comes in meanwhile. */
-type Question = { step: Step; view: string; number: number; live: Live | null; mine: boolean };
+type Question = { step: Step; view: string; number: number; server: boolean; live: Live | null; mine: boolean };
 
+/** Who gets in where Cloudflare asks for a sign-in (APP-009). */
+const LISTED = "Only people on the sign-in list can open it.";
 /** How often it is looked for while it is on its way. */
 const LOOK_MS = 3000;
 
@@ -29,23 +31,25 @@ export function LiveApp(props: { newest: AppView; live: Live | null; onChange: (
   const there = () => isThere(props.live);
   const isNewest = () => there() && props.live!.view_id === props.newest.id;
   /** What waits for a second person's yes, and whether that is somebody else's than whoever asked. */
-  const waits = () => (props.live?.state === "asked" ? props.live.asked : undefined);
+  const waits = () => props.live?.asked;
   const mine = () => waits()?.by.id === session()?.user?.id;
-  /** Laelaps can't put a version with a server of its own on the internet yet (APP-008). */
-  const served = () => props.newest.server === true;
   const size = () => (isWide() ? "sm" : "md");
   const words = (): { ask: string; yes: string } => {
     const q = asking();
     if (!q) return { ask: "", yes: "" };
     const live = q.live;
     if (q.step === "undo") {
-      if (live?.state === "off") return { ask: "Put it back on the internet? Anyone with the address can open it.", yes: "Put it back" };
-      return { ask: `Put back what was live before, from ${ago(live?.undo?.at_ms ?? 0)}? It takes a moment. What people saved in the app stays as it is now: Undo can't change that.`, yes: "Undo" };
+      if (live?.state === "off") return { ask: `Put it back on the internet? ${live.closed ? LISTED : "Anyone with the address can open it."}`, yes: "Put it back" };
+      return { ask: `Put back what was live before, from ${ago(live?.undo?.at_ms ?? 0)}? It takes a moment. What people saved in the app stays as it is now: Undo can't change that.${live?.server && live.undo?.closed === false ? " Its address opens for everyone again, as it did then." : ""}`, yes: "Undo" };
     }
     if (q.step === "no") return q.mine ? { ask: "Take it back? Nothing goes on the internet.", yes: "Take it back" } : { ask: `Say no to it? Nothing goes on the internet, and ${live?.asked?.by.name ?? "whoever asked"} can ask again.`, yes: "Say no" };
     if (q.step === "off") return { ask: "Take it off the internet? Its address stops working for everyone. You can put it back.", yes: "Take it off" };
-    if (isThere(live)) return { ask: `Replace what is live with version ${q.number}? The address stays the same, and Undo puts the old one back.`, yes: "Update it" };
-    return { ask: `Put version ${q.number} on the internet? Anyone with the address can open it.`, yes: "Put it live" };
+    if (isThere(live)) {
+      const shuts = q.server && !live!.server ? ` From then on it keeps what people save, and ${live!.closed ? "still " : ""}only people on the sign-in list can open it.` : "";
+      return { ask: `Replace what is live with version ${q.number}? The address${q.server && live!.server ? " and what people saved stay" : " stays"} the same, and Undo puts the old one back.${shuts}`, yes: "Update it" };
+    }
+    if (q.server) return { ask: `Put version ${q.number} on the internet? ${LISTED} It keeps what they save.`, yes: "Put it live" };
+    return { ask: `Put version ${q.number} on the internet? Anyone with the address can open it, unless Cloudflare asks for a sign-in there.`, yes: "Put it live" };
   };
   const act = async () => {
     const q = asking();
@@ -53,7 +57,7 @@ export function LiveApp(props: { newest: AppView; live: Live | null; onChange: (
     busy.set(true);
     note.set("");
     try {
-      const after = await (q.step === "no" ? declineLive(q.view) : q.step === "ship" ? putLive(q.view, q.live) : q.step === "undo" ? undoLive(q.live!) : takeOff(q.live!));
+      const after = await (q.step === "no" ? declineLive(q.view) : q.step === "ship" ? putLive(q.view, q.server, q.live) : q.step === "undo" ? undoLive(q.live!) : takeOff(q.live!));
       if (alive) props.onChange(after);
     } catch (error) {
       if (!alive) return;
@@ -67,7 +71,7 @@ export function LiveApp(props: { newest: AppView; live: Live | null; onChange: (
   const ask = (step: Step) => {
     note.set("");
     const theirs = waits() && (step === "no" || !mine()) ? waits() : undefined;
-    asking.set({ step, view: theirs?.view_id ?? props.newest.id, number: theirs?.number ?? props.newest.number, live: props.live, mine: mine() });
+    asking.set({ step, view: theirs?.view_id ?? props.newest.id, number: theirs?.number ?? props.newest.number, server: (theirs ? theirs.server : props.newest.server) === true || props.live?.server === true, live: props.live, mine: mine() });
   };
   const look = async () => {
     const said = await openApp(waits()!.view_id);
@@ -85,11 +89,15 @@ export function LiveApp(props: { newest: AppView; live: Live | null; onChange: (
   const line = () => {
     const live = props.live;
     if (busy() && (asking()?.step === "ship" || asking()?.step === "undo")) return "Putting it on the internet…";
-    if (waits()) return mine() ? "Waiting for the yes of someone else here, since anyone could open it." : `${waits()!.by.name} wants to put version ${waits()!.number} on the internet, ${ago(waits()!.at_ms)}. It takes your yes too, since anyone could open it.`;
+    if (waits()) {
+      const since = waits()!.server ? "since it keeps what people save" : "since anyone could open it";
+      return mine() ? `Waiting for the yes of someone else here, ${since}.` : `${waits()!.by.name} wants to put version ${waits()!.number} on the internet, ${ago(waits()!.at_ms)}. It takes your yes too, ${since}.`;
+    }
     if (live?.state === "sending") return "Putting it on the internet…";
-    if (live?.state === "checking" && live.new_address) return "Sent. The address is new, so it takes about two minutes until it opens for everyone…";
+    if (live?.state === "checking" && live.new_address) return `Sent. The address is new, so it takes about two minutes until it opens${live.closed ? "" : " for everyone"}…`;
+    if (live?.state === "checking" && live.late && live.server && live.closed) return "It was sent, but Cloudflare doesn't ask for its sign-in there yet. Until it does, the app stays shut. Laelaps keeps looking.";
     if (live?.state === "checking") return live.late ? "It was sent, but its page doesn't answer as it should yet. Laelaps keeps looking." : "Sent. Checking that its page opens…";
-    if (live?.state === "live") return `Live, put there ${ago(live.at_ms ?? 0)}${live.by ? ` by ${live.by}` : ""}.${isNewest() ? "" : " The version above isn't live yet."}`;
+    if (live?.state === "live") return `Live, put there ${ago(live.at_ms ?? 0)}${live.by ? ` by ${live.by}` : ""}.${live.closed ? ` ${LISTED}` : ""}${isNewest() ? "" : " The version above isn't live yet."}`;
     if (live?.state === "off") return `Taken off the internet ${ago(live.at_ms ?? 0)}.`;
     return "";
   };
@@ -105,7 +113,7 @@ export function LiveApp(props: { newest: AppView; live: Live | null; onChange: (
         when={asking() !== null}
         else={
           <View class="flex-row flex-wrap items-center gap-2">
-            <If when={!isNewest() && !onWay() && !(waits() && mine()) && !served()}>
+            <If when={!isNewest() && !onWay() && !(waits() && mine())}>
               <Button testID="live-app-ship" size={size()} label={there() ? "Update the live app" : "Put it live"} onPress={() => ask("ship")} />
             </If>
             <If when={!!waits() && waits()!.view_id !== props.newest.id}>
@@ -134,9 +142,6 @@ export function LiveApp(props: { newest: AppView; live: Live | null; onChange: (
             <Button testID="live-app-no" variant="ghost" size={size()} label="Not now" disabled={busy()} onPress={() => asking.set(null)} />
           </View>
         </View>
-      </If>
-      <If when={served() && asking() === null}>
-        <Meta testID="live-app-served">{there() ? "The version above has a server. Laelaps can't put those live yet, so the one before stays." : "Laelaps can't put apps with a server live yet."}</Meta>
       </If>
       <If when={!!note() || !!props.live?.failed}>
         <Text testID="live-app-note" class="text-row leading-[1.45] text-destructive">{note() || props.live!.failed!}</Text>

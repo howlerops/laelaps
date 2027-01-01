@@ -339,6 +339,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0083_sketch_link_version.sql",
         include_str!("../../migrations/0083_sketch_link_version.sql"),
     ),
+    (
+        "0084_live_servers.sql",
+        include_str!("../../migrations/0084_live_servers.sql"),
+    ),
 ];
 
 /// One result row: column name to JSON value (what D1 returns for an object row).

@@ -1834,7 +1834,7 @@ Worker (`crates/desk-worker`), forwarded by the hub.
 | ----- | ------ |
 | `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live}`: `apps` newest first, `{id, number, app, title, files, bytes, commit, changed, server, by, created_at_ms}`, `server` being whether it has one of its own, `app` being which app it is a copy of; `live`, by `app`, how each stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps |
 | `POST /v1/apps/{id}/open` | viewer; 201 `{url}`: opens it once, within two minutes, in the browser it is opened in; `409 no_app_address` when the hub has no address for apps |
-| `POST /v1/apps/{id}/live` | member; `{public: true, instead_of}`: puts the view on the internet; answers the live app |
+| `POST /v1/apps/{id}/live` | member; `{public: true, instead_of}`, or `{signed_in: true, instead_of}` for a view with a server: puts it on the internet; answers the live app |
 | `GET /v1/live` | viewer; `{apps}`: every live app of the org, also of tasks that were deleted |
 | `POST /v1/live/{app_id}/undo` | member; `{to}`, a version: puts back what was live before; answers the live app |
 | `POST /v1/live/{app_id}/off` | member; its address stops answering; answers the live app |
@@ -1858,8 +1858,7 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   version find the same things in it, and a new version starts empty. It goes a week after its last use. Of
   what a page sends, the server gets its path, query, body and a few headers; of its answer, the page gets
   the status, the body, the type and `x-…` headers, never a cookie or a redirect. A server that fails
-  answers `502` with its own words. WebSockets and alarms are not there. An app with a server is not put on
-  the internet yet: `409 has_server`.
+  answers `502` with its own words. WebSockets and alarms are not there.
 - **Going live** (APP-004). A person's press alone does it; no tool of an agent leads here. What goes live is
   the files of the view as people opened them, each with the type it is served as, on
   `https://<name>.<apps' account>.workers.dev`. `public` has to be `true`: anybody with the address can open
@@ -1867,21 +1866,41 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   so. The files are looked through for keys once more (`409 private`). The same folder of the same repo is the
   same app, over all tasks, and keeps its address; a folder outside a repo is one app per task. A name another
   Worker of the account has is never taken.
+- **Going live with a server** (APP-009). Such an app keeps what people save, so its address opens only for the
+  people whom Cloudflare Access signs in: `signed_in` has to be `true`, and `public` is no yes to it. Before
+  anything of it is sent, the hub opens the address of a Worker that has nothing as a stranger would. `409
+  no_sign_in` when Cloudflare lets a stranger in there; `409 door_new` the very first time, when that Worker was
+  made just now and is there in two minutes. The app is two Workers: a front at its address, which is the hub's
+  own code, serves the files and checks Access' signed token on every request (issuer, audience, end, a person's
+  email), so it stays shut (`403`) when that sign-in is switched off; and its server, in a Worker without an
+  address, which the front alone calls. `/api/` is as in a preview, except that the page is at the root of its
+  address with an origin of its own, and calls from another site are refused. `App` has one store for good: updates, Undo and Take
+  it off leave what is in it. Once an app has had a server, each version is behind the sign-in, also one of
+  files alone; only Undo to a version from before opens it again. `409 open_to_all` when Cloudflare has a rule that
+  lets everybody into that app, and `409 sign_in_changed` for an Undo to a version that takes a sign-in which is no more.
+  A service worker is refused, since it would outlive its version. The network is taken from its code by a module that runs before it, which is weaker than the
+  preview's (docs/ops/hub.md, "Apps"). Who is on the list is set in Cloudflare alone.
 - **The first time takes two** (APP-007). Where the org has two people or more who can (member and up), an app
   that was never live needs a second one's yes: the first `POST` answers `{state: "asked", asked: {view_id,
   number, title, by, at_ms}}`, and the same `POST` for the same view by somebody else puts it live. `DELETE
-  /v1/apps/{id}/live` takes it back, or says no. Updates, Undo and Take it off take one person. Audited as
+  /v1/apps/{id}/live` takes it back, or says no. The
+  first version with a server takes two as well, also of an app that is live: then `asked` stands in the live app,
+  with `server: true`. Updates, Undo and Take it off take one person. Audited as
   `app.live_ask` and `app.live_no`.
-- **A live app** is `{id, title, url, state, version, view_id, by, at_ms, new_address, late, undo, failed}`. `state` is
+- **A live app** is `{id, title, url, state, version, view_id, by, at_ms, new_address, late, closed, server, undo, failed}`. `closed` is
+  whether its address asks a stranger to sign in, so only the people on that list get in. `server`: a version with one
+  was live, so the app may keep things.
+  `state` is
   `none` (it never got there), `sending`, `checking`, `live` or `off`. After it was sent it is `checking` until
   the public address, opened as anybody would, answers with those files and types: the front page, the largest
   file and one of each other type. An address that had nothing on it opens for people one by one, so for two
   minutes from then on it stays `checking`, with `new_address: true`. `sending` also covers one whose end isn't known yet: the hub asks Cloudflare which version
-  answers and whether the address does, and never says more than it knows. Each `GET` looks again; `late` after two minutes more. `failed` says in words why the last try
+  answers and whether the address does, and never says more than it knows. Each `GET` looks again; `late` after two minutes more. What is behind a sign-in can't be seen from outside: there it is `live` once the address asks
+  for it, and with a server only for the very one its front takes. `failed` says in words why the last try
   did not get there; what was live before still is. One change at a time: `409 busy`.
 - **Undo** puts back the version that was live before, as Cloudflare kept it: nothing is built again. `undo` is
-  that version, `{version, at_ms}`, or `null`. Undoing an undo goes forth again; undoing `off` puts the same
-  version back. It changes the app's files alone: what people saved in the app stays as it is.
+  that version, `{version, at_ms, closed}`, or `null`. Undoing an undo goes forth again; undoing `off` puts the same
+  version back. It changes the app's files, and with a server its code: what people saved in the app stays as it is.
 - Without the two secrets of the apps' account (docs/ops/hub.md, "Apps") nothing of this is offered, and the
   routes answer `409 no_apps_account`.
 - Audited as `app.live`, `app.live_undo` and `app.live_off`.

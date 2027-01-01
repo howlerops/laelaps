@@ -183,6 +183,9 @@ jobs:
       - name: The rules for a task's steps and files (docs/ux/steps-examples.json, shared with Teumi)
         if: matrix.host == 'headless'
         run: node --test ui/worksteps.test.mjs
+      - name: The Workers of a live app with a server (who gets in, and that it has no way out)
+        if: matrix.host == 'headless'
+        run: node --test crates/hub/src/apps/worker/worker.test.mjs
       - name: Package the app for the hub (fails loudly if nsh cannot)
         run: SM_REQUIRE_UI=1 bash scripts/hub-assets.sh
       - name: App tests against a local hub (headless)

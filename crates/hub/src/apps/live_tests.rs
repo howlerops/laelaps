@@ -9,7 +9,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use super::cloudflare::{ADDRESS, API, Account, Body, Call, Host, Page, form};
+use super::cloudflare::{ADDRESS, API, Account, Body, Call, Host, Page, SignIn, form};
 use super::folder;
 use super::live::{self, Yes};
 use super::views;
@@ -24,9 +24,24 @@ const KEY: &str = "cfat-the-key-of-the-apps";
 
 type Files = BTreeMap<String, (String, Vec<u8>)>;
 
+/// One version of a Worker: its files, its modules, and what else was said of it.
+#[derive(Default, Clone)]
+struct Version {
+    files: Files,
+    modules: Files,
+    metadata: Value,
+}
+
+/// Where Cloudflare sends a stranger who has to sign in first.
+fn login(team: &str, aud: &str) -> String {
+    format!(
+        "https://{team}.cloudflareaccess.com/cdn-cgi/access/login/x.workers.dev?kid={aud}&redirect_url=%2F&meta=e30"
+    )
+}
+
 #[derive(Default)]
 struct Script {
-    versions: Vec<Files>,
+    versions: Vec<Version>,
     deployed: usize,
     open: bool,
     previews: bool,
@@ -48,6 +63,9 @@ struct Cloud {
     /// How many looks at a public page still get what was there before.
     slow: usize,
     urls: Vec<String>,
+    /// Where the account's sign-in sends a stranger, and the Workers that it lets everybody into.
+    sign_in: Option<String>,
+    everyone: Vec<String>,
 }
 
 struct Stand(RefCell<Cloud>, Rc<Fake>);
@@ -108,18 +126,28 @@ impl Cloud {
                 })
             }
             ("PUT", ["scripts", name]) => {
-                let files = self.set(call);
+                let version = self.version(call);
+                assert!(
+                    !self.scripts.get(*name).is_some_and(|script| {
+                        script
+                            .versions
+                            .iter()
+                            .any(|one| one.metadata["migrations"] != Value::Null)
+                    }),
+                    "Cloudflare takes a class once"
+                );
                 let script = self.scripts.entry((*name).to_owned()).or_default();
-                script.versions.push(files);
+                script.versions.push(version);
                 script.deployed = script.versions.len() - 1;
                 ok(json!({ "id": name }))
             }
             ("POST", ["scripts", name, "versions"]) => {
-                let files = self.set(call);
+                let version = self.version(call);
+                assert_eq!(version.metadata.get("migrations"), None);
                 let Some(script) = self.scripts.get_mut(*name) else {
                     return none;
                 };
-                script.versions.push(files);
+                script.versions.push(version);
                 ok(json!({ "id": format!("v{}", script.versions.len() - 1) }))
             }
             ("GET", ["scripts", name, "deployments"]) => match self.scripts.get(*name) {
@@ -160,15 +188,41 @@ impl Cloud {
         }
     }
 
-    /// The files of an upload, by its token.
-    fn set(&self, call: &Call) -> Files {
+    /// What an upload makes: its files, by their token, and its modules.
+    fn version(&self, call: &Call) -> Version {
         let Body::Form(parts) = &call.body else {
             panic!("a form")
         };
-        assert_eq!((parts.len(), &*parts[0].name), (1, "metadata"));
+        assert_eq!(parts[0].name, "metadata");
         let metadata: Value = serde_json::from_slice(&parts[0].bytes).expect("json");
-        assert_eq!(metadata.get("main_module"), None);
-        let jwt = metadata["assets"]["jwt"].as_str().expect("jwt");
+        let modules: Files = parts[1..]
+            .iter()
+            .map(|part| (part.name.clone(), (part.kind.clone(), part.bytes.clone())))
+            .collect();
+        // A Worker has a main module among its modules, or neither.
+        match metadata["main_module"].as_str() {
+            Some(main) => assert!(modules.contains_key(main), "{main}"),
+            None => assert!(modules.is_empty()),
+        }
+        // What it binds has to be there.
+        for binding in metadata["bindings"].as_array().into_iter().flatten() {
+            if let Some(script) = binding["script_name"].as_str() {
+                let there = &self.scripts[script].versions[0].metadata;
+                assert_eq!(there["migrations"]["new_sqlite_classes"], json!(["App"]));
+            }
+        }
+        let files = match metadata["assets"]["jwt"].as_str() {
+            Some(jwt) => self.files(jwt),
+            None => Files::new(),
+        };
+        Version {
+            files,
+            modules,
+            metadata,
+        }
+    }
+
+    fn files(&self, jwt: &str) -> Files {
         let n: usize = jwt
             .strip_prefix("whole-")
             .or_else(|| jwt.strip_prefix("set-").and_then(|s| s.strip_suffix("-0")))
@@ -217,11 +271,13 @@ impl Host for Stand {
     async fn page(&self, url: &str) -> Result<Page, String> {
         let mut cloud = self.0.borrow_mut();
         cloud.urls.push(url.to_owned());
-        let nothing = || Page {
-            status: 404,
+        let page = |status, text: &str, location| Page {
+            status,
             kind: "text/html".to_owned(),
-            bytes: b"There is nothing here yet".to_vec(),
+            location,
+            bytes: text.as_bytes().to_vec(),
         };
+        let nothing = || page(404, "There is nothing here yet", None);
         let rest = url.strip_prefix("https://").expect("https");
         let (host, path) = rest.split_once('/').expect("a path");
         let path = path.split('?').next().unwrap_or_default();
@@ -233,12 +289,25 @@ impl Host for Stand {
         let Some(script) = cloud.scripts.get(name).filter(|script| script.open) else {
             return Ok(nothing());
         };
+        if let Some(to) = &cloud.sign_in
+            && !cloud.everyone.iter().any(|one| one == name)
+        {
+            return Ok(page(302, "", Some(to.clone())));
+        }
+        let version = &script.versions[script.deployed];
+        if version.metadata["bindings"] != Value::Null {
+            return Ok(page(403, "This app is closed.", None));
+        }
+        if version.files.is_empty() {
+            return Ok(page(200, "Nothing is here.", None));
+        }
         let path = if path.is_empty() { "index.html" } else { path };
         let path = path.replace("%20", " ");
-        let (kind, bytes) = &script.versions[script.deployed][&format!("/{path}")];
+        let (kind, bytes) = &version.files[&format!("/{path}")];
         Ok(Page {
             status: 200,
             kind: kind.clone(),
+            location: None,
             bytes: bytes.clone(),
         })
     }
@@ -306,9 +375,58 @@ impl World {
         rows[0]["id"].as_str().expect("id").to_owned()
     }
 
+    /// A task shows an app with a server, which says `words`.
+    fn serve(&self, page: &str, words: &str) -> String {
+        let view = self.show("ann/bars:dist", "Bars", page);
+        let index = format!(
+            "import {{ connect }} from \"cloudflare:sockets\"; import x from './index_bg.wasm'; \
+             export class App {{ say = '{words}' }}"
+        );
+        use crate::attachments::store::Blobs as _;
+        for (n, bytes) in [index.into_bytes(), b"\0asm".to_vec()]
+            .into_iter()
+            .enumerate()
+        {
+            let key = format!("apps/org_1/{view}/server/{n}");
+            block_on(self.blobs.put(&key, bytes, "x")).expect("put");
+        }
+        let sql = format!(
+            "UPDATE app_views SET server = '[\"index.js\",\"index_bg.wasm\"]' WHERE id = '{view}'"
+        );
+        block_on(self.db.execute(&sql, &[])).expect("server");
+        view
+    }
+
+    /// The account's sign-in is on, and Laelaps has seen that before.
+    fn closed(&self) {
+        self.cloud().sign_in = Some(login("ours", &"a".repeat(64)));
+        let door = Script {
+            versions: vec![Version::default()],
+            open: true,
+            ..Script::default()
+        };
+        self.cloud().scripts.insert("laelaps-door".to_owned(), door);
+    }
+
     fn ship(&self, view: &str, instead_of: Option<i64>, now: i64) -> Result<Value, ApiError> {
+        self.press(view, (true, false), instead_of, now)
+    }
+
+    /// The yes to an app that keeps things, for the people who sign in.
+    fn ship_closed(&self, view: &str, was: Option<i64>, now: i64) -> Result<Value, ApiError> {
+        self.press(view, (false, true), was, now)
+    }
+
+    fn press(
+        &self,
+        view: &str,
+        (public, signed_in): (bool, bool),
+        instead_of: Option<i64>,
+        now: i64,
+    ) -> Result<Value, ApiError> {
         let yes = Yes {
-            public: true,
+            public,
+            signed_in,
             instead_of,
         };
         block_on(live::ship(
@@ -361,7 +479,7 @@ impl World {
         let cloud = self.cloud();
         let script = cloud.scripts.get(name).filter(|script| script.open)?;
         assert!(!script.previews, "a version has an address of its own");
-        let (_, bytes) = &script.versions[script.deployed]["/index.html"];
+        let (_, bytes) = &script.versions[script.deployed].files["/index.html"];
         Some(String::from_utf8(bytes.clone()).expect("text"))
     }
 }
@@ -404,7 +522,7 @@ fn an_app_goes_live_as_people_tried_it_and_counts_once_its_page_answers() {
     assert_eq!(live["view_id"], *one);
     assert_eq!(w.front("sorting-visualizer").as_deref(), Some("one"));
     let cloud = w.cloud();
-    let files = &cloud.scripts["sorting-visualizer"].versions[0];
+    let files = &cloud.scripts["sorting-visualizer"].versions[0].files;
     assert_eq!(
         files["/sort.wasm"],
         ("application/wasm".to_owned(), b"\0asm".to_vec())
@@ -489,6 +607,7 @@ fn nothing_goes_live_without_a_persons_yes_to_that() {
     let one = w.show("ann/bars:dist", "Bars", "one");
     let no = Yes {
         public: false,
+        signed_in: false,
         instead_of: None,
     };
     let sent = live::ship(&*w.db, &w.blobs, &w.account, &w.ann, (&one, no), T0);
@@ -515,17 +634,385 @@ fn nothing_goes_live_without_a_persons_yes_to_that() {
     assert!(w.cloud().calls.is_empty());
 }
 
+/// What the server of the app answers with now, by its code.
+fn says(w: &World) -> String {
+    let cloud = w.cloud();
+    let script = &cloud.scripts["laelaps-server-bars"];
+    assert!(!script.open, "the app's code has an address of its own");
+    let (kind, bytes) = &script.versions[script.deployed].modules["index.js"];
+    assert_eq!(kind, "application/javascript+module");
+    let text = String::from_utf8(bytes.clone()).expect("text");
+    let (_, rest) = text.split_once("say = '").expect("words");
+    rest.split('\'').next().expect("words").to_owned()
+}
+
 #[test]
-fn an_app_with_a_server_stays_a_preview() {
+fn an_app_with_a_server_goes_live_for_those_who_sign_in_alone() {
     let w = World::new();
-    let view = w.show("ann/bars:dist", "Bars", "<p>one");
-    let sql = "UPDATE app_views SET server = '[\"index.js\"]'";
-    block_on(w.db.execute(sql, &[])).expect("sql");
-    let refused = w.ship(&view, None, T0).unwrap_err();
-    assert_eq!((refused.status, refused.code), (409, "has_server"));
-    assert!(w.cloud().scripts.is_empty() && w.cloud().calls.is_empty());
-    let sql = "SELECT 1 AS one FROM live_apps UNION SELECT 1 FROM live_asks";
-    assert!(block_on(w.db.query(sql, &[])).expect("rows").is_empty());
+    w.closed();
+    let one = w.serve("<p>one", "one");
+    // The yes to an address that anybody can open is no yes to this, and the reverse.
+    assert_eq!(w.ship(&one, None, T0).unwrap_err().status, 400);
+    let files = w.show("ann/other:dist", "Other", "x");
+    assert_eq!(w.ship_closed(&files, None, T0).unwrap_err().status, 400);
+    assert!(w.cloud().calls.is_empty());
+
+    let live = w.ship_closed(&one, None, T0).expect("ship");
+    assert_eq!(live["url"], "https://bars.our-apps.workers.dev");
+    assert_eq!(
+        (&live["state"], &live["closed"], &live["server"]),
+        (&json!("checking"), &json!(true), &json!(true))
+    );
+    {
+        let cloud = w.cloud();
+        // At the address: our own front, which has the files and knows whose sign-in counts.
+        let front = &cloud.scripts["bars"].versions[0];
+        assert_eq!(front.metadata["assets"]["config"]["run_worker_first"], true);
+        let bindings = front.metadata["bindings"].to_string();
+        for part in [
+            "laelaps-server-bars",
+            "ours.cloudflareaccess.com",
+            &"a".repeat(64),
+        ] {
+            assert!(bindings.contains(part), "{bindings}");
+        }
+        assert_eq!(front.modules.keys().collect::<Vec<_>>(), ["laelaps.js"]);
+        let code = String::from_utf8_lossy(&front.modules["laelaps.js"].1);
+        assert!(code.contains("cf-access-jwt-assertion"));
+        // Without one: the app's code, after the module that takes its ways out.
+        let server = &cloud.scripts["laelaps-server-bars"].versions[0];
+        let names: Vec<&String> = server.modules.keys().collect();
+        assert_eq!(
+            names,
+            [
+                "index.js",
+                "index_bg.wasm",
+                "laelaps-sealed.js",
+                "laelaps.js"
+            ]
+        );
+        assert_eq!(server.modules["index_bg.wasm"].0, "application/wasm");
+        let code = String::from_utf8_lossy(&server.modules["index.js"].1);
+        assert!(!code.contains("cloudflare:sockets") && code.contains("./laelaps-sealed.js"));
+        assert_eq!(server.metadata.get("bindings"), None);
+    }
+    w.later();
+    let live = w.look(&one, T0);
+    assert_eq!(
+        (&live["state"], &live["closed"]),
+        (&json!("live"), &json!(true))
+    );
+
+    // An update is a version of both, and no new class: what people saved stays where it is.
+    let two = w.serve("<p>two", "two");
+    let live = w.ship_closed(&two, Some(1), T0 + 1).expect("update");
+    assert_eq!(
+        (&live["state"], &live["version"]),
+        (&json!("live"), &json!(2))
+    );
+    assert_eq!(
+        (w.front("bars").as_deref(), &*says(&w)),
+        (Some("<p>two"), "two")
+    );
+    // Undo puts back both, and forth again.
+    let live = w.undo(&live, 1, T0 + 2).expect("undo");
+    assert_eq!(
+        (w.front("bars").as_deref(), &*says(&w)),
+        (Some("<p>one"), "one")
+    );
+    assert_eq!(live["closed"], true);
+    let live = w.undo(&live, 2, T0 + 3).expect("redo");
+    assert_eq!(says(&w), "two");
+    // Off, its address is gone and its server still there, with what it has; then it is back.
+    let live = w.off(&live, T0 + 4).expect("off");
+    assert_eq!((&live["state"], w.front("bars")), (&json!("off"), None));
+    assert_eq!(says(&w), "two");
+    w.undo(&live, 2, T0 + 5).expect("on");
+    assert_eq!(w.front("bars").as_deref(), Some("<p>two"));
+    let cloud = w.cloud();
+    let puts: Vec<&String> = cloud
+        .calls
+        .iter()
+        .filter(|c| c.starts_with("PUT "))
+        .collect();
+    assert_eq!(
+        puts,
+        ["PUT scripts/laelaps-server-bars", "PUT scripts/bars"]
+    );
+}
+
+#[test]
+fn it_goes_nowhere_while_strangers_would_get_in() {
+    let w = World::new();
+    let one = w.serve("<p>one", "one");
+    let nothing_sent = |w: &World| {
+        assert!(!w.cloud().scripts.keys().any(|name| name.contains("bars")));
+        let sql = "SELECT 1 AS one FROM live_apps UNION SELECT 1 FROM live_asks";
+        assert!(block_on(w.db.query(sql, &[])).expect("rows").is_empty());
+    };
+    // The first time, a Worker that has nothing shows what a new address does; that takes a moment.
+    w.cloud().slow = 2;
+    assert_eq!(w.ship_closed(&one, None, T0).unwrap_err().code, "door_new");
+    assert_eq!(w.ship_closed(&one, None, T0).unwrap_err().code, "door_new");
+    assert!(w.cloud().scripts["laelaps-door"].open);
+    assert_eq!(w.cloud().scripts["laelaps-door"].versions.len(), 1);
+    nothing_sent(&w);
+    // It lets a stranger in, so the next app's would too.
+    let refused = w.ship_closed(&one, None, T0 + 1).unwrap_err();
+    assert_eq!((refused.status, refused.code), (409, "no_sign_in"));
+    nothing_sent(&w);
+    // Somewhere else is no sign-in, however it looks.
+    for to in [
+        "https://evil.example/cdn-cgi/access/login/x?kid=1",
+        "https://ours.cloudflareaccess.com.evil.example/cdn-cgi/access/login/x?kid=1",
+        "https://ours.cloudflareaccess.com/cdn-cgi/access/login/x?kid=short",
+        "https://a/b.cloudflareaccess.com/cdn-cgi/access/login/x",
+        "/login",
+    ] {
+        w.cloud().sign_in = Some(to.to_owned());
+        assert!(w.ship_closed(&one, None, T0 + 2).is_err(), "{to}");
+        nothing_sent(&w);
+    }
+    w.closed();
+    w.ship_closed(&one, None, T0 + 3).expect("ship");
+
+    // The sign-in was there for the look, and isn't at the app's own address: that is not live, and what
+    // is there is our front, which lets nobody in.
+    w.later();
+    w.cloud().everyone.push("bars".to_owned());
+    let live = w.look(&one, T0 + 300_000);
+    assert_eq!(
+        (&live["state"], &live["late"]),
+        (&json!("checking"), &json!(true))
+    );
+    // Nor is it with the sign-in of somebody else.
+    w.cloud().everyone.clear();
+    w.cloud().sign_in = Some(login("ours", &"b".repeat(64)));
+    assert_eq!(w.look(&one, T0 + 300_000)["state"], "checking");
+    // It was set up anew: the same version goes up once more, for that one.
+    w.ship_closed(&one, Some(1), T0 + 300_001).expect("again");
+    assert_eq!(w.look(&one, T0 + 300_001)["state"], "live");
+    let bindings = &w.cloud().scripts["bars"].versions[1].metadata["bindings"];
+    assert!(bindings.to_string().contains(&"b".repeat(64)));
+}
+
+#[test]
+fn an_app_that_kept_things_stays_shut_also_without_its_server() {
+    let w = World::new();
+    w.closed();
+    let one = w.serve("<p>one", "one");
+    w.ship_closed(&one, None, T0).expect("ship");
+    w.later();
+    assert_eq!(w.look(&one, T0)["state"], "live");
+    // A version of files alone is no way to open it to everybody.
+    let two = w.show("ann/bars:dist", "Bars", "two");
+    assert_eq!(w.ship(&two, Some(1), T0 + 1).unwrap_err().status, 400);
+    let live = w.ship_closed(&two, Some(1), T0 + 1).expect("update");
+    assert_eq!(
+        (&live["state"], &live["closed"], &live["server"]),
+        (&json!("live"), &json!(true), &json!(true))
+    );
+    {
+        let cloud = w.cloud();
+        let front = &cloud.scripts["bars"].versions[1];
+        assert!(front.modules.contains_key("laelaps.js"));
+        assert!(
+            front.metadata["bindings"]
+                .to_string()
+                .contains("laelaps-server-bars")
+        );
+    }
+    assert_eq!(says(&w), "one");
+    // Somebody deleted its server with all it kept: the next version makes it again.
+    w.cloud().scripts.remove("laelaps-server-bars");
+    let three = w.serve("<p>three", "three");
+    let live = w.ship_closed(&three, Some(2), T0 + 2).expect("update");
+    assert_eq!((&live["state"], &*says(&w)), (&json!("live"), "three"));
+    // The sign-in was set up anew: an undo would put back a front that takes the old one alone.
+    w.cloud().sign_in = Some(login("ours", &"b".repeat(64)));
+    assert_eq!(
+        w.undo(&live, 2, T0 + 3).unwrap_err().code,
+        "sign_in_changed"
+    );
+    assert_eq!(w.front("bars").as_deref(), Some("<p>three"));
+}
+
+#[test]
+fn a_rule_that_lets_everybody_in_is_seen_before_and_after() {
+    let w = World::new();
+    w.closed();
+    w.cloud().everyone.push("bars".to_owned());
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship(&one, None, T0).expect("ship");
+    w.later();
+    assert_eq!(w.look(&one, T0)["closed"], false);
+    let two = w.serve("<p>two", "two");
+    let refused = w.ship_closed(&two, Some(1), T0 + 1).unwrap_err();
+    assert_eq!((refused.status, refused.code), (409, "open_to_all"));
+    assert_eq!(w.front("bars").as_deref(), Some("one"));
+    assert!(!w.cloud().scripts.contains_key("laelaps-server-bars"));
+    // Another is shut when it goes live, and somebody opens it later.
+    let other = w.show("ann/other:dist", "Other", "x");
+    w.ship(&other, None, T0).expect("ship");
+    w.later();
+    assert_eq!(w.look(&other, T0)["closed"], true);
+    assert_eq!(w.look(&other, T0)["closed"], true);
+    w.cloud().everyone.push("other".to_owned());
+    let live = w.look(&other, T0);
+    assert_eq!(
+        (&live["state"], &live["closed"]),
+        (&json!("live"), &json!(false))
+    );
+    // A server that was left behind has another app's things in it: its name is taken.
+    w.cloud()
+        .scripts
+        .insert("laelaps-server-new".to_owned(), Script::default());
+    let new = w.show("ann/new:dist", "New", "x");
+    let live = w.ship(&new, None, T0).expect("ship");
+    assert_eq!(live["url"], "https://new-2.our-apps.workers.dev");
+}
+
+#[test]
+fn an_app_of_files_alone_says_who_can_open_it() {
+    let w = World::new();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship(&one, None, T0).expect("ship");
+    w.later();
+    assert_eq!(w.look(&one, T0)["closed"], false);
+    // From now on a new app is for those who sign in, and this one has a rule of its own.
+    w.closed();
+    w.cloud().everyone.push("bars".to_owned());
+    let two = w.show("ann/bars:dist", "Bars", "two");
+    let live = w.ship(&two, Some(1), T0 + 1).expect("update");
+    assert_eq!(
+        (&live["state"], &live["closed"], &live["server"]),
+        (&json!("live"), &json!(false), &json!(false))
+    );
+    let other = w.show("ann/other:dist", "Other", "x");
+    w.ship(&other, None, T0 + 1).expect("ship");
+    w.later();
+    let live = w.look(&other, T0 + 1);
+    assert_eq!(
+        (&live["state"], &live["closed"]),
+        (&json!("live"), &json!(true))
+    );
+}
+
+#[test]
+fn a_live_app_that_gets_a_server_shuts_and_opens_again_with_undo() {
+    let mut w = World::new();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship(&one, None, T0).expect("ship");
+    w.later();
+    w.look(&one, T0);
+    w.closed();
+    for sql in [
+        "INSERT INTO users (id, display_name) VALUES ('usr_bo', 'Bo')",
+        "INSERT INTO members (org_id, user_id, role) VALUES ('org_1', 'usr_bo', 'member')",
+    ] {
+        block_on(w.db.execute(sql, &[])).expect("person");
+    }
+    // It starts to keep what people save, so the first time takes two.
+    let two = w.serve("<p>two", "two");
+    w.ship_closed(&two, Some(1), T0 + 1).expect("ask");
+    // An update meanwhile answers another question, and leaves that one.
+    let file = w.show("ann/bars:dist", "Bars", "three");
+    let live = w.ship(&file, Some(1), T0 + 1).expect("update");
+    assert_eq!(live["asked"]["view_id"], *two);
+    w.undo(&live, 1, T0 + 1).expect("undo");
+    let asked = w.ship_closed(&two, Some(1), T0 + 1).expect("ask");
+    assert_eq!(
+        (
+            &asked["state"],
+            &asked["version"],
+            &asked["asked"]["server"]
+        ),
+        (&json!("live"), &json!(1), &json!(true))
+    );
+    assert_eq!(w.front("bars").as_deref(), Some("one"));
+    w.ann.user_id = "usr_bo".to_owned();
+    let live = w.ship_closed(&two, Some(1), T0 + 2).expect("yes");
+    assert_eq!(
+        (&live["state"], &live["closed"], &live["asked"]),
+        (&json!("live"), &json!(true), &Value::Null)
+    );
+    assert_eq!(live["undo"]["closed"], true);
+    // The next one takes one person again.
+    let three = w.serve("<p>three", "three");
+    let live = w.ship_closed(&three, Some(3), T0 + 3).expect("update");
+    assert_eq!(live["version"], 4);
+    w.undo(&live, 3, T0 + 4).expect("undo");
+    assert_eq!(says(&w), "two");
+}
+
+#[test]
+fn a_server_that_did_not_get_there_changes_nothing() {
+    let w = World::new();
+    w.closed();
+    let one = w.serve("<p>one", "one");
+    // The Worker was made, and the answer got lost: the next try gives it a version and no second class.
+    w.cloud().fault = Some(("PUT scripts/laelaps-server-bars", None));
+    let live = w.ship_closed(&one, None, T0).expect("said");
+    assert_eq!(live["state"], "none");
+    assert!(
+        live["failed"]
+            .as_str()
+            .expect("why")
+            .contains("didn't answer")
+    );
+    assert_eq!(w.front("bars"), None);
+    w.ship_closed(&one, None, T0 + 1).expect("ship");
+    w.later();
+    assert_eq!(w.look(&one, T0)["state"], "live");
+    // Its page can't be deployed after its server was: what was there before is still said to be there.
+    let two = w.serve("<p>two", "two");
+    w.cloud().fault = Some(("POST scripts/bars/deployments", Some(400)));
+    let live = w.ship_closed(&two, Some(1), T0 + 2).expect("said");
+    assert_eq!(
+        (&live["state"], &live["version"]),
+        (&json!("live"), &json!(1))
+    );
+    assert!(
+        live["failed"]
+            .as_str()
+            .expect("why")
+            .contains("reason 10021")
+    );
+    assert_eq!(
+        (w.front("bars").as_deref(), &*says(&w)),
+        (Some("<p>one"), "one")
+    );
+    // Nor can the server be put back: what people are told says so.
+    w.cloud().meanwhile = Some((
+        "POST scripts/bars/deployments",
+        "UPDATE live_releases SET server_upload = 'v9' WHERE number = 2",
+    ));
+    w.cloud().fault = Some(("POST scripts/bars/deployments", Some(400)));
+    let live = w.ship_closed(&two, Some(1), T0 + 2).expect("said");
+    let why = live["failed"].as_str().expect("why");
+    assert!(why.contains("its server may be the new one"), "{why}");
+    // A key in the server's code stops it like one in its files.
+    let three = w.serve("<p>x", &format!("sk-ant-api03-{}", "a1B2".repeat(12)));
+    let refused = w.ship_closed(&three, Some(1), T0 + 3).unwrap_err();
+    assert!(refused.code == "private" && refused.message.starts_with("index.js"));
+}
+
+#[test]
+fn a_sign_in_is_read_as_cloudflare_writes_it() {
+    let asked = |status, to: &str| {
+        SignIn::asked(&Page {
+            status,
+            kind: String::new(),
+            location: Some(to.to_owned()),
+            bytes: Vec::new(),
+        })
+    };
+    let to = login("laelaps-auth", &"0f".repeat(32));
+    let found = asked(302, &to).expect("a sign-in");
+    assert_eq!(found.team, "laelaps-auth.cloudflareaccess.com");
+    assert_eq!(found.aud, "0f".repeat(32));
+    assert_eq!(SignIn::from_json(&found.to_json()), Some(found));
+    assert_eq!(asked(200, &to), None);
 }
 
 #[test]

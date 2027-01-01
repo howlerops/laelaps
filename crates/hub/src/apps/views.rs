@@ -224,11 +224,12 @@ pub async fn list(db: &impl Db, caller: &Principal, thread_id: &str) -> Result<V
     Ok(json!({ "apps": apps.map_err(failed)? }))
 }
 
-/// A view on its way to the internet (`live`): which app it is, and its files.
+/// A view on its way to the internet (`live`): which app it is, its files, and the modules of its server.
 pub struct Leaving {
     pub place: String,
     pub title: String,
     pub files: Vec<Sending>,
+    pub server: Vec<Sending>,
 }
 
 pub async fn to_send(
@@ -241,30 +242,36 @@ pub async fn to_send(
     let rows = db.query(sql, &[view_id.into(), org_id.into()]).await;
     let rows = rows.map_err(failed)?;
     let row = rows.first().ok_or_else(no_such_view)?;
-    if opt_text(row, "server").map_err(failed)?.is_some() {
-        return Err(ApiError::new(
-            409,
-            "has_server",
-            "this app has a server of its own, and Laelaps can't put those on the internet yet",
-        ));
-    }
-    let listed: Vec<Value> = serde_json::from_str(&text(row, "files").map_err(failed)?)
-        .map_err(|error| ApiError::internal(format!("apps: files of a view: {error}")))?;
+    let read = |error| ApiError::internal(format!("apps: files of a view: {error}"));
+    let listed: Vec<Value> =
+        serde_json::from_str(&text(row, "files").map_err(failed)?).map_err(read)?;
+    let modules = opt_text(row, "server").map_err(failed)?;
+    let modules: Vec<String> =
+        serde_json::from_str(modules.as_deref().unwrap_or("[]")).map_err(read)?;
     let mut files = Vec::with_capacity(listed.len());
     for (n, file) in listed.iter().enumerate() {
-        let key = format!("{}{n}", prefix(org_id, view_id));
-        let stored = blobs.get(&key).await.map_err(blobs_failed)?;
         let path = file["path"].as_str().unwrap_or_default();
-        files.push(Sending {
-            path: path.to_owned(),
-            kind: kinds::type_of(path).to_owned(),
-            bytes: stored.ok_or_else(no_such_view)?.bytes,
-        });
+        let key = format!("{}{n}", prefix(org_id, view_id));
+        files.push(leaving(blobs, &key, path).await?);
+    }
+    let mut server = Vec::with_capacity(modules.len());
+    for (n, path) in modules.iter().enumerate() {
+        server.push(leaving(blobs, &module(org_id, view_id, n), path).await?);
     }
     Ok(Leaving {
         place: text(row, "place").map_err(failed)?,
         title: text(row, "title").map_err(failed)?,
         files,
+        server,
+    })
+}
+
+async fn leaving(blobs: &impl Blobs, key: &str, path: &str) -> Result<Sending, ApiError> {
+    let stored = blobs.get(key).await.map_err(blobs_failed)?;
+    Ok(Sending {
+        path: path.to_owned(),
+        kind: kinds::type_of(path).to_owned(),
+        bytes: stored.ok_or_else(no_such_view)?.bytes,
     })
 }
 

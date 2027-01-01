@@ -323,7 +323,7 @@ fn an_apps_own_server_runs_shut_off_and_keeps_what_it_is_given() {
     let nobody = format!("/f/{}/api/notes", "0".repeat(32));
     assert_eq!(ask("POST", &nobody, &typed, Some("{}")).0, 404);
 
-    // It is tried, and not put on the internet.
+    // It is for those who sign in: the yes to an address that anybody can open puts it nowhere.
     let yes = json!({ "public": true, "instead_of": null });
     let refused = http(
         "POST",
@@ -334,20 +334,30 @@ fn an_apps_own_server_runs_shut_off_and_keeps_what_it_is_given() {
     );
     assert_eq!(
         (refused.status, &refused.json()["error"]),
-        (409, &json!("has_server"))
+        (400, &json!("invalid_request"))
     );
 }
 
-/// Cloudflare's end, for one app: its versions, which one answers, and whether it does.
+/// Cloudflare's end: each Worker with its versions, which one answers, and whether its address does.
 #[derive(Default)]
-struct Cloud {
-    names: Vec<String>,
-    stored: BTreeMap<String, (String, Vec<u8>)>,
-    manifest: Value,
-    versions: Vec<Value>,
+struct Script {
+    /// Each with the files it was given.
+    versions: Vec<(Value, Value)>,
     deployed: usize,
     open: bool,
 }
+
+#[derive(Default)]
+struct Cloud {
+    scripts: BTreeMap<String, Script>,
+    stored: BTreeMap<String, (String, Vec<u8>)>,
+    manifest: Value,
+    /// Whether a stranger has to sign in everywhere but at `bars`.
+    closed: bool,
+}
+
+const LOGIN: &str = "https://ours.cloudflareaccess.com/cdn-cgi/access/login/x?kid=\
+     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&redirect_url=%2F";
 
 fn asked(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
     let mut all = Vec::new();
@@ -381,7 +391,8 @@ fn parts(head: &str, body: &[u8]) -> Vec<(String, String, Vec<u8>)> {
         rest.split(end).next().unwrap_or_default().to_owned()
     };
     let boundary = after(head, "boundary=", "\r\n");
-    let text = std::str::from_utf8(body).expect("base64 and JSON");
+    // Base64, JSON and code; of a program in WebAssembly only its name matters here.
+    let text = String::from_utf8_lossy(body);
     let between = format!("--{boundary}");
     let all = text.split(&between).skip(1);
     all.filter(|part| !part.starts_with("--"))
@@ -402,14 +413,18 @@ impl Cloud {
             std::env::var("CLOUD_TEST_KEY").expect("CLOUD_TEST_KEY")
         );
         let head_lower = head.to_lowercase() + "\r\n";
-        if let Some(path) = line.strip_prefix("GET /at/our-apps/bars/") {
+        if let Some(at) = line.strip_prefix("GET /at/our-apps/") {
             assert!(!head_lower.contains("authorization"), "{head}");
-            let path = path.split('?').next().expect("path");
-            assert_eq!(path, "");
-            if !self.open {
+            let (name, path) = at.split_once('/').expect("a name");
+            assert_eq!(path.split('?').next(), Some(""));
+            let Some(script) = self.scripts.get(name).filter(|script| script.open) else {
                 return (404, "text/html".to_owned(), b"nothing here yet".to_vec());
+            };
+            if self.closed && name != "bars" {
+                return (302, format!("text/html\r\nLocation: {LOGIN}"), Vec::new());
             }
-            let hash = self.versions[self.deployed]["/index.html"]["hash"].as_str();
+            let (files, _) = &script.versions[script.deployed];
+            let hash = files["/index.html"]["hash"].as_str();
             let (kind, bytes) = &self.stored[hash.expect("hash")];
             return (200, kind.clone(), bytes.clone());
         }
@@ -420,20 +435,21 @@ impl Cloud {
             !path.starts_with("assets/"),
             "{line}"
         );
-        let result = match (method, path) {
-            ("GET", "subdomain") => json!({ "subdomain": "our-apps" }),
-            ("GET", "scripts") => self
-                .names
-                .iter()
+        let at: Vec<&str> = path.split('/').collect();
+        let result = match (method, at.as_slice()) {
+            ("GET", ["subdomain"]) => json!({ "subdomain": "our-apps" }),
+            ("GET", ["scripts"]) => self
+                .scripts
+                .keys()
                 .map(|name| json!({ "id": name }))
                 .collect(),
-            ("POST", "scripts/bars/assets-upload-session") => {
+            ("POST", ["scripts", _, "assets-upload-session"]) => {
                 self.manifest = json()["manifest"].clone();
                 let files = self.manifest.as_object().expect("files");
                 let hashes: Vec<&Value> = files.values().map(|file| &file["hash"]).collect();
                 json!({ "jwt": "session", "buckets": [hashes] })
             }
-            ("POST", "assets/upload?base64=true") => {
+            ("POST", ["assets", "upload?base64=true"]) => {
                 assert!(head_lower.contains("authorization: bearer session\r\n"));
                 for (name, kind, bytes) in parts(head, body) {
                     let bytes = STANDARD.decode(bytes).expect("base64");
@@ -441,30 +457,46 @@ impl Cloud {
                 }
                 json!({ "jwt": "whole" })
             }
-            ("PUT", "scripts/bars") | ("POST", "scripts/bars/versions") => {
-                let metadata = &parts(head, body)[0];
-                let metadata: Value = serde_json::from_slice(&metadata.2).expect("json");
-                assert_eq!(metadata["assets"]["jwt"], "whole");
-                self.versions.push(self.manifest.clone());
-                let n = self.versions.len() - 1;
+            ("PUT", ["scripts", name]) | ("POST", ["scripts", name, "versions"]) => {
+                let sent = parts(head, body);
+                let mut metadata: Value = serde_json::from_slice(&sent[0].2).expect("json");
+                let files = match metadata["assets"]["jwt"].as_str() {
+                    Some(jwt) => {
+                        assert_eq!(jwt, "whole");
+                        self.manifest.clone()
+                    }
+                    None => Value::Null,
+                };
+                metadata["modules"] = sent[1..]
+                    .iter()
+                    .map(|(name, kind, _)| json!([name, kind]))
+                    .collect();
+                let script = self.scripts.entry((*name).to_owned()).or_default();
+                script.versions.push((files, metadata));
+                let n = script.versions.len() - 1;
                 if method == "PUT" {
-                    self.names.push("bars".to_owned());
-                    self.deployed = n;
+                    script.deployed = n;
                 }
                 json!({ "id": format!("v{n}") })
             }
-            ("GET", "scripts/bars/deployments") => json!({ "deployments": [{ "versions": [
-                { "version_id": format!("v{}", self.deployed), "percentage": 100 }] }] }),
-            ("POST", "scripts/bars/deployments") => {
-                let id = json()["versions"][0]["version_id"].clone();
-                self.deployed = id.as_str().expect("id")[1..].parse().expect("n");
-                json!({})
-            }
-            ("GET", "scripts/bars/subdomain") => json!({ "enabled": self.open }),
-            ("POST", "scripts/bars/subdomain") => {
-                assert_eq!(json()["previews_enabled"], false);
-                self.open = json()["enabled"] == true;
-                json!({})
+            (_, ["scripts", name, what]) => {
+                let script = self.scripts.get_mut(*name).expect("a Worker");
+                match (method, *what) {
+                    ("GET", "deployments") => json!({ "deployments": [{ "versions": [
+                        { "version_id": format!("v{}", script.deployed), "percentage": 100 }] }] }),
+                    ("POST", "deployments") => {
+                        let id = json()["versions"][0]["version_id"].clone();
+                        script.deployed = id.as_str().expect("id")[1..].parse().expect("n");
+                        json!({})
+                    }
+                    ("GET", "subdomain") => json!({ "enabled": script.open }),
+                    ("POST", "subdomain") => {
+                        assert_eq!(json()["previews_enabled"], false);
+                        script.open = json()["enabled"] == true;
+                        json!({})
+                    }
+                    _ => panic!("{line}"),
+                }
             }
             _ => panic!("{line}"),
         };
@@ -526,7 +558,7 @@ fn an_app_goes_live_on_a_press_and_comes_back_on_another() {
     assert_eq!(http("POST", &path, false, None, Some(&yes)).status, 401);
     // Not without the word that everybody can open it.
     assert_eq!(press(&one, json!({ "instead_of": null })).status, 400);
-    assert!(cloud.lock().expect("lock").versions.is_empty());
+    assert!(cloud.lock().expect("lock").scripts.is_empty());
 
     let live = press(&one, yes.clone());
     assert_eq!(live.status, 200, "{}", live.body);
@@ -557,7 +589,7 @@ fn an_app_goes_live_on_a_press_and_comes_back_on_another() {
         "{}",
         live.body
     );
-    assert_eq!(cloud.lock().expect("lock").deployed, 1);
+    assert_eq!(cloud.lock().expect("lock").scripts["bars"].deployed, 1);
 
     let act = |what: &str, body: Value| {
         let path = format!(
@@ -569,9 +601,60 @@ fn an_app_goes_live_on_a_press_and_comes_back_on_another() {
         reply.json()["state"].clone()
     };
     assert_eq!(act("undo", json!({ "to": 1 })), "live");
-    assert_eq!(cloud.lock().expect("lock").deployed, 0);
+    assert_eq!(cloud.lock().expect("lock").scripts["bars"].deployed, 0);
     assert_eq!(act("off", json!({})), "off");
-    assert!(!cloud.lock().expect("lock").open);
+    assert!(!cloud.lock().expect("lock").scripts["bars"].open);
     let all = http("GET", "/v1/live", true, None, None).json();
     assert_eq!(all["apps"][0]["state"], "off");
+
+    // One with a server, once Cloudflare asks strangers to sign in (APP-009). The bytes of its program go
+    // up as they are, and where a stranger is sent is read off the answer: both are the Worker's own work.
+    cloud.lock().expect("lock").closed = true;
+    let thread = unique("th", "closed");
+    init_thread(&thread, &unique("mch", "closed"));
+    let tally = put_view(&thread, 6, "<!doctype html><p>tally");
+    put_file(&tally, "server/0", b"export class App {}");
+    put_file(&tally, "server/1", b"\0asm\xff\xfe");
+    let sql = format!(
+        "UPDATE app_views SET title = 'Tally', server = '[\"index.js\",\"index_bg.wasm\"]' \
+         WHERE id = '{tally}'"
+    );
+    wrangler(&["d1", "execute", "DB", "--command", &sql]);
+    let yes = json!({ "signed_in": true, "instead_of": null });
+    let first = press(&tally, yes.clone());
+    assert_eq!(
+        (first.status, &first.json()["error"]),
+        (409, &json!("door_new")),
+        "{}",
+        first.body
+    );
+    let live = press(&tally, yes);
+    assert_eq!(live.status, 200, "{}", live.body);
+    assert_eq!(live.json()["closed"], true);
+    wrangler(&[
+        "d1",
+        "execute",
+        "DB",
+        "--command",
+        "UPDATE live_releases SET created_at_ms = created_at_ms - 120000",
+    ]);
+    let all = http("GET", "/v1/live", true, None, None).json();
+    let apps = all["apps"].as_array().expect("apps");
+    let now = apps.iter().find(|app| app["title"] == "Tally");
+    let now = now.expect("the app");
+    assert_eq!(
+        (&now["state"], &now["server"]),
+        (&json!("live"), &json!(true)),
+        "{now}"
+    );
+    let cloud = cloud.lock().expect("lock");
+    let (_, server) = &cloud.scripts["laelaps-server-tally"].versions[0];
+    assert!(!cloud.scripts["laelaps-server-tally"].open);
+    assert!(
+        server["modules"]
+            .as_array()
+            .expect("modules")
+            .contains(&json!(["index_bg.wasm", "application/wasm"])),
+        "{server}"
+    );
 }
