@@ -118,7 +118,8 @@ impl<H: Host> Account<H> {
         })
     }
 
-    /// Every rule about who gets in.
+    /// Every rule about who gets in. Cloudflare shows a key only what it may see, and no error: a key without the
+    /// permission finds none at all. With it there is always the guard of all apps, so none is a refusal.
     pub async fn rules(&self) -> Result<Vec<Value>, Refusal> {
         let mut all: Vec<Value> = Vec::new();
         for page in 1..=PAGES {
@@ -127,7 +128,11 @@ impl<H: Host> Account<H> {
             let found = found.as_array().ok_or(Refusal::Silent)?;
             // The end, or an answer that takes no notice of the page.
             if found.is_empty() || all.iter().any(|known| known["id"] == found[0]["id"]) {
-                return Ok(all);
+                return if all.is_empty() {
+                    Err(Refusal::Gate)
+                } else {
+                    Ok(all)
+                };
             }
             all.extend(found.iter().cloned());
         }
