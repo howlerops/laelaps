@@ -101,7 +101,7 @@ function AgentText(props: { item: Item }) {
       <TextView
         markdown={withoutSuggestions(props.item.text ?? "")}
         // What stands on a line of its own stays there, as the agent's own terminal shows it.
-        preserveLineBreaks
+        options={{ preserveLineBreaks: true }}
         class={join(PROSE, "gap-3")}
         classes={{
           paragraph: PROSE,
