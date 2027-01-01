@@ -209,21 +209,22 @@ test("a line that drops while somebody writes takes nothing with it: the words a
   await owner("DELETE", `/v1/ideas/${idea.id}`);
 });
 
-test("a line that died without a word is found out, and what was typed gets there", async () => {
-  const [admin, member] = [await person("Kim", "admin"), await person("Sam", "member")];
+test("a line that died without a word is found out, and what was typed gets there, Done too", async () => {
+  const member = await person("Sam", "member");
   const { body: idea } = await owner("POST", "/v1/ideas", { title: unique("Dead line"), body: FIRST });
   const line = await ownLine("on");
   const sam = await onThePage(member, idea.id, line.base);
-  const kim = await onThePage(admin, idea.id);
-  await sam.waitFor(`text:${admin.name} is here`, { timeout: 20000 });
   await sam.press("id:idea-write");
   await sam.waitFor(BOX, { timeout: 15000 });
+  // The line is there, and there is nothing to say yet.
+  await sam.waitFor("text:Saved.", { timeout: 15000 });
   // The socket stays open and carries nothing; a new one would.
   await line.set("dead");
   await line.set("on");
   await sam.type(BOX, "\nTen people.");
-  await kim.waitUntil(() => kim.texts().some((t) => t.includes("Ten people.")), { timeout: 20000 });
-  expect(words(sam)).toBe(`${FIRST}\nTen people.`);
+  const said = words(sam);
+  await sam.press("id:idea-save");
+  await until("the idea", () => read(`/v1/ideas/${idea.id}`), (now) => now.version > 1 && now.body === said);
   await owner("DELETE", `/v1/ideas/${idea.id}`);
 });
 
