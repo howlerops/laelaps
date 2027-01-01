@@ -190,7 +190,11 @@ impl<H: Host> Account<H> {
             .collect();
         fields.insert("include".to_owned(), include.into());
         let body = Body::Json(new);
-        let after = self.access("PUT", &guard.policy, body).await?;
+        let after = self.access("PUT", &guard.policy, body).await;
+        let after = after.map_err(|refusal| match refusal {
+            Refusal::Said(why) => said(&format!("{why}. An address of somebody here can be why")),
+            other => other,
+        })?;
         if addresses(&after) != people {
             return Err(Refusal::Silent);
         }
@@ -216,7 +220,10 @@ impl<H: Host> Account<H> {
         let host = address.split("://").last().unwrap_or_default();
         let mut rules = self.rules().await?;
         rules.retain(|rule| {
-            guards(rule, "worker").any(|one| one["worker_id"] == *worker) || may_be_for(rule, host)
+            // The guard of all apps is no rule for this one.
+            guards(rule, "all_workers").next().is_none()
+                && (guards(rule, "worker").any(|one| one["worker_id"] == *worker)
+                    || may_be_for(rule, host))
         });
         if !rules.iter().all(is_ours) {
             return Err(said("a rule for this app was set up there by hand"));

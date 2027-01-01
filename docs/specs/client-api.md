@@ -1835,7 +1835,7 @@ Worker (`crates/desk-worker`), forwarded by the hub.
 | ----- | ------ |
 | `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live, can_choose}`: `apps` newest first, `{id, number, app, title, files, bytes, commit, changed, server, by, created_at_ms}`, `server` being whether it has one of its own, `app` being which app it is a copy of; `live`, by `app`, how each stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps; `can_choose`, whether who can open an app of files alone is chosen here (APP-010) |
 | `POST /v1/apps/{id}/open` | viewer; 201 `{url}`: opens it once, within two minutes, in the browser it is opened in; `409 no_app_address` when the hub has no address for apps |
-| `POST /v1/apps/{id}/live` | member; `{public: true, instead_of}`, or `{signed_in: true, instead_of}` for a view with a server, or for one of files that is only for the people here: puts it on the internet; answers the live app |
+| `POST /v1/apps/{id}/live` | member; `{public: true, instead_of}`, or `{signed_in: true, instead_of}` for a view with a server, or for one of files that is only for the people here: puts it on the internet. `public` in place of a version that was only for the people here opens the app, and takes `was_closed: true`, that the person saw it so (else `409 changed`); answers the live app |
 | `GET /v1/live` | viewer; `{apps}`: every live app of the org, also of tasks that were deleted |
 | `POST /v1/live/{app_id}/undo` | member; `{to}`, a version: puts back what was live before; answers the live app |
 | `POST /v1/live/{app_id}/off` | member; its address stops answering; answers the live app |
@@ -1889,7 +1889,8 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   address, when somebody looks, and every few minutes. When somebody goes, all sign-ins for the apps end, and the
   others sign in again. What Cloudflare has is never assumed: `in_step` is `false` until it is known to have this very list, and
   `words` says why the last try failed. A list nobody is on has `nobody@laelaps.invalid`. It takes a permission of the apps' token (docs/ops/hub.md,
-  "Apps"); until it is there, `managed` is `false`, the list and the doors are set at Cloudflare by hand, and everything else works.
+  "Apps"); until it is there, `managed` is `false`, the list and the doors are set at Cloudflare by hand, and everything else works. The
+  first time, the list there is taken over only when everybody on it is a member here: else `words` says so and nothing changes.
 - **An app of files alone** is for everybody or for the people here, as whoever puts it live chooses (`public` or
   `signed_in`), and `door` changes that later. An update leaves it as it is, and so does Undo. Opening one takes two
   people like going live does, and each time anew; shutting it takes one. An app that keeps what people save is never opened (`409 keeps`). `409

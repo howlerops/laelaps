@@ -403,14 +403,15 @@ strangers get in is Cloudflare's to say. An app with a server keeps what people 
    tokens** → the token Laelaps has → **Edit** → the pencil of its policy → search for `Access` → in the row
    **Access** ("applications and policies"), tick **Revoke** and **Edit** → **Review token**, and save. Its value stays as it is, so nothing is
    pasted anywhere. It can then change who gets into every app of that account, and nothing outside it.
+   Laelaps takes the list over within some minutes, when everybody on it is a member here; if somebody isn't, Members says so and nothing changes.
 
 From step 5 on a new app is shut from its first second. From step 7 on the list is the members of this
 Laelaps (Members → "Who can open your live apps"), made anew at Cloudflare at each change and looked at every hour: **what is
 changed in that policy by hand is written over**. Opening an app is a press in its card, which makes the
 application of step 4. Any other application for an app, by its Worker or its address, is left alone, and Laelaps then refuses
 to open or shut that app until it is gone. When somebody is taken off, `revoke_tokens` of **All Workers** ends everybody's sign-in, and the others sign in
-again. To take step 7 back, untick both: the list and the doors stay as they are, Members says that Cloudflare refuses, and
-they are set by hand again. The app `name` with a server has two
+again. To take step 7 back, untick both: the list and the doors stay as they are, Members says that Cloudflare refuses,
+they are set by hand again, and apps go live as before step 7. The app `name` with a server has two
 Workers: `name`, our front (`crates/hub/src/apps/worker/front.js`), and `laelaps-server-name`, its code and its one
 object, which never gets an address. `laelaps-door` has nothing: Laelaps looks at its address to see that strangers
 are kept out. The front checks the sign-in itself, for the team and the audience it was sent out with: when step 5 is undone, such an app

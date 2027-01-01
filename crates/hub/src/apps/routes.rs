@@ -155,6 +155,7 @@ async fn ship(
             public: body["public"] == true,
             signed_in: body["signed_in"] == true,
             instead_of: body["instead_of"].as_i64(),
+            was_closed: body["was_closed"] == true,
         };
         let account = set_up(&env)?;
         let what = (view_id.as_str(), yes);

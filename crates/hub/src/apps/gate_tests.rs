@@ -10,6 +10,8 @@ use crate::db::{Db, Role};
 use crate::threads::ApiError;
 
 const LATER: i64 = 2 * 60 * 60 * 1000;
+/// Longer than a call can take, and than a release that was cut off is waited for.
+const MINUTES: i64 = 6 * 60 * 1000;
 
 impl World {
     fn run(&self, sql: &str) {
@@ -151,20 +153,22 @@ fn what_did_not_get_to_cloudflare_is_tried_until_it_did() {
             .contains("didn't answer")
     );
     assert_eq!(w.cloud().ended, 0);
-    assert_eq!(w.people(T0 + 3)["in_step"], true);
+    w.people(T0 + 3);
     assert_eq!(w.cloud().ended, 1);
+    // It is said once no call of before can be on its way.
+    assert_eq!(w.people(T0 + 3 + LATER)["in_step"], true);
     // An answer that got lost is no harm either.
     w.bo("bo@example.com");
     w.cloud().fault = Some(("PUT access/policies/pol_list", None));
-    assert_eq!(w.people(T0 + 4)["in_step"], false);
-    assert_eq!(w.people(T0 + 5)["in_step"], true);
+    assert_eq!(w.people(T0 + LATER + 4)["in_step"], false);
+    assert_eq!(w.people(T0 + LATER + MINUTES)["in_step"], true);
     // Somebody goes while the list is on its way: it is taken anew.
     w.run("UPDATE members SET apps_email = 'bo2@example.com' WHERE user_id = 'usr_bo'");
     w.cloud().meanwhile = Some((
         "PUT access/policies/pol_list",
         "DELETE FROM members WHERE user_id = 'usr_bo'",
     ));
-    w.sync(T0 + 6);
+    w.sync(T0 + LATER + MINUTES + 1);
     assert_eq!(w.let_in(), ["ann@example.com"]);
 }
 
@@ -243,7 +247,9 @@ fn what_a_try_that_was_cut_off_wrote_is_set_right_at_once() {
         "UPDATE apps_gate SET dirty = dirty + 1",
     ));
     assert_eq!(w.people(T0 + 2)["in_step"], false);
-    assert_eq!(w.people(T0 + 3)["in_step"], true);
+    // Its call can still be on its way.
+    assert_eq!(w.people(T0 + 3)["in_step"], false);
+    assert_eq!(w.people(T0 + MINUTES)["in_step"], true);
     // Somebody was taken off while the sign-ins of others were ended: they are ended once more.
     w.run("DELETE FROM members WHERE user_id = 'usr_bo'");
     w.cloud().meanwhile = Some((
@@ -251,8 +257,8 @@ fn what_a_try_that_was_cut_off_wrote_is_set_right_at_once() {
         "UPDATE apps_gate SET revoke = revoke + 1",
     ));
     let ended = w.cloud().ended;
-    assert_eq!(w.people(T0 + 4)["in_step"], false);
-    assert_eq!(w.people(T0 + 5)["in_step"], true);
+    assert_eq!(w.people(T0 + MINUTES + 1)["in_step"], false);
+    assert_eq!(w.people(T0 + MINUTES + 2)["in_step"], true);
     assert_eq!(w.cloud().ended, ended + 2);
 }
 
@@ -598,7 +604,6 @@ fn an_ask_to_delete_says_nothing_about_what_is_saved_later() {
 
 #[test]
 fn nothing_else_goes_on_while_what_was_saved_is_deleted() {
-    const MINUTES: i64 = 6 * 60 * 1000;
     let w = World::guarded();
     let one = w.serve("<p>one", "one");
     let live = w.ship_closed(&one, None, T0).expect("ship");
@@ -658,4 +663,121 @@ fn an_app_with_many_changes_still_knows_that_it_keeps_things() {
         (&json!(true), &json!(true))
     );
     assert_eq!(w.door(&live, true, T0 + 1).unwrap_err().code, "keeps");
+}
+
+#[test]
+fn the_first_time_nobody_who_was_put_there_by_hand_is_dropped() {
+    let w = World::guarded();
+    let hand = |list: &[&str]| {
+        w.run("UPDATE apps_gate SET managed = 0, asked_at_ms = 0, listed = '[]'");
+        let all = list
+            .iter()
+            .map(|one| json!({ "email": { "email": one } }))
+            .collect();
+        w.cloud().list["include"] = all;
+    };
+    hand(&["ann@example.com", "kay@example.com"]);
+    for now in [T0 + 1, T0 + 2] {
+        let now = w.people(now);
+        assert_eq!(now["managed"], false);
+        assert!(now["words"].as_str().expect("why").contains("no member"));
+        assert_eq!(w.let_in(), ["ann@example.com", "kay@example.com"]);
+    }
+    // Nor is everybody, where nobody here has an address.
+    w.run("UPDATE users SET email = NULL");
+    w.people(T0 + 3);
+    w.people(T0 + 4);
+    assert_eq!(
+        (w.let_in().len(), w.cloud().ended),
+        (2, 0),
+        "nobody is locked out"
+    );
+    // Once they are members it goes on.
+    w.run("UPDATE users SET email = 'ann@example.com' WHERE id = 'usr_ann'");
+    w.bo("kay@example.com");
+    assert_eq!(w.people(T0 + 5)["in_step"], true);
+}
+
+#[test]
+fn an_address_that_cannot_be_one_keeps_nobody_else_off_the_list() {
+    let w = World::guarded();
+    w.bo("bo@example.com");
+    w.run("UPDATE users SET email = 'not an address' WHERE id = 'usr_ann'");
+    w.run("UPDATE members SET apps_email = 'a..b@example.com' WHERE user_id = 'usr_ann'");
+    assert_eq!(w.people(T0 + 1)["in_step"], true);
+    assert_eq!(w.let_in(), ["bo@example.com"]);
+}
+
+#[test]
+fn without_the_permission_any_more_apps_still_get_their_updates() {
+    let w = World::guarded();
+    let one = w.serve("<p>one", "one");
+    w.ship_closed(&one, None, T0).expect("ship");
+    w.later();
+    assert_eq!(w.look(&one, T0)["state"], "live");
+    let rules = w.cloud().rules.take();
+    let two = w.serve("<p>two", "two");
+    // The first press finds out, and the next goes by what the address does.
+    let said = w.ship_closed(&two, Some(1), T0 + 1).expect("said");
+    assert!(said["failed"].is_string());
+    let live = w.ship_closed(&two, Some(1), T0 + 2).expect("update");
+    assert_eq!(
+        (&live["version"], &live["failed"]),
+        (&json!(2), &Value::Null)
+    );
+    let refused = w.door(&live, true, T0 + 3).unwrap_err();
+    assert!(["keeps", "no_gate"].contains(&refused.code));
+    let now = w.people(T0 + 4);
+    assert_eq!(
+        (now["in_step"] == true, now["words"].is_string()),
+        (false, true)
+    );
+    // It is back.
+    w.cloud().rules = rules;
+    assert_eq!(w.people(T0 + 5)["in_step"], true);
+    assert_eq!(w.door(&live, true, T0 + 6).unwrap_err().code, "keeps");
+}
+
+#[test]
+fn a_press_that_said_nothing_of_opening_it_does_not() {
+    let w = World::guarded();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship_closed(&one, None, T0).expect("ship");
+    w.later();
+    w.look(&one, T0);
+    let two = w.show("ann/bars:dist", "Bars", "two");
+    let yes = live::Yes {
+        public: true,
+        signed_in: false,
+        instead_of: Some(1),
+        was_closed: false,
+    };
+    let what = (two.as_str(), yes);
+    let pressed = live::ship(&*w.db, &w.blobs, &w.account, &w.ann, what, T0 + 1);
+    assert_eq!(block_on(pressed).unwrap_err().code, "changed");
+    assert_eq!(w.look(&one, T0 + 2)["closed"], true);
+}
+
+#[test]
+fn undo_while_it_closes_leaves_it_closing() {
+    let w = World::guarded();
+    let one = w.show("ann/bars:dist", "Bars", "one");
+    w.ship(&one, None, T0).expect("ship");
+    w.later();
+    w.look(&one, T0);
+    let two = w.show("ann/bars:dist", "Bars", "two");
+    let live = w.ship(&two, Some(1), T0 + 1).expect("update");
+    w.cloud().everyone.push("bars".to_owned());
+    let live = w.door(&live, false, T0 + 2).expect("shut");
+    let live = w.undo(&live, 1, T0 + 3).expect("undo");
+    assert_eq!(
+        (&live["version"], &live["closing"]),
+        (&json!(1), &json!(true))
+    );
+    w.cloud().everyone.clear();
+    let live = w.look(&one, T0 + 4);
+    assert_eq!(
+        (&live["state"], &live["closed"]),
+        (&json!("live"), &json!(true))
+    );
 }

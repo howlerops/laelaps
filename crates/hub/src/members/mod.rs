@@ -442,23 +442,36 @@ fn parse_email(value: Option<&Value>) -> Result<Option<String>, ApiError> {
         Some(Value::String(email)) => email.trim().to_lowercase(),
         Some(_) => return Err(wrong()),
     };
-    let plain = |part: &str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'+-/=?^_`{|}~.".contains(&b))
+    if is_address(&email) {
+        Ok(Some(email))
+    } else {
+        Err(wrong())
+    }
+}
+
+/// Whether it is a mail address as Cloudflare takes one.
+pub fn is_address(email: &str) -> bool {
+    let name = |name: &str| {
+        name.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'+-/=?^_`{|}~".contains(&b))
+        })
     };
     let host = |host: &str| {
         host.contains('.')
-            && host.split('.').all(|label| !label.is_empty())
-            && host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
     };
-    match email.split_once('@') {
-        Some((name, at)) if email.len() <= 254 && plain(name) && host(at) => Ok(Some(email)),
-        _ => Err(wrong()),
-    }
+    let parts = email.split_once('@');
+    email.len() <= 254 && parts.is_some_and(|(left, right)| name(left) && host(right))
 }
 
 /// `PUT /v1/members/{user_id}/email {email}`: the address somebody opens live apps with.

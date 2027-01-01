@@ -816,6 +816,9 @@ pub struct Yes {
     pub signed_in: bool,
     /// The version they saw live, which this takes the place of; `None` for none.
     pub instead_of: Option<i64>,
+    /// That what they saw there was only for the people on the list: a press that said nothing of opening it
+    /// doesn't.
+    pub was_closed: bool,
 }
 
 fn version_there(all: &[Release]) -> Option<i64> {
@@ -893,6 +896,9 @@ pub async fn ship<H: Host>(
     let shuts = closed || !yes.public;
     // Files that were for the list alone become public like an app that was never live.
     let opens = !shuts && done(&all).next().is_none_or(|now| managed && now.closed);
+    if opens && was_live && !yes.was_closed {
+        return Err(changed());
+    }
     let mut sign_in = None;
     if shuts {
         let asked = asks(account).await?;
@@ -1294,6 +1300,9 @@ async fn open_door<H: Host>(
     if account.is_for_all(&app.name).await == Ok(true) {
         return Ok(());
     }
+    if refusal == Refusal::Gate {
+        people::was_refused(db).await?;
+    }
     one.door = None;
     one.closed = true;
     one.words = Some(format!(
@@ -1325,6 +1334,9 @@ async fn turn<H: Host>(
             // It may be: the next looks find out.
             Err(Refusal::Silent) => return Ok(()),
             Err(refusal) => {
+                if refusal == Refusal::Gate {
+                    people::was_refused(db).await?;
+                }
                 let words = refusal.to_string();
                 return end(db, org_id, app, one, Err(words)).await.map(drop);
             }
@@ -1429,12 +1441,15 @@ pub async fn undo<H: Host>(
              Put it live again from the task that built it",
         ));
     }
-    // It changes the files, and not who gets in: that is Cloudflare's rule for the address, as it is now.
+    // It changes the files, and not who gets in: that is Cloudflare's rule for the address, as it is now. One
+    // of files alone that was shut may be on its way to that still.
+    let closed = back.sign_in.is_some() || done(&all).next().is_some_and(|now| now.closed);
+    let shuts = closed && back.sign_in.is_none() && people::is_managed(db).await?;
     let new = Release {
         kind: "undo".to_owned(),
         at_ms: now_ms,
-        closed: back.sign_in.is_some() || done(&all).next().is_some_and(|now| now.closed),
-        door: None,
+        closed,
+        door: shuts.then(|| "shut".to_owned()),
         wipe: false,
         ..back.clone()
     };

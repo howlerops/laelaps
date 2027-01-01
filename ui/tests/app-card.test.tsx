@@ -85,7 +85,7 @@ test("an app with a server goes live for the people who sign in, and says so", a
   files.hub.next = { status: 409, body: { error: "open_to_all", message: "take that rule away first" } };
   await files.app.press("id:live-app-yes");
   await files.app.waitFor("text:Take that rule away first.");
-  expect(said(files.app)).toEqual([["/v1/apps/apv_2/live", { signed_in: true, instead_of: 2 }]]);
+  expect(said(files.app)).toEqual([["/v1/apps/apv_2/live", { signed_in: true, instead_of: 2, was_closed: true }]]);
   const back = await start({ live: closed({ state: "off", undo: { version: 1, at_ms: Date.now() } }) });
   await tell(back.app, "live-app-undo");
   await back.app.waitFor("text:Put it back on the internet? Only people on the sign-in list can open it.");
@@ -257,7 +257,7 @@ test("who can open an app is theirs to say, the first time and later", async () 
   two.hub.next = { body: live({ closed: true, version: 2, view_id: "apv_2" }) };
   await two.app.press("id:live-app-yes");
   await two.app.waitUntil(() => !two.app.shows("id:live-app-ask"));
-  expect(said(two.app)).toEqual([["/v1/apps/apv_2/live", { signed_in: true, instead_of: 1 }]]);
+  expect(said(two.app)).toEqual([["/v1/apps/apv_2/live", { signed_in: true, instead_of: 1, was_closed: true }]]);
   const kept = await start({ choose: true, live: live({ closed: true, server: true }) });
   await kept.app.waitFor("id:live-app-off");
   expect(kept.app.shows("id:live-app-door")).toBe(false);
@@ -274,7 +274,7 @@ test("opening an app to everyone waits for a second yes", async () => {
   other.hub.next = { body: live({ closed: false }) };
   await other.app.press("id:live-app-yes");
   await other.app.waitUntil(() => !other.app.shows("id:live-app-agree"));
-  expect(said(other.app)).toEqual([["/v1/apps/apv_1/live", { public: true, instead_of: 1 }]]);
+  expect(said(other.app)).toEqual([["/v1/apps/apv_1/live", { public: true, instead_of: 1, was_closed: true }]]);
 });
 
 test("what an app saved can be deleted in Settings, off the internet, after a question", async () => {

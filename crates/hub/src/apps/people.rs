@@ -19,6 +19,8 @@ use crate::threads::ApiError;
 const ASK_MS: i64 = 60 * 60 * 1000;
 /// How often a list that changed on the way is taken anew.
 const TURNS: usize = 4;
+/// A call to Cloudflare is given up before this, so a list that somebody else began to write has landed then.
+const LANDED_MS: i64 = 2 * 60 * 1000;
 /// What is on the list when nobody here has an address: Cloudflare takes no empty one, and mail to this goes
 /// nowhere.
 const NOBODY: &str = "nobody@laelaps.invalid";
@@ -31,6 +33,8 @@ async fn wanted(db: &impl Db) -> Result<Vec<String>, ApiError> {
     let rows = db.query(sql, &[]).await.map_err(failed)?;
     let all: Result<Vec<String>, _> = rows.iter().map(|row| text(row, "email")).collect();
     let mut all = all.map_err(failed)?;
+    // One that Cloudflare doesn't take would keep every other change of the list from it.
+    all.retain(|email| crate::members::is_address(email));
     all.sort();
     Ok(all)
 }
@@ -41,13 +45,14 @@ struct Known {
     listed: Vec<String>,
     revoke: i64,
     dirty: i64,
+    dirty_at_ms: i64,
+    refused: bool,
     words: Option<String>,
     asked_at_ms: i64,
 }
 
 async fn known(db: &impl Db) -> Result<Known, ApiError> {
-    let sql =
-        "SELECT managed, listed, revoke, dirty, words, asked_at_ms FROM apps_gate WHERE id = 1";
+    let sql = "SELECT managed, listed, revoke, dirty, dirty_at_ms, refused, words, asked_at_ms FROM apps_gate WHERE id = 1";
     let rows = db.query(sql, &[]).await.map_err(failed)?;
     let one = |row: &Row| {
         Ok(Known {
@@ -55,6 +60,8 @@ async fn known(db: &impl Db) -> Result<Known, ApiError> {
             listed: serde_json::from_str(&text(row, "listed")?).unwrap_or_default(),
             revoke: int(row, "revoke")?,
             dirty: int(row, "dirty")?,
+            dirty_at_ms: int(row, "dirty_at_ms")?,
+            refused: int(row, "refused")? != 0,
             words: opt_text(row, "words")?,
             asked_at_ms: int(row, "asked_at_ms")?,
         })
@@ -67,12 +74,21 @@ async fn known(db: &impl Db) -> Result<Known, ApiError> {
 
 /// Whether Laelaps may change who gets in, when Cloudflare was last asked.
 pub async fn is_managed(db: &impl Db) -> Result<bool, ApiError> {
-    Ok(known(db).await?.managed)
+    let known = known(db).await?;
+    Ok(known.managed && !known.refused)
 }
 
-async fn count(db: &impl Db, what: &str) -> Result<(), ApiError> {
-    let sql = format!("UPDATE apps_gate SET {what} = {what} + 1 WHERE id = 1");
-    db.execute(&sql, &[]).await.map(drop).map_err(failed)
+/// Cloudflare refused it just now. Who gets in stays as it is there, and apps go live as they do without
+/// the permission, until a look finds it is back.
+pub async fn was_refused(db: &impl Db) -> Result<(), ApiError> {
+    let sql = "UPDATE apps_gate SET refused = 1, asked_at_ms = 0 WHERE id = 1";
+    db.execute(sql, &[]).await.map(drop).map_err(failed)
+}
+
+/// Notes that somebody is taken off the list, so that sign-ins have to be ended.
+async fn somebody_goes(db: &impl Db) -> Result<(), ApiError> {
+    let sql = "UPDATE apps_gate SET revoke = revoke + 1 WHERE id = 1";
+    db.execute(sql, &[]).await.map(drop).map_err(failed)
 }
 
 /// Why a try failed, and whether Cloudflare showed its list before that.
@@ -85,7 +101,7 @@ struct Stopped {
 async fn bring<H: Host>(
     db: &impl Db,
     account: &Account<H>,
-    managed: bool,
+    (managed, now_ms): (bool, i64),
     writes: &mut i64,
 ) -> Result<Result<Vec<String>, Stopped>, ApiError> {
     let stopped = |refusal, shown| Ok(Err(Stopped { refusal, shown }));
@@ -96,26 +112,32 @@ async fn bring<H: Host>(
         };
         // Read after Cloudflare's, and once more when it was written: of two at once the last one sees both.
         let people = wanted(db).await?;
+        // The first time, whoever was put there by hand stays until they are a member here too.
+        if !managed && guard.loses(&people) {
+            let why = "its list has somebody who is no member here. Add them here, or take them off there";
+            return stopped(Refusal::Said(why.to_owned()), false);
+        }
         let mut list = people.clone();
         if list.is_empty() && managed {
             list.push(NOBODY.to_owned());
         }
         let goes = guard.loses(&list);
         if guard.differs(&list) {
-            count(db, "dirty").await?;
+            let sql = "UPDATE apps_gate SET dirty = dirty + 1, dirty_at_ms = ? WHERE id = 1";
+            db.execute(sql, &[now_ms.into()]).await.map_err(failed)?;
             *writes += 1;
         }
         // Before, should this be cut off. And after: until then whoever goes could sign in again, also when
         // somebody else ended all sign-ins in between.
         if goes {
-            count(db, "revoke").await?;
+            somebody_goes(db).await?;
         }
         let changed = match account.admit(&guard, &list).await {
             Ok(changed) => changed,
             Err(refusal) => return stopped(refusal, true),
         };
         if goes {
-            count(db, "revoke").await?;
+            somebody_goes(db).await?;
         }
         let due = known(db).await?.revoke;
         if due > 0 {
@@ -145,26 +167,31 @@ pub async fn sync<H: Host>(
         return Ok(());
     }
     let mut writes = 0;
-    let (managed, listed, words) = match bring(db, account, was.managed, &mut writes).await? {
+    let tried = bring(db, account, (was.managed, now_ms), &mut writes).await?;
+    let mut refused = false;
+    let (managed, listed, words) = match tried {
         Ok(listed) => (true, listed, None),
-        // Nobody allowed it yet: that is how it is set up, and no fault. Once it was allowed, it is one.
-        Err(Stopped {
-            refusal: Refusal::Gate,
-            shown: false,
-        }) if !was.managed => (false, was.listed, None),
         Err(Stopped { refusal, shown }) => {
-            (was.managed || shown, was.listed, Some(refusal.to_string()))
+            refused = refusal == Refusal::Gate;
+            // Nobody allowed it yet: that is how it is set up, and no fault. Once it was allowed, it is one.
+            let fault = was.managed || shown || !refused;
+            let words = fault.then(|| refusal.to_string());
+            (was.managed || shown, was.listed, words)
         }
     };
-    // What a try that was cut off wrote is known only once one got through with nobody else at it.
-    let sql = "UPDATE apps_gate SET managed = ?1, listed = ?2, words = ?3, asked_at_ms = ?4, \
-         dirty = CASE WHEN ?3 IS NULL AND dirty = ?5 THEN 0 ELSE dirty END WHERE id = 1";
+    // What a try that was cut off wrote is known only once one got through with nobody else at it, and with
+    // nothing of it on its way any more.
+    let landed = was.dirty == 0 || now_ms - was.dirty_at_ms > LANDED_MS;
+    let sql = "UPDATE apps_gate SET managed = ?1, listed = ?2, words = ?3, asked_at_ms = ?4, refused = ?7, \
+         dirty = CASE WHEN ?3 IS NULL AND dirty = ?5 AND ?6 THEN 0 ELSE dirty END WHERE id = 1";
     let params = [
         i64::from(managed).into(),
         json!(listed).to_string().into(),
         crate::db::Param::opt(words.as_deref()),
         now_ms.into(),
         (was.dirty + writes).into(),
+        i64::from(landed).into(),
+        i64::from(refused).into(),
     ];
     db.execute(sql, &params).await.map(drop).map_err(failed)
 }
@@ -188,7 +215,10 @@ pub async fn state<H: Host>(
     }
     sync(db, account, now_ms).await?;
     let now = known(db).await?;
-    let in_step =
-        now.managed && now.revoke == 0 && now.dirty == 0 && now.listed == wanted(db).await?;
+    let in_step = now.managed
+        && now.words.is_none()
+        && now.revoke == 0
+        && now.dirty == 0
+        && now.listed == wanted(db).await?;
     Ok(json!({ "set_up": true, "managed": now.managed, "in_step": in_step, "words": now.words }))
 }

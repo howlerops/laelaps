@@ -59,7 +59,7 @@ export async function listLive(): Promise<LiveApp[]> {
 /** Puts a version on the internet in place of what the person saw there: for anybody with the address, or
  * `shut`, for the people who sign in, as with a server of its own. */
 export const putLive = (view: string, shut: boolean, live: LiveApp | null) =>
-  request<LiveApp>("POST", `/v1/apps/${encodeURIComponent(view)}/live`, { body: { [shut ? "signed_in" : "public"]: true, instead_of: isThere(live) ? live!.version : null } });
+  request<LiveApp>("POST", `/v1/apps/${encodeURIComponent(view)}/live`, { body: { [shut ? "signed_in" : "public"]: true, instead_of: isThere(live) ? live!.version : null, ...(isThere(live) && live!.closed ? { was_closed: true } : {}) } });
 /** Takes back what waits for a yes, or says no to it. */
 export const declineLive = (view: string) => request<null>("DELETE", `/v1/apps/${encodeURIComponent(view)}/live`);
 export const undoLive = (app: LiveApp) => request<LiveApp>("POST", `/v1/live/${encodeURIComponent(app.id)}/undo`, { body: { to: app.undo?.version } });

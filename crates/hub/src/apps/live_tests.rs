@@ -507,6 +507,7 @@ impl World {
             public,
             signed_in,
             instead_of,
+            was_closed: true,
         };
         block_on(live::ship(
             &*self.db,
@@ -688,6 +689,7 @@ fn nothing_goes_live_without_a_persons_yes_to_that() {
         public: false,
         signed_in: false,
         instead_of: None,
+        was_closed: false,
     };
     let sent = live::ship(&*w.db, &w.blobs, &w.account, &w.ann, (&one, no), T0);
     assert_eq!(block_on(sent).unwrap_err().status, 400);

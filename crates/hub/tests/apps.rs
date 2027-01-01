@@ -718,8 +718,9 @@ fn an_app_goes_live_on_a_press_and_comes_back_on_another() {
     }
 
     // Who gets in is decided here (APP-010): a change of somebody's address goes by the hub to the desk, and
-    // from there to Cloudflare, where whoever was on the list and isn't here goes.
-    cloud.lock().expect("lock").people = json!([{ "email": { "email": "gone@example.com" } }]);
+    // from there to Cloudflare. Once it has the list, whoever is on it and isn't here goes.
+    let list = json!([{ "email": { "email": "ann@example.com" } }]);
+    cloud.lock().expect("lock").people = list.clone();
     let members = http("GET", "/v1/members", true, None, None).json();
     for member in members["members"].as_array().expect("members") {
         let path = format!(
@@ -730,12 +731,14 @@ fn an_app_goes_live_on_a_press_and_comes_back_on_another() {
         let reply = http("PUT", &path, true, None, Some(&body));
         assert_eq!(reply.status, 200, "{}", reply.body);
     }
+    assert_eq!(cloud.lock().expect("lock").ended, 0);
+    cloud.lock().expect("lock").people =
+        json!([list[0], { "email": { "email": "gone@example.com" } }]);
+    let people = http("POST", "/v1/live/people", true, None, None).json();
     {
         let cloud = cloud.lock().expect("lock");
-        let list = json!([{ "email": { "email": "ann@example.com" } }]);
         assert_eq!((&cloud.people, cloud.ended > 0), (&list, true));
     }
-    let people = http("GET", "/v1/live/people", true, None, None).json();
     assert_eq!(
         people,
         json!({ "set_up": true, "managed": true, "in_step": true, "words": null })

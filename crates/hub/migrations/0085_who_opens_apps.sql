@@ -13,6 +13,8 @@ ALTER TABLE org_invites ADD COLUMN apps_email TEXT;
 -- revoke:      more than 0 from before somebody is taken off the list until the sign-ins that were given are
 --              ended: counted up by each who takes somebody off, cleared by whoever ended them since.
 -- dirty:       counted up before Cloudflare's list is written, and cleared once what it has is known again.
+-- dirty_at_ms: when it last was. Another one's call may still be on its way for a minute after that.
+-- refused:     1 while the key may not change who gets in any more: then apps go live as without this.
 -- words:       why the last try failed, for people.
 -- asked_at_ms: when Cloudflare was last asked.
 CREATE TABLE apps_gate (
@@ -21,6 +23,8 @@ CREATE TABLE apps_gate (
   listed      TEXT    NOT NULL DEFAULT '[]' CHECK (json_valid(listed)),
   revoke      INTEGER NOT NULL DEFAULT 0,
   dirty       INTEGER NOT NULL DEFAULT 0,
+  dirty_at_ms INTEGER NOT NULL DEFAULT 0,
+  refused     INTEGER NOT NULL DEFAULT 0,
   words       TEXT,
   asked_at_ms INTEGER NOT NULL DEFAULT 0
 );
