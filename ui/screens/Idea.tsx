@@ -86,6 +86,8 @@ export function Reading(props: { text: string; testID?: string }) {
     <View testID={props.testID}>
       <TextView
         markdown={props.text}
+        // A line a person ended in the box ends here too.
+        options={{ preserveLineBreaks: true }}
         selectable
         onLinkPress={(e: { url: string }) => {
           const idea = ideaOfLink(e.url);

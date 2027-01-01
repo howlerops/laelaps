@@ -16,7 +16,7 @@ registerHooks({
     }
   },
 });
-const { apply, empty } = await import("./transcript.ts");
+const { apply, blocks, empty } = await import("./transcript.ts");
 const work = await import("./worksteps.ts");
 const kinds = await import("./filekinds.ts");
 const examples = JSON.parse(readFileSync(new URL("../docs/ux/steps-examples.json", import.meta.url), "utf8"));
@@ -153,4 +153,34 @@ test("a thought belongs to the call it led to, and a step without words says wha
   const [step] = work.turnSteps([item("user:m", { kind: "user", text: "go" }), item("reasoning:1", { kind: "reasoning", text: "Hm" }), item("tool:1", { kind: "tool", toolKind: "execute", args: { command: "ls" }, status: "completed" })], false);
   assert.equal(step.name, "Ran ls");
   assert.equal(step.thought.length, 1);
+});
+
+test("a change counts only once it is made: not while it runs or waits for a yes, and not after a no", () => {
+  const t = empty();
+  let seq = 0;
+  const send = (event) => apply(t, { seq: ++seq, task_id: "t", run_id: "r", ts: new Date(seq * 1000).toISOString(), event });
+  const paths = () => work.filesOf(t.items).map((file) => file.path);
+  const answer = () => blocks(t.items, false).filter((b) => b.kind === "changed").flatMap((b) => b.files.map((file) => file.path));
+  const write = (id, path) => {
+    send({ type: "ToolCallStart", tool_call_id: id, kind: "edit", title: `Write ${path}`, status: "pending" });
+    send({ type: "Activity", activity_type: "diff", mode: "snapshot", content: { tool_call_id: id, path, old_text: null, new_text: "one line\n" } });
+  };
+  send({ type: "UserMessage", message_id: "m", parts: [{ type: "text", text: "go" }] });
+  send({ type: "RunStarted" });
+  write("c1", "AGENTS.md");
+  // It asks: the lines are there for the question, and nothing is written.
+  assert.equal(t.items.find((item) => item.key === "c1").diffs.length, 1);
+  assert.deepStrictEqual([paths(), answer()], [[], []]);
+  assert.equal(work.turnSteps(t.items, true).at(-1).name, "Changing a file");
+  send({ type: "ToolCallEnd", tool_call_id: "c1", status: "failed" });
+  assert.deepStrictEqual([paths(), answer()], [[], []]);
+  write("c2", "notes.md");
+  send({ type: "ToolCallStart", tool_call_id: "c2", status: "in_progress" });
+  assert.deepStrictEqual([paths(), answer()], [[], []]);
+  send({ type: "ToolCallEnd", tool_call_id: "c2", status: "completed" });
+  assert.deepStrictEqual([paths(), answer()], [["notes.md"], ["notes.md"]]);
+  assert.equal(work.turnSteps(t.items, true).at(-1).name, "Changed 1 file");
+  // A second change of that file that waits adds no lines to it.
+  write("c3", "notes.md");
+  assert.equal(work.filesOf(t.items)[0].added, 1);
 });
