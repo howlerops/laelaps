@@ -64,6 +64,8 @@ export type Item = {
   /** A run's first and last event times, for "Worked for 85s". */
   startedAt?: string;
   endedAt?: string;
+  /** What the runs it went on from (after an answer) worked, in milliseconds, for "Worked for". */
+  earlierMs?: number;
   /** A run that the agent ended itself to wait for the person's word (`needs_person`). */
   asks?: boolean;
   /** A plan's points, as the agent last told them (TASK-001). */
@@ -359,10 +361,17 @@ export function commandOf(item: Pick<Item, "args" | "toolKind" | "title">): stri
   return null;
 }
 
-/** "85s", "4m 10s", "1h 2m": how long a run worked; "" without both times. */
-export function workedFor(item: Pick<Item, "startedAt" | "endedAt">): string {
-  if (!item.startedAt || !item.endedAt) return "";
+/** A run's own time, from its start to its end, in milliseconds; 0 without both. */
+function spanMs(item: Pick<Item, "startedAt" | "endedAt">): number {
+  if (!item.startedAt || !item.endedAt) return 0;
   const ms = Date.parse(item.endedAt) - Date.parse(item.startedAt);
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
+}
+
+/** "85s", "4m 10s", "1h 2m": how long a run worked, with the runs it went on from; "" without both times. */
+export function workedFor(item: Pick<Item, "startedAt" | "endedAt" | "earlierMs">): string {
+  if (!item.startedAt || !item.endedAt) return "";
+  const ms = Date.parse(item.endedAt) - Date.parse(item.startedAt) + (item.earlierMs ?? 0);
   if (!Number.isFinite(ms) || ms < 0) return "";
   const s = Math.max(1, Math.round(ms / 1000));
   if (s < 60) return `${s}s`;
@@ -480,7 +489,13 @@ export function apply(t: Transcript, env: Envelope): boolean {
       break;
     case "RunStarted": {
       const before = t.items.find((item) => item.id === `run:${run}`);
-      upsert(t, "run", run, env, { status: "running", startedAt: before?.startedAt ?? env.ts, endedAt: undefined });
+      // Jan 1 (live run): a run that goes on after an answer is a new run, so "Worked for" counted
+      // only the seconds after the answer ("Worked for 1s" after two minutes of work). It counts
+      // the time the run it goes on from worked too, not the time it waited for the answer.
+      const parent = str(e.parent_run_id);
+      const from = parent ? t.items.find((item) => item.id === `run:${parent}`) : undefined;
+      const earlier = from ? (from.earlierMs ?? 0) + spanMs(from) : before?.earlierMs;
+      upsert(t, "run", run, env, { status: "running", startedAt: before?.startedAt ?? env.ts, endedAt: undefined, ...(earlier ? { earlierMs: earlier } : {}) });
       break;
     }
     case "RunFinished": {

@@ -296,8 +296,8 @@ fn only_changed_repos_get_a_draft_pull_request() {
     assert_eq!(created.len(), 1, "one pull request, for the changed repo");
     let (repo, title, head, base, body) = &created[0];
     assert_eq!(repo, "acme/api");
-    // No answer and no title: a plain title, never the branch or an id (Dec 29).
-    assert_eq!(title, PLAIN_TITLE);
+    // No answer and no title: which files changed (Jan 1), never the branch or an id (Dec 29).
+    assert_eq!(title, "Change src/lib.rs, add notes.md");
     assert_eq!(head, "sm/fix-login");
     assert_eq!(base, "main", "the clone's default branch");
     assert!(
@@ -1174,24 +1174,104 @@ fn the_title_is_the_answers_first_line_when_short_and_plain() {
         Some("make the login page work"),
         Some("## Fixed the login redirect\n\nIt now goes back to the page you came from."),
     );
-    assert_eq!(title_for(&t, &p, false), "Fixed the login redirect");
+    assert_eq!(title_for(&t, &p, false, &[]), "Fixed the login redirect");
     let long = "x ".repeat(60);
     let t = worded(
         Some("Make the login page work on phones, please, and keep the old cookie name"),
         Some(&long),
     );
     // A long answer: the ask in a private repo, cut at a word.
-    let private = title_for(&t, &p, true);
+    let private = title_for(&t, &p, true, &[]);
     assert!(
         private.starts_with("Make the login page work on phones"),
         "{private}"
     );
     assert!(private.chars().count() <= 71, "{private}");
     // A public repo never shows the person's ask.
-    assert_eq!(title_for(&t, &p, false), PLAIN_TITLE);
+    assert_eq!(title_for(&t, &p, false, &[]), PLAIN_TITLE);
     // Code in the first line is not a title.
     let t = worded(None, Some("`cargo test` passes now"));
-    assert_eq!(title_for(&t, &p, false), PLAIN_TITLE);
+    assert_eq!(title_for(&t, &p, false, &[]), PLAIN_TITLE);
+}
+
+/// Jan 1 live run: no task title, an answer that only said it was done (or a last line about a
+/// refused check), a public repo: the pull request was "Changes from a Laelaps task". It now says
+/// which files changed.
+#[test]
+fn a_title_with_nothing_better_says_which_files_changed() {
+    let p = entry("howlerops/laelaps-signin-test", "laelaps-signin-test");
+    let file = |path: &str, change| ChangedFile {
+        path: path.to_owned(),
+        change,
+    };
+    let notes = [file("notes.md", FileChange::Added)];
+    let t = worded(
+        Some("Write a small note about nsh in notes.md"),
+        Some("All four steps are done.\n1. NSH is a Rust-based UI framework."),
+    );
+    assert_eq!(title_for(&t, &p, false, &notes), "Add notes.md");
+    let t = worded(None, None);
+    assert_eq!(title_for(&t, &p, false, &notes), "Add notes.md");
+    assert_eq!(title_for(&t, &p, false, &[]), PLAIN_TITLE);
+    assert_eq!(
+        title_for(
+            &t,
+            &p,
+            false,
+            &[
+                file("src/a.rs", FileChange::Changed),
+                file("src/b.rs", FileChange::Changed)
+            ]
+        ),
+        "Change src/a.rs and src/b.rs"
+    );
+    assert_eq!(
+        title_for(
+            &t,
+            &p,
+            false,
+            &[
+                file("README.md", FileChange::Changed),
+                file("old.txt", FileChange::Removed)
+            ]
+        ),
+        "Change README.md, remove old.txt"
+    );
+    let many: Vec<ChangedFile> = (0..4)
+        .map(|n| file(&format!("ui/screens/s{n}.tsx"), FileChange::Changed))
+        .collect();
+    assert_eq!(
+        title_for(&t, &p, false, &many),
+        "Change 4 files in ui/screens"
+    );
+    // A plain answer still comes first, and a private repo's ask after the files.
+    let t = worded(
+        Some("make the login work"),
+        Some("Fixed the login redirect"),
+    );
+    assert_eq!(title_for(&t, &p, false, &notes), "Fixed the login redirect");
+    let t = worded(Some("make the login work"), Some("Done."));
+    assert_eq!(title_for(&t, &p, true, &notes), "Add notes.md");
+}
+
+#[test]
+fn a_line_that_only_says_it_is_done_is_no_title() {
+    for line in [
+        "All four steps are done.",
+        "Done",
+        "Everything is complete",
+        "I'm finished",
+        "All 3 steps are done",
+    ] {
+        assert!(only_says_done(line), "{line}");
+    }
+    for line in [
+        "Fixed the login redirect",
+        "Done: the login redirect works",
+        "Add a dark mode toggle",
+    ] {
+        assert!(!only_says_done(line), "{line}");
+    }
 }
 
 #[test]
@@ -1204,7 +1284,7 @@ fn the_words_ping_nobody_close_nothing_and_hold_no_key() {
             "Fixes #12 for @octocat\nThe token {key} is gone.\nMore\nlines\nhere\nand\nhere\ntoo"
         )),
     );
-    let title = title_for(&t, &p, false);
+    let title = title_for(&t, &p, false, &[]);
     assert!(
         !title.contains("#12") && !title.contains("@octocat"),
         "{title}"
@@ -1233,13 +1313,13 @@ fn a_build_of_an_idea_says_nothing_of_it_in_a_public_repo() {
         Some("Build \"A secret plan\" from brief 3."),
         Some("The secret plan works.\nI guessed its colours."),
     );
-    assert_eq!(title_for(&t, &p, false), "Build 3 from Laelaps");
+    assert_eq!(title_for(&t, &p, false, &[]), "Build 3 from Laelaps");
     let public = body(&t, &p, false, &[]);
     assert!(!public.contains("secret") && !public.contains("guessed"));
     assert!(public.starts_with("This draft was opened by Laelaps"));
     // In a private one it is named by what was asked for, and says what came of it.
     let named = "Build \"A secret plan\" from brief 3.";
-    assert_eq!(title_for(&t, &p, true), named);
+    assert_eq!(title_for(&t, &p, true, &[]), named);
     assert!(body(&t, &p, true, &[]).contains("I guessed its colours."));
 }
 
