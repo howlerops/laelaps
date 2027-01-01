@@ -295,7 +295,9 @@ pub fn install(sink: &TunnelSink, root: PathBuf, meta: PathBuf, run_as: Option<S
             ask: task_id.and_then(take_ask),
             answer: answer.map(str::to_owned),
         };
-        let (root, meta, plan, ca) = (root.clone(), meta.clone(), plan.clone(), ca.clone());
+        // On the branch the task brought, if the workspace was there before it (M7-020).
+        let plan = sidecar::repo::planned(&meta, plan.clone());
+        let (root, meta, ca) = (root.clone(), meta.clone(), ca.clone());
         let (run_as, lock, up) = (run_as.clone(), Arc::clone(&one_at_a_time), up.clone());
         let started = std::thread::Builder::new()
             .name("pull-requests".to_owned())

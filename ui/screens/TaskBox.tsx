@@ -11,6 +11,7 @@ import { type AgentId, agentLabel, AGENTS, agentSignins, ownWorkspaces, session,
 import { type GithubRepo, listGithubRepos } from "../repos";
 import { cloud, computer, go, knownComputer } from "../store";
 import { boxWanted, draft, draftProblem, formOf, freeName, lastTask, launchError, launching, makeRow, misplacedCommand, nameFrom, openForm } from "./draft";
+import { earlyStart, usedRepo } from "./early";
 import { AttachButtons, FileChips } from "./Files";
 import { failure, KIND_NAME } from "./signins";
 import { launch, StartProblem } from "./Starting";
@@ -73,6 +74,16 @@ export const signedOut = () => {
   const held = computer()?.signins;
   return !onKey() && !draft.loginFrom() && !!held && !agentSignins(draft.agent()).some((kind) => held[kind]);
 };
+
+/** The workspace whose sign-ins Start copies, as far as is known now: "" on the key, null for none. */
+const signinFrom = () => {
+  if (onKey()) return "";
+  if (!computer() || signedOut()) return null;
+  const picked = draft.loginFrom();
+  return ownWorkspaces(cloud(), session()?.user?.id).find((w) => w.workspace_id === picked)?.workspace_id ?? (computer()!.id || null);
+};
+/** Every repo the box shows was picked, never half typed; New task's own may be. */
+const knownRepo = (repo: string) => usedRepo(repo) || lastTask().repo === repo || reach().some((r) => r.repo === repo);
 
 /** On a device that started no task yet, the repo of the person's newest one, else the only one there is:
  * the box shows it, so it is there to change before anything starts. */
@@ -142,6 +153,7 @@ export function TaskBox(props: { placeholder: string; roomy?: boolean; /** Sends
     }, 0);
     cleanup(() => clearTimeout(soon));
   });
+  const typing = earlyStart(signinFrom, knownRepo);
   const send = () => startTask((text) => note.set(text));
   effect(() => bindKey("session.send", () => (props.other?.() || !prompt().trim() ? undefined : send()), { when: "always" }));
   const chip = "h-8 flex-row items-center gap-1.5 rounded-sm bg-accent px-2.5 hover:opacity-80";
@@ -242,6 +254,7 @@ export function TaskBox(props: { placeholder: string; roomy?: boolean; /** Sends
               value={prompt()}
               onChange={(e: { value: string }) => {
                 prompt.set(e.value);
+                typing();
                 note.set("");
                 launchError.set("");
               }}

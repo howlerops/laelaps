@@ -5,8 +5,11 @@
 //! a key). After the wake the runner reads it once and tells each thread, with its next prompt,
 //! what stopped. A wake with no record (a container that stopped on its own, which the DO then
 //! woke from older backups, or an image whose DO wrote none) says only that programs stopped.
+//!
+//! A wake need not bring a prompt: the app wakes a workspace while its person types (M7-020), and
+//! they may leave it at that. The note then waits in [`UNTOLD`] for the wake that does.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use protocol::tunnel::{Command, ContentPart};
@@ -14,6 +17,10 @@ use sidecar::bridge::IncomingCommand;
 
 /// In the runner's state folder (`SM_STATE_DIR`, `/home/runner/.sm`), which the sleep backs up.
 pub const SLEEP_RECORD: &str = "sleep-programs";
+/// What a wake that no prompt followed had to say, beside the sleep record and in its form; or
+/// [`UNKNOWN`].
+pub const UNTOLD: &str = "sleep-programs.untold";
+const UNKNOWN: &str = "unknown\n";
 /// At most this many names and ports go in the note.
 const MOST: usize = 12;
 
@@ -93,6 +100,8 @@ pub fn note(record: Option<&Stopped>) -> String {
 pub struct WakeNote {
     text: String,
     told: Mutex<Vec<String>>,
+    /// Kept until a thread is told.
+    untold: Option<PathBuf>,
 }
 
 impl WakeNote {
@@ -100,6 +109,29 @@ impl WakeNote {
         Self {
             text,
             told: Mutex::new(Vec::new()),
+            untold: None,
+        }
+    }
+
+    /// The note of this wake: the sleep record's, and that of the wakes before it that told nobody.
+    /// The record is read once and removed, so the next wake never takes an old list for current.
+    pub fn of_wake(state_dir: &Path) -> Self {
+        let (path, untold) = (state_dir.join(SLEEP_RECORD), state_dir.join(UNTOLD));
+        let record = std::fs::read_to_string(&path).ok();
+        let text = match (record, std::fs::read_to_string(&untold).ok()) {
+            (Some(record), None) => record,
+            (Some(record), Some(before)) if before != UNKNOWN => format!("{before}\n{record}"),
+            _ => UNKNOWN.to_owned(),
+        };
+        let kept = std::fs::write(&untold, &text);
+        if let Err(error) = kept {
+            tracing::warn!(%error, "could not keep the wake note");
+        }
+        let _ = std::fs::remove_file(&path);
+        let stopped = (text != UNKNOWN).then(|| parse(&text));
+        Self {
+            untold: Some(untold),
+            ..Self::new(note(stopped.as_ref()))
         }
     }
 
@@ -111,6 +143,9 @@ impl WakeNote {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if told.iter().any(|t| t == thread_id) {
             return None;
+        }
+        if let (true, Some(untold)) = (told.is_empty(), &self.untold) {
+            let _ = std::fs::remove_file(untold);
         }
         told.push(thread_id.to_owned());
         Some(self.text.clone())
@@ -135,13 +170,9 @@ impl WakeNote {
 
 static ARMED: OnceLock<WakeNote> = OnceLock::new();
 
-/// After a wake (sandbox mode): reads the sleep record once and removes it, so the next wake
-/// never takes an old list for current.
+/// After a wake (sandbox mode).
 pub fn arm(state_dir: &Path) {
-    let path = state_dir.join(SLEEP_RECORD);
-    let record = std::fs::read_to_string(&path).ok().map(|text| parse(&text));
-    let _ = std::fs::remove_file(&path);
-    let _ = ARMED.set(WakeNote::new(note(record.as_ref())));
+    let _ = ARMED.set(WakeNote::of_wake(state_dir));
 }
 
 /// Adds the wake note to a thread's next prompt, if this runner woke.
@@ -187,6 +218,46 @@ mod tests {
         assert_eq!(record.unwrap().programs, ["node"]);
         arm(dir.path());
         assert!(!dir.path().join(SLEEP_RECORD).exists());
+    }
+
+    #[test]
+    fn a_wake_nobody_wrote_after_keeps_its_note_for_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let sleep = |text: &str| std::fs::write(dir.path().join(SLEEP_RECORD), text).unwrap();
+        sleep("program vite\nport 5173\n");
+        WakeNote::of_wake(dir.path());
+        // Nothing ran the second time: what stopped the first time is still news.
+        sleep("");
+        let second = WakeNote::of_wake(dir.path());
+        let told = second.note_for("th_1").unwrap();
+        assert!(
+            told.contains("programs vite, listening on ports 5173"),
+            "{told}"
+        );
+        // Told once, it is old news at the next wake.
+        sleep("");
+        let third = WakeNote::of_wake(dir.path());
+        assert!(
+            third
+                .note_for("th_1")
+                .unwrap()
+                .contains("nothing of yours was running")
+        );
+    }
+
+    #[test]
+    fn one_wake_with_no_record_leaves_the_list_unknown_until_somebody_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        WakeNote::of_wake(dir.path());
+        std::fs::write(dir.path().join(SLEEP_RECORD), "program node\n").unwrap();
+        let armed = WakeNote::of_wake(dir.path());
+        assert!(
+            armed
+                .note_for("th_1")
+                .unwrap()
+                .contains("which ones is not known")
+        );
+        assert!(!dir.path().join(UNTOLD).exists());
     }
 
     #[test]

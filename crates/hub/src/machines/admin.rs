@@ -357,13 +357,16 @@ pub async fn rename_machine(
 }
 
 /// `GET /v1/machines`: viewer. The org's machines in the client-api §5.1 shape, newest first.
-/// Revoked machines are left out (they cannot connect, and §5.1 has no field for them).
+/// Revoked machines are left out (they cannot connect, and §5.1 has no field for them), and so is the
+/// machine of a workspace started ahead of its task (`workspaces::early`) until the task takes it.
 pub async fn list_machines(db: &impl Db, caller: &Principal) -> Result<Value, ApiError> {
     caller.require(Role::Viewer)?;
     let rows = db
         .query(
             &format!(
                 "SELECT {COLUMNS} FROM machines WHERE org_id = ? AND revoked_at IS NULL \
+                 AND NOT (kind = 'sandbox' AND name IN (SELECT 'sandbox ' || w.id FROM workspaces w \
+                 WHERE w.org_id = machines.org_id AND w.early IS NOT NULL)) \
                  ORDER BY created_at DESC, id"
             ),
             &[caller.org_id.as_str().into()],

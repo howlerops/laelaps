@@ -8,6 +8,9 @@
 //! most: after that the commands go on anyway, the log says so, and the first prompt says so to
 //! the agent. Once the gate has opened, or the bound has passed, nothing more is held.
 //!
+//! A workspace started ahead of its task (M7-020) has its clones ready and on no branch of the task's.
+//! The first task then waits once more, for `launch_branch::settle`.
+//!
 //! The issue seed (`<state dir>/repos/seed.md`) goes before the text of the launch thread's first
 //! `dispatch` (the thread the hub names in `SM_LAUNCH_THREAD`), once: `sidecar::repo::take_seed`
 //! records the task it went to in the runner's state, so a `dispatch` delivered again after a
@@ -30,6 +33,10 @@ pub(super) const HOLD_BOUND: Duration = Duration::from_secs(10 * 60);
 pub(super) const NOT_READY_NOTE: &str = "Note: this workspace's repos were still being cloned \
 after 10 minutes, so some may be missing or incomplete under /workspace.";
 
+/// Looks for the branch a task brought to a workspace that was there before it, and moves the clones
+/// to it ([`crate::launch_branch::settle`]). `None`: there is none (any more).
+pub(super) type Settle = Box<dyn FnMut() -> Option<Readiness> + Send + Sync>;
+
 pub(super) struct Launch {
     ready: Readiness,
     /// Where `seed.md` and `seed.used` are (`<state dir>/repos`).
@@ -43,6 +50,7 @@ pub(super) struct Launch {
     open: bool,
     /// The only thread whose first task gets the seed. `None`: the first task to ask.
     launch_thread: Option<String>,
+    settle: Option<Settle>,
 }
 
 fn thread_of(command: &Command) -> &str {
@@ -85,7 +93,24 @@ impl Launch {
             since: None,
             open: false,
             launch_thread,
+            settle: None,
         }
+    }
+
+    /// Runs `settle` between the clones and the first task (M7-020).
+    pub(super) fn settling(mut self, settle: Settle) -> Self {
+        self.settle = Some(settle);
+        self
+    }
+
+    /// Whether the clones have to move first: the gate is then closed until they have.
+    fn moves(&mut self) -> bool {
+        let Some(moving) = self.settle.as_mut().and_then(|settle| settle()) else {
+            return false;
+        };
+        tracing::info!("moving the clones to the task's work branch");
+        self.ready = moving;
+        true
     }
 
     /// Whether commands wait to be handed on.
@@ -98,15 +123,20 @@ impl Launch {
         if self.open {
             return Some(incoming);
         }
-        if self.ready.is_ready() && self.held.is_empty() {
-            self.open = true;
-            return Some(incoming);
-        }
-        let thread_id = thread_of(&incoming.command);
         let starts_a_task = matches!(
             incoming.command,
             Command::Dispatch { .. } | Command::Prompt { .. }
         );
+        if self.ready.is_ready() && self.held.is_empty() {
+            if !starts_a_task {
+                return Some(incoming);
+            }
+            if !self.moves() {
+                self.open = true;
+                return Some(incoming);
+            }
+        }
+        let thread_id = thread_of(&incoming.command);
         if !starts_a_task && !self.held_threads.contains(thread_id) {
             return Some(incoming);
         }
@@ -125,9 +155,15 @@ impl Launch {
         let Some(since) = self.since.filter(|_| !self.held.is_empty()) else {
             return std::future::pending().await;
         };
-        let in_time = tokio::time::timeout_at(since + self.bound, self.ready.wait())
-            .await
-            .is_ok();
+        let in_time = loop {
+            let in_time = tokio::time::timeout_at(since + self.bound, self.ready.wait())
+                .await
+                .is_ok();
+            // The clones came after the task did: they still have to move.
+            if !in_time || !self.moves() {
+                break in_time;
+            }
+        };
         self.open = true;
         let mut held: Vec<IncomingCommand> = self.held.drain(..).collect();
         self.held_threads.clear();
@@ -324,6 +360,53 @@ mod tests {
         let first = launch.admit(incoming(1, dispatch("th_1", "tk_1", "go")));
         assert!(first.is_some());
         assert!(!launch.is_holding());
+    }
+
+    /// A settle that hands out `moves` once, as the hub's file is there once (M7-020).
+    fn settling(launch: Launch, moves: Readiness) -> Launch {
+        let mut moves = Some(moves);
+        launch.settling(Box::new(move || moves.take()))
+    }
+
+    #[tokio::test]
+    async fn the_first_task_of_an_early_workspace_waits_for_its_branch() {
+        let (launch, _dir) = launch(Readiness::ready(), HOLD_BOUND);
+        let (signal, moves) = Readiness::pending();
+        let mut launch = settling(launch, moves);
+        // What starts nothing passes, and the move still waits for the task.
+        assert!(launch.admit(incoming(1, cancel("th_9"))).is_some());
+        assert!(
+            launch
+                .admit(incoming(2, dispatch("th_1", "tk_1", "go")))
+                .is_none()
+        );
+        let early = tokio::time::timeout(Duration::from_millis(50), launch.released()).await;
+        assert!(early.is_err(), "not before the clones are on its branch");
+        drop(signal);
+        assert_eq!(launch.released().await.len(), 1);
+        assert!(
+            launch
+                .admit(incoming(3, prompt("th_1", "tk_2", "next")))
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_task_that_came_before_the_clones_waits_for_both() {
+        let (cloned, ready) = Readiness::pending();
+        let (launch, _dir) = launch(ready, HOLD_BOUND);
+        let (moved, moves) = Readiness::pending();
+        let mut launch = settling(launch, moves);
+        assert!(
+            launch
+                .admit(incoming(1, dispatch("th_1", "tk_1", "go")))
+                .is_none()
+        );
+        drop(cloned);
+        let early = tokio::time::timeout(Duration::from_millis(50), launch.released()).await;
+        assert!(early.is_err(), "the clones are there, but not moved");
+        drop(moved);
+        assert_eq!(launch.released().await.len(), 1);
     }
 
     #[tokio::test]

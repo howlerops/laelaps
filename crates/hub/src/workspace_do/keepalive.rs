@@ -13,6 +13,11 @@
 
 use std::cell::Cell;
 
+/// What a wake was asked for, as the audit log has it: a message that waits for the runner, or one
+/// that its owner still types (M7-020).
+pub const MESSAGE: &str = "message";
+pub const TYPING: &str = "typing";
+
 /// At most one touch per 30 seconds per Machine DO.
 pub const TOUCH_EVERY_MS: u64 = 30_000;
 

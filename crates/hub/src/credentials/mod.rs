@@ -293,6 +293,12 @@ impl Binding {
     pub fn host(&self) -> &str {
         &self.host
     }
+
+    /// What it binds, as JSON: two bindings with the same shape do the same. It names its credential
+    /// and never holds it.
+    pub(crate) fn shape(&self) -> Value {
+        json!([self.host, self.paths, self.header, self.format, self.source])
+    }
 }
 
 fn parse_body(body: &Value) -> Result<Binding, ApiError> {
