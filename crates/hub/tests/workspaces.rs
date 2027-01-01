@@ -987,6 +987,18 @@ use hub::workspaces::early::{self, Began, State};
 
 const AT: i64 = NOW as i64;
 
+/// A [`world`] whose default image is known to take a task's branch: a workspace, deleted since, said
+/// so.
+fn typing_world(limits: Limits) -> World {
+    let w = world(limits);
+    let ws = workspace();
+    w.create(&ws, "ws_first", json!({ "name": "first" }))
+        .expect("the first workspace on the image");
+    w.hello("ws_first", json!([early::FEATURE]));
+    w.stop(&ws, "ws_first");
+    w
+}
+
 impl World {
     /// Asks for a workspace ahead of the task, as `POST /v1/workspaces/early` does.
     fn early(
@@ -1072,7 +1084,7 @@ fn on_repo(name: &str, repo: &str) -> Value {
 
 #[test]
 fn a_workspace_started_while_typing_is_shown_nowhere_and_has_no_task() {
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     let ws = workspace();
     let began = w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT);
     assert_eq!(began.unwrap(), Began::Started);
@@ -1085,14 +1097,14 @@ fn a_workspace_started_while_typing_is_shown_nowhere_and_has_no_task() {
     assert_eq!(count("SELECT thread_id FROM thread_hosts"), 0);
     let listed = block_on(hub::workspaces::list(&w.db, &owner())).unwrap();
     assert_eq!(listed["workspaces"], json!([]), "{listed}");
-    assert_eq!(count("SELECT id FROM machines"), 1);
+    assert_eq!(count("SELECT id FROM machines WHERE revoked_at IS NULL"), 1);
     let machines = block_on(hub::machines::admin::list_machines(&w.db, &owner())).unwrap();
     assert_eq!(machines["machines"], json!([]), "{machines}");
 }
 
 #[test]
 fn a_person_has_one_at_a_time_and_another_choice_replaces_it() {
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     let (one, two, bobs) = (workspace(), workspace(), workspace());
     let ann = owner();
     w.early(&ann, &one, "ws_1", on_repo("x", "acme/api"), AT)
@@ -1115,7 +1127,7 @@ fn a_person_has_one_at_a_time_and_another_choice_replaces_it() {
 
 #[test]
 fn the_database_holds_one_early_workspace_a_person() {
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     let ws = workspace();
     w.early(&owner(), &ws, "ws_1", on_repo("x", "acme/api"), AT)
         .unwrap();
@@ -1129,7 +1141,7 @@ fn the_database_holds_one_early_workspace_a_person() {
 
 #[test]
 fn typing_starts_only_so_many() {
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     for n in 0..early::BURST {
         let ws = workspace();
         let repo = format!("acme/r{n}");
@@ -1149,7 +1161,7 @@ fn typing_starts_only_so_many() {
 
 #[test]
 fn a_full_copy_never_starts_early_and_nobody_without_the_right_starts_one() {
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     let ws = workspace();
     w.create(&ws, "ws_a", json!({ "name": "api" })).unwrap();
     let copy = workspace();
@@ -1174,7 +1186,7 @@ fn a_full_copy_never_starts_early_and_nobody_without_the_right_starts_one() {
 
 #[test]
 fn nothing_waits_in_the_queue_for_words_and_a_failed_start_is_let_go() {
-    let w = world(one_standard_2());
+    let w = typing_world(one_standard_2());
     let (full, ws) = (workspace(), workspace());
     w.create(&full, "ws_a", json!({ "name": "api" })).unwrap();
     let began = w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT);
@@ -1185,7 +1197,7 @@ fn nothing_waits_in_the_queue_for_words_and_a_failed_start_is_let_go() {
     );
     assert_eq!(w.sweep(&ws, AT), ["ws_e"]);
 
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     let broken = Workspace {
         fail_start: true,
         ..workspace()
@@ -1201,7 +1213,7 @@ fn nothing_waits_in_the_queue_for_words_and_a_failed_start_is_let_go() {
 
 #[test]
 fn the_create_takes_the_one_that_fits_with_the_tasks_name_and_branch() {
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     let ws = workspace();
     w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
         .unwrap();
@@ -1235,7 +1247,7 @@ fn the_create_takes_the_one_that_fits_with_the_tasks_name_and_branch() {
 
 #[test]
 fn a_create_that_asks_for_anything_else_does_not_get_it() {
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     let ws = workspace();
     w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
         .unwrap();
@@ -1262,7 +1274,7 @@ fn a_create_that_asks_for_anything_else_does_not_get_it() {
 
 #[test]
 fn a_create_waits_for_the_runner_and_never_for_one_that_cannot_take_a_branch() {
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     let ws = workspace();
     w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
         .unwrap();
@@ -1288,7 +1300,7 @@ fn a_create_waits_for_the_runner_and_never_for_one_that_cannot_take_a_branch() {
 
 #[test]
 fn one_whose_container_went_is_not_taken() {
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     let ws = workspace();
     w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
         .unwrap();
@@ -1300,7 +1312,7 @@ fn one_whose_container_went_is_not_taken() {
 
 #[test]
 fn one_nobody_takes_is_archived_with_all_it_holds() {
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     let ws = workspace();
     w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
         .unwrap();
@@ -1324,7 +1336,7 @@ fn one_nobody_takes_is_archived_with_all_it_holds() {
 
 #[test]
 fn a_new_key_for_the_org_lets_go_of_those_started_with_the_old_one() {
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     let ws = workspace();
     w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
         .unwrap();
@@ -1336,7 +1348,7 @@ fn a_new_key_for_the_org_lets_go_of_those_started_with_the_old_one() {
 
 #[test]
 fn only_its_owner_wakes_a_workspace_by_typing() {
-    let w = world(Limits::default());
+    let w = typing_world(Limits::default());
     let ws = workspace();
     w.create(&ws, "ws_a", json!({ "name": "api" })).unwrap();
     let machine = sandbox_machine_id("org_acme", "ws_a");
@@ -1347,4 +1359,38 @@ fn only_its_owner_wakes_a_workspace_by_typing() {
     // One that was stopped by hand stays stopped, as it does for a message.
     block_on(w.db.execute("UPDATE workspaces SET run_state = 'stopped'", &[])).unwrap();
     assert_eq!(may(&owner()).unwrap(), None);
+}
+
+#[test]
+fn nothing_starts_early_on_an_image_that_cannot_take_a_branch() {
+    let w = world(Limits::default());
+    let old = workspace();
+    w.create(&old, "ws_a", json!({ "name": "api" })).unwrap();
+    w.hello("ws_a", json!(["cancel"]));
+    let ws = workspace();
+    let ask = || {
+        w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
+            .unwrap()
+    };
+    assert_eq!(ask(), Began::Not);
+    assert_eq!(ws.inner.starts(), 0);
+    // The first workspace on a newer image says so, and the images after it are taken to.
+    w.hello("ws_a", json!([early::FEATURE]));
+    block_on(w.db.execute("UPDATE image_versions SET is_default = 0", &[])).unwrap();
+    block_on(w.db.execute(
+        "INSERT INTO image_versions (org_id, tag, digest, sbom_r2_key, is_default, created_at) \
+         VALUES ('org_acme', 'v2', 'sha256:bbbb', 'sbom/y.json', 1, '2999-01-01T00:00:00Z'), \
+         ('org_acme', 'v0', 'sha256:cccc', 'sbom/z.json', 0, '2001-01-01T00:00:00Z')",
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(ask(), Began::Started);
+    // Back on an image from before: no more.
+    block_on(early::let_go(&w.db, &owner())).unwrap();
+    block_on(w.db.execute("UPDATE image_versions SET is_default = (tag = 'v0')", &[])).unwrap();
+    assert_eq!(
+        w.early(&owner(), &ws, "ws_f", on_repo("x", "acme/api"), AT)
+            .unwrap(),
+        Began::Not
+    );
 }

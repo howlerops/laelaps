@@ -77,7 +77,8 @@ pub enum Began {
     Started,
     /// The one that is there already (or starting) fits: it is kept longer.
     Kept(String),
-    /// None was started: the account is full, or this person's typing started many already.
+    /// None was started: the account is full, this person's typing started many already, or the
+    /// image is an older one.
     Not,
 }
 
@@ -181,7 +182,9 @@ where
         }
         let_go(db, caller).await?;
     }
-    if started_lately(db, caller, at_ms).await? >= BURST {
+    if !image_takes_a_branch(db, &caller.org_id).await?
+        || started_lately(db, caller, at_ms).await? >= BURST
+    {
         return Ok(Began::Not);
     }
     checked.name = format!("early {workspace_id}")
@@ -228,6 +231,23 @@ where
             Err(error)
         }
     }
+}
+
+/// Whether the org's default image is one whose runner takes the task's branch ([`FEATURE`]): a
+/// workspace on it, or on an image registered before it, has said so. On an older one nothing starts
+/// early, as no task could have it.
+async fn image_takes_a_branch(db: &impl Db, org_id: &str) -> Result<bool, ApiError> {
+    db.query(
+        "SELECT 1 AS yes FROM image_versions d \
+         JOIN image_versions v ON v.org_id = d.org_id AND v.created_at <= d.created_at \
+         JOIN workspaces w ON w.org_id = v.org_id AND w.image_tag = v.tag \
+         JOIN machines m ON m.org_id = w.org_id AND m.name = 'sandbox ' || w.id \
+         WHERE d.org_id = ? AND d.is_default = 1 AND m.capabilities LIKE ? LIMIT 1",
+        &[org_id.into(), Param::Text(format!("%\"{FEATURE}\"%"))],
+    )
+    .await
+    .map(|rows| !rows.is_empty())
+    .map_err(db_failure)
 }
 
 async fn started_lately(db: &impl Db, caller: &Principal, now_ms: i64) -> Result<i64, ApiError> {

@@ -1254,7 +1254,8 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
 still types: the body is checked as a create's, and the container, the copied sign-ins and the clones are
 made. It has no thread and no agent, runs no model, pushes nothing, and is in no list until a task has it.
 Each person has one at a time: the same request again keeps it (`kept`), another one replaces it. `not`:
-none was started, as the account is full or the person's typing started eight in ten minutes. A
+none was started, as the account is full, the person's typing started eight in ten minutes, or the default image's runner
+can't take the task's branch. A
 `fork_from` or a `build` is `400`. The next `POST /v1/workspaces` of the same person gets it when all but
 the name and the task is the same, and answers as any create does; the runner then fetches and makes the
 work branch, named after the task, from the newest commit before the agent starts (its `hello` lists the
