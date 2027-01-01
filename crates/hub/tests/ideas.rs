@@ -437,6 +437,19 @@ fn a_sketch_opens_from_its_link_alone_and_only_while_it_is_on() {
         .to_owned();
     let at = first.find(&secret).expect("the link in it");
     assert_eq!(visit(&format!("/{}", &first[at..])).status, 200);
+    // What the agent saves next is not on the link until a person puts it there (IDEA-045).
+    let (said, error) = tool(
+        &token,
+        "idea_save_sketch",
+        json!({ "title": "The bell", "html": "<!doctype html><body>Gong</body>", "sketch": sketch["id"], "base": 1 }),
+    );
+    assert!(!error, "{said}");
+    assert_eq!(visit(&format!("/{secret}")).body, open.body);
+    let put = http("POST", &link, true, None, Some(&json!({ "version": 2 })));
+    assert_eq!(put.status, 200, "{}", put.body);
+    assert_eq!(put.json()["link"]["version"], 2);
+    assert_eq!(put.json()["link"]["url"], url);
+    assert_ne!(visit(&format!("/{secret}")).body, open.body);
     // Nothing else is there, and the hub knows nothing of the path.
     for path in [
         format!("/{secret}/1"),

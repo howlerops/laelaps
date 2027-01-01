@@ -92,6 +92,9 @@ async function prompt({ sessionId, prompt: blocks }) {
     const first = await step("idea_save_thoughts", { talk, thoughts }, true);
     const second = await tool(session, "idea_save_thoughts", { talk, thoughts });
     say(`${first.text} Again: ${second.text}`);
+  } else if (/^show me/i.test(question) && added.includes("another sketch, beside the ones there are")) {
+    const saved = await step("idea_save_sketch", { title: "The gong", html: "<!doctype html><html><body>Gong</body></html>" }, true);
+    say(`Another one: ${!saved.refused}.`);
   } else if (/^show me/i.test(question)) {
     // A sketch, then the next version of it, read back first.
     const page = (word) => `<!doctype html><html><body><button>${word}</button></body></html>`;

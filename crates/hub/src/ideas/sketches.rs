@@ -5,7 +5,8 @@
 //! Worker (crates/sketch-worker) does, on an address of its own, cut off from the app and from the
 //! internet. It knows a sketch by the secret in its link ([`opened`]), which a person turns on and off,
 //! or by a pass that a signed-in person's press makes (`sketch_passes`). No agent can do either, and
-//! none is told the link.
+//! none is told the link. A link shows the version that a person put on it (IDEA-045): what an agent
+//! saves after that stays in the group until somebody puts it on the link too.
 
 use serde_json::{Map, Value, json};
 
@@ -89,13 +90,14 @@ fn fold(rows: &[Row], address: &str) -> Result<Vec<Value>, DbError> {
             "title": text(row, "title")?,
             "by": by_json(row)?,
             "created_at_ms": int(row, "created_at_ms")?,
-            // Only the group is shown these; the link itself opens the newest version alone.
+            // Only the group is shown these; the link itself opens the version on it alone.
             "url": at.map(|(url, secret)| format!("{url}/{number}/{}", proof(&key, &secret, number))),
         });
         if out.last().is_none_or(|last| last["id"] != *id) {
             let link = match &url {
                 Some(url) => json!({
                     "url": url,
+                    "version": int(row, "link_number")?,
                     "by": { "id": text(row, "link_by")?, "name": text(row, "link_by_name")? },
                     "at_ms": int(row, "link_at_ms")?,
                 }),
@@ -128,7 +130,7 @@ async fn of_idea(
     address: &str,
 ) -> Result<Vec<Value>, ApiError> {
     let sql = format!(
-        "SELECT s.id, s.proof_key, s.link, s.link_by, s.link_at_ms, l.display_name AS link_by_name, \
+        "SELECT s.id, s.proof_key, s.link, s.link_number, s.link_by, s.link_at_ms, l.display_name AS link_by_name, \
          v.number, v.title, {BY} FROM idea_sketches s \
          JOIN ideas i ON i.id = s.idea_id AND i.deleted_at_ms IS NULL AND i.org_id = ? \
          JOIN idea_sketch_versions v ON v.sketch_id = s.id \
@@ -201,9 +203,9 @@ pub(super) fn page_json(row: &Row) -> Result<Value, DbError> {
 }
 
 /// What the link with this secret opens, for whoever has it: `{number, title, html, newest}`, or
-/// `None` when it opens nothing, whatever the reason. It is the newest version, or with a number and
-/// its [`proof`] that one. Asked on every visit, so a link that is turned off opens nothing from then
-/// on.
+/// `None` when it opens nothing, whatever the reason. It is the version on the link, or with a number
+/// and its [`proof`] that one. Who has the link alone is not told that there is a newer one. Asked on
+/// every visit, so a link that is turned off opens nothing from then on.
 pub async fn opened(
     db: &impl Db,
     secret: &str,
@@ -216,7 +218,7 @@ pub async fn opened(
          (SELECT MAX(number) FROM idea_sketch_versions WHERE sketch_id = s.id) AS newest \
          FROM idea_sketches s JOIN ideas i ON i.id = s.idea_id AND i.deleted_at_ms IS NULL \
          JOIN idea_sketch_versions v ON v.sketch_id = s.id \
-         WHERE s.link = ?1 AND s.deleted_at_ms IS NULL AND v.number = COALESCE(?2, newest)";
+         WHERE s.link = ?1 AND s.deleted_at_ms IS NULL AND v.number = COALESCE(?2, s.link_number)";
     let number = version.map_or(Param::Null, |(number, _)| number.into());
     let rows = db
         .query(sql, &[secret.into(), number])
@@ -232,7 +234,10 @@ pub async fn opened(
         }
     }
     let mut page = page_json(row).map_err(failed)?;
-    page["newest"] = int(row, "newest").map_err(failed)?.into();
+    page["newest"] = match version {
+        Some(_) => int(row, "newest").map_err(failed)?.into(),
+        None => page["number"].clone(),
+    };
     Ok(Some(page))
 }
 
@@ -414,18 +419,33 @@ impl<D: Db> Writer<'_, D> {
         Ok(sketch_id)
     }
 
-    /// `POST …/sketches/{sketch_id}/link` turns its link on, `DELETE` off; both answer the sketch. On
-    /// again is a new address; on while it is on changes nothing.
+    /// `POST …/sketches/{sketch_id}/link` `{version?}` turns its link on, `DELETE` off; both answer the
+    /// sketch. The link shows that version, the newest when it is left out, until a person puts another
+    /// on it: the same call again. On again is a new address; on while it is on, without a version,
+    /// changes nothing.
     pub async fn sketch_link(
         &self,
         id: &str,
         sketch_id: &str,
-        on: bool,
+        (on, version): (bool, Option<&Value>),
         address: &str,
     ) -> Result<Value, ApiError> {
         self.caller.require(Role::Member)?;
         // `404` for one of another org or another idea.
-        one(self.db, self.caller, id, sketch_id, address).await?;
+        let now = one(self.db, self.caller, id, sketch_id, address).await?;
+        let version = version.filter(|version| !version.is_null());
+        let known = now["versions"].as_array().into_iter().flatten();
+        if let Some(version) = version
+            && !known.into_iter().any(|v| v["number"] == *version)
+        {
+            return Err(ApiError::invalid_request(
+                "version is the number of a version of this sketch",
+            ));
+        }
+        let number = version
+            .unwrap_or(&now["version"])
+            .as_i64()
+            .unwrap_or_default();
         if on && address.is_empty() {
             return Err(ApiError::new(
                 409,
@@ -435,13 +455,14 @@ impl<D: Db> Writer<'_, D> {
         }
         let changed = if on {
             let secret = new_id("s")?.split_off(2);
-            let sql = "UPDATE idea_sketches SET link = ?2, link_by = ?3, link_at_ms = ?4 \
-                 WHERE id = ?1 AND link IS NULL AND deleted_at_ms IS NULL";
+            let sql = "UPDATE idea_sketches SET link = ?2, link_by = ?3, link_at_ms = ?4, \
+                 link_number = ?5 WHERE id = ?1 AND link IS NULL AND deleted_at_ms IS NULL";
             let params = [
                 sketch_id.into(),
                 secret.into(),
                 self.caller.user_id.as_str().into(),
                 self.now_ms.into(),
+                number.into(),
             ];
             self.db.execute(sql, &params).await
         } else {
@@ -455,8 +476,22 @@ impl<D: Db> Writer<'_, D> {
             } else {
                 "idea.sketch_link_off"
             };
-            self.audit(action, id, json!({ "sketch_id": sketch_id }))
-                .await?;
+            let detail = match on {
+                true => json!({ "sketch_id": sketch_id, "version": number }),
+                false => json!({ "sketch_id": sketch_id }),
+            };
+            self.audit(action, id, detail).await?;
+        } else if on && version.is_some() {
+            let sql = "UPDATE idea_sketches SET link_number = ?2 \
+                 WHERE id = ?1 AND link IS NOT NULL AND link_number IS NOT ?2";
+            let put = self
+                .db
+                .execute(sql, &[sketch_id.into(), number.into()])
+                .await;
+            if put.map_err(failed)? > 0 {
+                let detail = json!({ "sketch_id": sketch_id, "version": number });
+                self.audit("idea.sketch_link_version", id, detail).await?;
+            }
         }
         one(self.db, self.caller, id, sketch_id, address).await
     }

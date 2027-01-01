@@ -14,20 +14,22 @@ export const SHORT = 600;
 
 const ASK: Step = { id: "interview-me", label: "Interview me", hand: { say: "Interview me", draft: "interview" } };
 const SHOW: Step = { id: "show-me", label: "Show me a sketch", hand: { say: "Show me" } };
+/** With a sketch there already: one more beside it, and never a change of that one. */
+const MORE: Step = { id: "show-me", label: "Show me another", hand: { say: "Show me another" } };
 const START: Step = { id: "draft-page", label: "Draft it for me", hand: { say: "Draft the page for me", start: true } };
 const REST: Step = { id: "draft-page", label: "Write the rest for me", hand: { say: "Write the rest for me", draft: "page" } };
 const ASIDE: Step = { id: "draft-detours", label: "Suggest side thoughts", hand: { say: "Suggest side thoughts", draft: "detours" } };
 const BUILD: Step = { id: "build-it", label: "Build it", hand: { build: true } };
 
 /** What a press asks for, by the words it stands as in the conversation; "" when nobody pressed it. */
-export const pressOf = (words: string): Hand | null => [SHOW, START, REST, ASIDE].map((step) => step.hand).find((hand): hand is Hand => "say" in hand && hand.say === words) ?? null;
+export const pressOf = (words: string): Hand | null => [SHOW, MORE, START, REST, ASIDE].map((step) => step.hand).find((hand): hand is Hand => "say" in hand && hand.say === words) ?? null;
 
 export function nextOf(held: Held): Next {
   const body = held.body.trim();
   const newest = held.talks[0];
   if (newest && held.thoughts === 0) {
     const pick: Step = { id: "split-newest", label: "Pick out what matters", hand: { split: newest.id } };
-    return { says: `Teumi can pick out what matters in “${newest.title}”, in the words it was said in.`, steps: [pick, ASK, body ? SHOW : START] };
+    return { says: `Teumi can pick out what matters in “${newest.title}”, in the words it was said in.`, steps: [pick, ASK, !body ? START : held.sketches > 0 ? MORE : SHOW] };
   }
   if (!body) return { says: "Teumi can write the page from the title and what you added, or ask you about it first.", steps: [START, ASK] };
   const able = typeof held.builds === "number";

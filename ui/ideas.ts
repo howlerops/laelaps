@@ -167,15 +167,18 @@ export type Sketch = {
   version: number;
   by: Person;
   updated_at_ms: number;
-  link: { url: string; by: Person; at_ms: number } | null;
+  /** `version` is the one it shows. */
+  link: { url: string; version?: number; by: Person; at_ms: number } | null;
   versions: SketchVersion[];
 };
 const sketchAt = (id: string, sketch: string, rest = "") => at(id, `/sketches/${encodeURIComponent(sketch)}${rest}`);
 export async function listSketches(id: string): Promise<Sketch[]> {
   return (await request<{ sketches?: Sketch[] }>("GET", at(id, "/sketches")))?.sketches ?? [];
 }
-/** Turns a sketch's link on or off; on again is a new link. */
-export const linkSketch = (id: string, sketch: string, on: boolean) => request<Sketch>(on ? "POST" : "DELETE", sketchAt(id, sketch, "/link"));
+/** Puts a version of a sketch on its link, which turns the link on when it is off; on again is a new
+ * link. It shows that version until a person puts another on it (IDEA-045). */
+export const linkSketch = (id: string, sketch: string, version: number) => request<Sketch>("POST", sketchAt(id, sketch, "/link"), { body: { version } });
+export const unlinkSketch = (id: string, sketch: string) => request<Sketch>("DELETE", sketchAt(id, sketch, "/link"));
 /** Opens a sketch in the browser for the person signed in here, whether its link is on or not: the
  * newest version, or `version`. The address is made for this press and works once. Answers what went
  * wrong in words, or "". */

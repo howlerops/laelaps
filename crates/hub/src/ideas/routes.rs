@@ -442,9 +442,16 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 let at = (*id, *sketch_id);
                 sketch_passes::open(&db, &caller, at, version, &address(), now_ms).await
             }
-            (on @ ("POST" | "DELETE"), ["", id, "sketches", sketch_id, "link"]) => {
+            ("POST", ["", id, "sketches", sketch_id, "link"]) => {
+                let shown = body_if_any(req, READ_LIMIT, too_large).await?;
+                let version = shown.as_ref().and_then(|shown| shown.get("version"));
                 writer
-                    .sketch_link(id, sketch_id, on == "POST", &address())
+                    .sketch_link(id, sketch_id, (true, version), &address())
+                    .await
+            }
+            ("DELETE", ["", id, "sketches", sketch_id, "link"]) => {
+                writer
+                    .sketch_link(id, sketch_id, (false, None), &address())
                     .await
             }
             ("DELETE", ["", id]) if flag(&query, "for_good") => writer.delete_for_good(id).await,

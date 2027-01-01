@@ -86,7 +86,7 @@ async fn visit(
     respond(result, StatusCode::OK)
 }
 
-/// `{number, title, html, newest}`, or `404`. Number 0 is the newest version, whatever the proof.
+/// `{number, title, html, newest}`, or `404`. Number 0 is the version on the link, whatever the proof.
 #[worker::send]
 async fn open(
     State(env): State<AppState>,
