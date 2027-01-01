@@ -207,7 +207,11 @@ impl Cloud {
     fn gate(&mut self, method: &str, path: &str, call: &Call) -> (u16, Value) {
         let ok = |result: Value| (200, json!({ "success": true, "result": result }));
         let Some(rules) = self.rules.as_mut().filter(|_| !self.refused) else {
-            return (403, json!({ "errors": [{ "code": 10000 }] }));
+            // Cloudflare shows a key what it may see, which is nothing then, and refuses the rest.
+            return match (method, path.starts_with("apps?")) {
+                ("GET", true) => ok(json!([])),
+                _ => (403, json!({ "errors": [{ "code": 10000 }] })),
+            };
         };
         let body = match &call.body {
             Body::Json(body) => body.clone(),
