@@ -490,6 +490,11 @@ impl TunnelSink {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 match &envelope.event {
+                    // Jan 1 (live run): a run that goes on after an answer (an approval) is the same
+                    // task's work, so what the agent said before the question is kept. It was wiped, and
+                    // the pull request's title and text became the agent's last words about a refused check.
+                    Event::RunStarted(started)
+                        if started.reason == protocol::turn_event::RunReason::Resume => {}
                     Event::RunStarted(_) => {
                         texts.insert(envelope.thread_id.clone(), Said::default());
                     }
@@ -724,6 +729,110 @@ mod tests {
             "Spec check\nand more"
         );
         assert_eq!(said(&[]), "");
+    }
+
+    /// Jan 1 live run: the agent answered, asked to run its own check, was told no and said so. The
+    /// pull request took that last line, since the run that went on after the answer began anew.
+    #[test]
+    fn a_run_that_goes_on_after_an_answer_keeps_what_was_said_before_it() {
+        use protocol::turn_event::{
+            Envelope, RunFinished, RunOutcome, RunReason, RunStarted, TextMessageContent,
+            TextMessageStart,
+        };
+        let (sink, _dir) = sink();
+        let heard: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+        let into = Arc::clone(&heard);
+        sink.on_run_finished(Arc::new(
+            move |_thread: &str, _task: Option<&str>, answer: Option<&str>| {
+                into.lock().unwrap().push(answer.map(str::to_owned));
+            },
+        ));
+        let at = "2027-01-01T00:58:00.000Z";
+        let env = |run: &str, event: protocol::turn_event::Event| {
+            Envelope::new(
+                "th_1",
+                Some("tk_1".to_owned()),
+                Some(run.to_owned()),
+                at,
+                event,
+            )
+        };
+        let say = |run: &str, id: &str, text: &str| {
+            vec![
+                env(
+                    run,
+                    TextMessageStart {
+                        message_id: id.to_owned(),
+                        role: Default::default(),
+                    }
+                    .into(),
+                ),
+                env(
+                    run,
+                    TextMessageContent {
+                        message_id: id.to_owned(),
+                        delta: text.to_owned(),
+                    }
+                    .into(),
+                ),
+            ]
+        };
+        let start = |run: &str, reason: RunReason, parent: Option<&str>| {
+            env(
+                run,
+                RunStarted {
+                    reason,
+                    parent_run_id: parent.map(str::to_owned),
+                    agent_id: None,
+                    machine_id: None,
+                }
+                .into(),
+            )
+        };
+        let mut all = vec![start("run_1", RunReason::Prompt, None)];
+        all.extend(say("run_1", "m1", "All four steps are done."));
+        all.push(env(
+            "run_1",
+            RunFinished {
+                outcome: RunOutcome::Interrupt {
+                    interrupt_ids: vec!["int_1".to_owned()],
+                },
+            }
+            .into(),
+        ));
+        all.push(start("run_2", RunReason::Resume, Some("run_1")));
+        all.extend(say(
+            "run_2",
+            "m2",
+            "spec checks: not run. The command was denied by the user.",
+        ));
+        all.push(env(
+            "run_2",
+            RunFinished {
+                outcome: RunOutcome::Success { stop_reason: None },
+            }
+            .into(),
+        ));
+        sink.send_events(&all).unwrap();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [Some("All four steps are done.".to_owned())]
+        );
+        // A new prompt starts anew.
+        let mut next = vec![start("run_3", RunReason::Prompt, None)];
+        next.extend(say("run_3", "m3", "pine"));
+        next.push(env(
+            "run_3",
+            RunFinished {
+                outcome: RunOutcome::Success { stop_reason: None },
+            }
+            .into(),
+        ));
+        sink.send_events(&next).unwrap();
+        assert_eq!(
+            heard.lock().unwrap().last().cloned().flatten().as_deref(),
+            Some("pine")
+        );
     }
 
     /// M6-001: the hook hears each run that finished successfully, after its frame is queued,
