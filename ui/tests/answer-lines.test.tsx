@@ -11,10 +11,10 @@ for (const size of ["wide", "phone"] as const) {
     await app.waitFor("id:msg-lines");
     const line = high(app, "msg-one");
     expect(line > 0).toBe(true);
-    // Each of the five on its own, and no wider gap between them than between the lines of a paragraph.
+    // Each of the five on its own, and a paragraph's gap is at most one line (exactly one in a terminal).
     expect(Math.round(high(app, "msg-lines") / line)).toBe(5);
     expect(high(app, "msg-paragraphs") > 2 * line).toBe(true);
-    expect(high(app, "msg-paragraphs") < 3 * line).toBe(true);
+    expect(high(app, "msg-paragraphs") <= 3 * line).toBe(true);
     expect(high(app, "msg-list") > 2.9 * high(app, "msg-item")).toBe(true);
     expect(Math.round(high(app, "msg-item-lines") / high(app, "msg-item"))).toBe(2);
     expect(app.shows("id:msg-row")).toBe(true);
