@@ -520,16 +520,17 @@ Codes, tokens, verifiers and the client secret never reach an audit row, a log o
 
 | Route | Role | Notes |
 | ----- | ---- | ----- |
-| `GET /v1/members` | viewer | `{ members: [{ user_id, display_name, github_login, role, joined_at }] }` |
-| `POST /v1/invites` `{ github_login, github_id?, role? }` | admin | 201 `{ invite: { id, github_login, github_id, role, expires_at_ms } }`; `github_id` is the account's numeric id (`GET /v1/github/users/{login}`, §5.19), a whole number above 0; `role` (default `member`) may not exceed the inviter's own (403); 409 if the account is already a member or has an open invite; the login is stored lowercase; valid 14 days |
+| `GET /v1/members` | viewer | `{ members: [{ user_id, display_name, github_login, role, joined_at, apps_email }] }`; `apps_email`, the address they open live apps with (§5.22), is there for an admin, and for everybody on their own row |
+| `POST /v1/invites` `{ github_login, github_id?, role?, apps_email? }` | admin | 201 `{ invite: { id, github_login, github_id, role, expires_at_ms } }`; `github_id` is the account's numeric id (`GET /v1/github/users/{login}`, §5.19), a whole number above 0; `role` (default `member`) may not exceed the inviter's own (403); 409 if the account is already a member or has an open invite; the login is stored lowercase; valid 14 days |
 | `GET /v1/invites` | admin | open invites |
 | `DELETE /v1/invites/{id}` | admin | 404 if not an open invite of this org |
 | `PATCH /v1/members/me` `{ display_name }` | viewer | what the others see you as, 1 to 80 characters |
 | `PATCH /v1/members/{user_id}` `{ role }` | admin | never above your own role, never yourself, 404 for another org's user |
+| `PUT /v1/members/{user_id}/email` `{ email }` | admin, their own too | the address somebody opens live apps with; `null` for the one they sign in here with. Never of somebody above your own role |
 | `DELETE /v1/members/{user_id}` | admin | same limits; the member's sessions in the org end at once |
 
 Every mutation is audited (`member.invite`, `member.invite.revoke`, `member.join`, `member.name`,
-`member.role`, `member.remove`). The hourly cron deletes expired invites.
+`member.role`, `member.email`, `member.remove`). The hourly cron deletes expired invites.
 
 **Who an invite lets in.** With a `github_id`, the account with that id, whatever it is called now.
 Without one, the account that holds the login, for 7 days (a login can change hands). It works once,
@@ -1832,12 +1833,15 @@ Worker (`crates/desk-worker`), forwarded by the hub.
 
 | Route | Answer |
 | ----- | ------ |
-| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live}`: `apps` newest first, `{id, number, app, title, files, bytes, commit, changed, server, by, created_at_ms}`, `server` being whether it has one of its own, `app` being which app it is a copy of; `live`, by `app`, how each stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps |
+| `GET /v1/threads/{thread_id}/apps` | viewer; `{apps, live, can_go_live, can_choose}`: `apps` newest first, `{id, number, app, title, files, bytes, commit, changed, server, by, created_at_ms}`, `server` being whether it has one of its own, `app` being which app it is a copy of; `live`, by `app`, how each stands on the internet, or `null`; `can_go_live`, whether this hub has an account for apps; `can_choose`, whether who can open an app of files alone is chosen here (APP-010) |
 | `POST /v1/apps/{id}/open` | viewer; 201 `{url}`: opens it once, within two minutes, in the browser it is opened in; `409 no_app_address` when the hub has no address for apps |
-| `POST /v1/apps/{id}/live` | member; `{public: true, instead_of}`, or `{signed_in: true, instead_of}` for a view with a server: puts it on the internet; answers the live app |
+| `POST /v1/apps/{id}/live` | member; `{public: true, instead_of}`, or `{signed_in: true, instead_of}` for a view with a server, or for one of files that is only for the people here: puts it on the internet; answers the live app |
 | `GET /v1/live` | viewer; `{apps}`: every live app of the org, also of tasks that were deleted |
 | `POST /v1/live/{app_id}/undo` | member; `{to}`, a version: puts back what was live before; answers the live app |
 | `POST /v1/live/{app_id}/off` | member; its address stops answering; answers the live app |
+| `POST /v1/live/{app_id}/door` | member; `{everyone, instead_of}`: opens an app of files alone to everybody, or shuts it but for the people here; answers the live app |
+| `POST /v1/live/{app_id}/wipe` | admin; `{yes}`: deletes what people saved in an app that is off the internet; answers the live app |
+| `GET /v1/live/people` | viewer; `{set_up, managed, in_step, words}`: how Cloudflare's list of who can open live apps stands to the members. `POST`, for an admin, asks Cloudflare anew |
 
 - **What a view is.** Plain web files with an `index.html` at the top: at most 300 files and 12 MB. Names
   that start with a dot, `node_modules` and links are left out. A file that is a key by its name, or has
@@ -1879,7 +1883,21 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   files alone, and Undo to one from before changes the files and not who gets in. `409 open_to_all` when Cloudflare has a rule that
   lets everybody into that app, and `409 sign_in_changed` for an Undo to a version that takes a sign-in which is no more.
   A service worker is refused, since it would outlive its version. The network is taken from its code by a module that runs before it, which is weaker than the
-  preview's (docs/ops/hub.md, "Apps"). Who is on the list is set in Cloudflare alone.
+  preview's (docs/ops/hub.md, "Apps"). Who is on the list: below.
+- **Who opens live apps** (APP-010). The members of this hub, each by one address: `apps_email`, or the one they
+  sign in here with. The desk makes the list at Cloudflare from that: when somebody joins, leaves or gets another
+  address, when somebody looks, and every few minutes. When somebody goes, all sign-ins for the apps end, and the
+  others sign in again. What Cloudflare has is never assumed: `in_step` is `false` until it is known to have this very list, and
+  `words` says why the last try failed. A list nobody is on has `nobody@laelaps.invalid`. It takes a permission of the apps' token (docs/ops/hub.md,
+  "Apps"); until it is there, `managed` is `false`, the list and the doors are set at Cloudflare by hand, and everything else works.
+- **An app of files alone** is for everybody or for the people here, as whoever puts it live chooses (`public` or
+  `signed_in`), and `door` changes that later. An update leaves it as it is, and so does Undo. Opening one takes two
+  people like going live does, and each time anew; shutting it takes one. An app that keeps what people save is never opened (`409 keeps`). `409
+  no_gate` without the permission. `closed` is said once the address was seen to ask for the sign-in; until then it is `closing: true`. A rule somebody made for
+  the app at Cloudflare by hand is never changed: then `failed` says so.
+- **Deleting what an app saved.** Only off the internet (`409 still_live`), and with two admins or more it takes two:
+  the first `POST` leaves `wipe: {by, at_ms}` in the live app for a week, and `yes: false` takes that back. Nothing brings it back, and the versions
+  that saved it can't go live again. While it goes on the app is `sending` with `wiping: true`, and nothing else of it can be done. `409 nothing_kept` when there is nothing.
 - **The first time takes two** (APP-007). Where the org has two people or more who can (member and up), an app
   that was never live needs a second one's yes: the first `POST` answers `{state: "asked", asked: {view_id,
   number, title, by, at_ms}}`, and the same `POST` for the same view by somebody else puts it live. `DELETE
@@ -1887,9 +1905,9 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   first version with a server takes two as well, also of an app that is live: then `asked` stands in the live app,
   with `server: true`. Updates, Undo and Take it off take one person. Audited as
   `app.live_ask` and `app.live_no`.
-- **A live app** is `{id, title, url, state, version, view_id, by, at_ms, new_address, late, closed, server, undo, failed}`. `closed` is
+- **A live app** is `{id, title, url, state, version, view_id, by, at_ms, new_address, late, closed, closing, server, kept, wipe, wiping, undo, failed}`. `closed` is
   whether its address asks a stranger to sign in, so only the people on that list get in. `server`: a version with one
-  was live, so the app may keep things.
+  was live, so the app may keep things; `kept`: what people saved is there still.
   `state` is
   `none` (it never got there), `sending`, `checking`, `live` or `off`. After it was sent it is `checking` until
   the public address, opened as anybody would, answers with those files and types: the front page, the largest
@@ -1903,7 +1921,7 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   version back. It changes the app's files, and with a server its code: what people saved in the app stays as it is.
 - Without the two secrets of the apps' account (docs/ops/hub.md, "Apps") nothing of this is offered, and the
   routes answer `409 no_apps_account`.
-- Audited as `app.live`, `app.live_undo` and `app.live_off`.
+- Audited as `app.live`, `app.live_undo`, `app.live_off`, `app.live_wipe_ask` and `app.live_wipe`.
 
 ## 6. Who emits what
 
