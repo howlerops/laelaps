@@ -57,6 +57,8 @@ fn a_brief_is_the_page_and_the_newest_sketch() {
     assert!(brief.starts_with("# A factory\n\n_Brief 1: version 1 of the idea's page. The sketch"));
     let (words, how) = brief.split_once("\n---\n").expect("two parts");
     assert!(words.contains("It makes apps.") && how.contains("How to build from this brief"));
+    // The first build with a server lost minutes to crates that didn't fit the computer's tools.
+    assert!(how.contains("`worker` and `wasm-bindgen` pinned with ="));
     assert_eq!(files[1]["text"], PAGE);
     // Without a sketch when they say so, and with the one they name.
     let bare = press(&w, &w.ann, json!({ "sketch": null })).expect("build");

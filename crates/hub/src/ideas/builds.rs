@@ -41,8 +41,11 @@ in Rust, on Cloudflare Workers, unless the brief says otherwise. Look for them o
 (`nsh --version`, `cargo --version`, `worker-build --version`). An app that does all its work in the \
 browser has no server and needs no Rust. One that keeps something for more than one person, or longer than \
 a browser does, has one, in the shape that app_show asks for as `server`; Laelaps can show such an app and \
-not put it live yet, so say that in your last answer. Rust inside an nsh app takes many minutes to build the first time: use it there only for \
-work that is too slow without it.\n\
+not put it live yet, so say that in your last answer. Its Cargo.toml has to fit the tools on this computer \
+from the start, since newer crates fail after minutes of building: `worker` and `wasm-bindgen` pinned with = \
+to what `worker-build --version` and `wasm-bindgen --version` say, and wasm-opt = false under \
+[package.metadata.wasm-pack.profile.release]. Rust inside an nsh app takes many minutes to build the \
+first time: use it there only for work that is too slow without it.\n\
 - Use both wherever they apply, and take each on its own: when one can't be had here, still use the \
 other. Only for the one that can't be had, use plain web files that Cloudflare can serve instead. Say so \
 at once, and again in the first lines of your last answer: which one is missing, what refused it, and \
