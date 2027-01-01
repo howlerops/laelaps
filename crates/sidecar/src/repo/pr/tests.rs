@@ -1355,3 +1355,99 @@ fn a_branch_named_with_words_and_a_number_is_not_taken_for_a_secret() {
         assert!(reason.contains("[redacted]"), "{reason}");
     }
 }
+
+/// Jan 1 (real-model run): with git itself, a new folder's files are each on their own line, so the
+/// title names the file and an instruction file inside a new folder is seen before the commit.
+#[test]
+fn files_in_a_new_folder_are_each_seen() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    std::fs::create_dir_all(app.join("notes")).unwrap();
+    std::fs::create_dir_all(app.join("docs")).unwrap();
+    let git = crate::repo::CommandGit::default();
+    let run = |args: &[&str]| {
+        let mut all = vec!["-C".to_owned(), app.display().to_string()];
+        all.extend(args.iter().map(|a| (*a).to_owned()));
+        git.read(&all).unwrap()
+    };
+    run(&["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("notes/hello.txt"), "hello\n").unwrap();
+    let status = run(STATUS);
+    assert_eq!(status.trim(), "?? notes/hello.txt");
+    assert_eq!(
+        files_title(&changed_files(&status, &[])).as_deref(),
+        Some("Add notes/hello.txt")
+    );
+    std::fs::write(app.join("docs/AGENTS.md"), "rules\n").unwrap();
+    let paths = status_paths(&run(STATUS));
+    assert!(paths.contains(&"docs/AGENTS.md".to_owned()), "{paths:?}");
+    let approvals = root.path().join("approvals");
+    let held = unapproved(&paths, &app, &approvals, |_| "blob".to_owned());
+    assert_eq!(held, ["docs/AGENTS.md"]);
+}
+
+#[test]
+fn the_flow_asks_git_for_every_new_file() {
+    let s = setup();
+    let plan = vec![entry("acme/api", "api")];
+    let git = FakeGit::default().with(&s.root.join("api"), Clone::default());
+    let github = FakeGithub::default();
+    publish(
+        &s.root,
+        &s.meta,
+        &plan,
+        &task(),
+        &git,
+        &github,
+        &s.meta.join("approvals"),
+    );
+    let calls = git.calls_for("status");
+    assert!(!calls.is_empty());
+    assert!(
+        calls
+            .iter()
+            .all(|call| call.contains(&"--untracked-files=all".to_owned())),
+        "{calls:?}"
+    );
+}
+
+/// Deeply nested new folders and a renamed folder: each file on its own line, with its new name.
+#[test]
+fn nested_and_renamed_folders_show_each_file() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    std::fs::create_dir_all(app.join("old")).unwrap();
+    let git = crate::repo::CommandGit::default();
+    let run = |args: &[&str]| {
+        let mut all = vec!["-C".to_owned(), app.display().to_string()];
+        all.extend(args.iter().map(|a| (*a).to_owned()));
+        git.read(&all).unwrap()
+    };
+    run(&["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("old/CLAUDE.md"), "rules\n").unwrap();
+    run(&["add", "-A"]);
+    run(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "one",
+    ]);
+    run(&["mv", "old", "new"]);
+    std::fs::create_dir_all(app.join("a/b/c/d")).unwrap();
+    std::fs::write(app.join("a/b/c/d/AGENTS.md"), "more rules\n").unwrap();
+    std::fs::write(app.join("a/b/c/d/.env"), "made-up\n").unwrap();
+    let paths = status_paths(&run(STATUS));
+    for path in ["new/CLAUDE.md", "a/b/c/d/AGENTS.md", "a/b/c/d/.env"] {
+        assert!(paths.contains(&path.to_owned()), "{path} in {paths:?}");
+    }
+    let approvals = root.path().join("approvals");
+    let mut held = unapproved(&paths, &app, &approvals, |_| "blob".to_owned());
+    held.sort();
+    assert_eq!(held, ["a/b/c/d/AGENTS.md", "new/CLAUDE.md"]);
+}
