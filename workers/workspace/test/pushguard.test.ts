@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { handleEgress, type EgressLog, type EgressProps } from "../src/outbound";
 import { checkApiBody, checkReceivePack, credentialIn, needsCheck, privateName, refusedPushAnswer } from "../src/pushguard";
-import { CLEAN, ENV, LEAK, OFS, THIN } from "./fixtures-packs";
+import { CLEAN, ENV, LEAK, NESTED, OFS, RENAMED, THIN } from "./fixtures-packs";
 import { refusalOf } from "./gitreport";
 
 const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -26,6 +26,12 @@ describe("checkReceivePack on real packs", () => {
   });
   it("finds a token in a pack with OFS_DELTA objects", () => {
     expect(checkReceivePack(bytes(OFS))?.kind).toBe("an Anthropic key or Claude sign-in");
+  });
+  it("finds a private file four new folders deep", () => {
+    expect(checkReceivePack(bytes(NESTED))?.kind).toBe("a .netrc file");
+  });
+  it("finds a private file in a folder moved into new folders", () => {
+    expect(checkReceivePack(bytes(RENAMED))?.kind).toBe("a .env.local file");
   });
   it("lets a delete-only push (commands, no pack) through", () => {
     const line = "a".repeat(40) + " " + "0".repeat(40) + " refs/heads/x\n";

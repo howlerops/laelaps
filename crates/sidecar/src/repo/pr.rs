@@ -131,6 +131,12 @@ impl Held {
     }
 }
 
+/// What the flow asks git about the tree. Jan 1 (real-model run): plain `--porcelain` shows a new
+/// folder as one line, `notes/`, not the files in it. The pull request's title became "Add notes/",
+/// and an AGENTS.md or CLAUDE.md inside a new folder was never seen by the check that keeps one with
+/// no yes out of the commit (it went up, only flagged). Every new file is listed on its own.
+pub(crate) const STATUS: &[&str] = &["status", "--porcelain", "--untracked-files=all"];
+
 /// The paths in `git status --porcelain` output (a rename's new name).
 /// The runner's folder in a workspace or repo, where attached files are written.
 const SM_DIR: &str = ".sm";
@@ -764,7 +770,7 @@ fn one_repo(
         std::fs::write(sm.join(".gitignore"), crate::bridge::files::SM_GITIGNORE)
             .map_err(|error| format!("could not keep {SM_DIR}/ out of the commit: {error}"))?;
     }
-    let status = git.read(&dir_args(&dest, &["status", "--porcelain"]))?;
+    let status = git.read(&dir_args(&dest, STATUS))?;
     let changed: Vec<String> = status_paths(&status)
         .into_iter()
         .filter(|path| !in_sm(path))
