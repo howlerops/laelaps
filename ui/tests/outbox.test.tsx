@@ -124,3 +124,18 @@ test("a message the conversation shows has arrived, though the hub's answer is s
   await app.waitUntil(() => sent.length === 2);
   expect(sent).toEqual(["hello there", "and this"]);
 });
+
+// Jan 1 (real-model run): a message the hub had queued showed twice for a few seconds, as "Queued"
+// and as "Sending… / Discard", until the outbox let go of it. It shows once, as the hub lists it.
+test("a message the hub has queued shows once, not also as one still on its way", async () => {
+  const now = new Date().toISOString();
+  const saved = JSON.stringify({ items: [], states: { thread: { pending_tasks: [{ task_id: "tk_1", preview: "hello there" }] } }, task: "tk_0", lastSeq: 1 });
+  const entry = { key: "idk_1", thread_id: "th_1", body: { task_id: "tk_1", message_id: "msg_1", parts: [{ type: "text", text: "hello there" }] }, preview: "hello there", queued_at: now };
+  const app = await open(APP, {
+    storage: storage({ "sm.outbox": JSON.stringify([entry]), "laelaps.task.u.th_1": saved }),
+    network: hub(() => ({ status: 202, body: { status: "pending", position: 1 }, delay: 60_000 })),
+  });
+  await openThread(app);
+  await app.waitFor("label:Queued: hello there");
+  expect(app.shows("label:Waiting to send: hello there")).toBe(false);
+});
