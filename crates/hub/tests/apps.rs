@@ -354,6 +354,10 @@ struct Cloud {
     manifest: Value,
     /// Whether a stranger has to sign in everywhere but at `bars`.
     closed: bool,
+    /// The rules for one Worker each, the list of people, and how often all sign-ins were ended (APP-010).
+    rules: Vec<Value>,
+    people: Value,
+    ended: usize,
 }
 
 const LOGIN: &str = "https://ours.cloudflareaccess.com/cdn-cgi/access/login/x?kid=\
@@ -420,7 +424,9 @@ impl Cloud {
             let Some(script) = self.scripts.get(name).filter(|script| script.open) else {
                 return (404, "text/html".to_owned(), b"nothing here yet".to_vec());
             };
-            if self.closed && name != "bars" {
+            let rule =
+                |rule: &Value| rule["destinations"][0]["worker_id"] == *format!("tag-{name}");
+            if self.closed && name != "bars" && !self.rules.iter().any(rule) {
                 return (302, format!("text/html\r\nLocation: {LOGIN}"), Vec::new());
             }
             let (files, _) = &script.versions[script.deployed];
@@ -428,7 +434,14 @@ impl Cloud {
             let (kind, bytes) = &self.stored[hash.expect("hash")];
             return (200, kind.clone(), bytes.clone());
         }
-        let (method, path) = line.split_once(" /api/accounts/acc1/workers/").expect(line);
+        let (method, path) = line.split_once(" /api/accounts/acc1/").expect(line);
+        if let Some(path) = path.strip_prefix("access/") {
+            assert!(head_lower.contains(&own), "{line}");
+            let answer = json!({ "success": true, "result": self.gate(method, path, body) });
+            let kind = "application/json".to_owned();
+            return (200, kind, answer.to_string().into_bytes());
+        }
+        let path = path.strip_prefix("workers/").expect(line);
         let json = || serde_json::from_slice::<Value>(body).expect("json");
         assert_eq!(
             head_lower.contains(&own),
@@ -441,7 +454,7 @@ impl Cloud {
             ("GET", ["scripts"]) => self
                 .scripts
                 .keys()
-                .map(|name| json!({ "id": name }))
+                .map(|name| json!({ "id": name, "tag": format!("tag-{name}") }))
                 .collect(),
             ("POST", ["scripts", _, "assets-upload-session"]) => {
                 self.manifest = json()["manifest"].clone();
@@ -479,6 +492,11 @@ impl Cloud {
                 }
                 json!({ "id": format!("v{n}") })
             }
+            ("DELETE", ["scripts", name]) => {
+                let name = name.strip_suffix("?force=true").expect("by force");
+                self.scripts.remove(name).expect("a Worker");
+                Value::Null
+            }
             (_, ["scripts", name, what]) => {
                 let script = self.scripts.get_mut(*name).expect("a Worker");
                 match (method, *what) {
@@ -502,6 +520,45 @@ impl Cloud {
         };
         let answer = json!({ "success": true, "result": result }).to_string();
         (200, "application/json".to_owned(), answer.into_bytes())
+    }
+}
+
+impl Cloud {
+    /// Who gets in, as Access keeps it.
+    fn gate(&mut self, method: &str, path: &str, body: &[u8]) -> Value {
+        let json = || serde_json::from_slice::<Value>(body).expect("json");
+        match (method, path) {
+            ("GET", "apps?per_page=50&page=1") => {
+                let guard = json!({ "id": "all", "destinations": [{ "type": "all_workers" }],
+                    "policies": [{ "id": "list", "reusable": true, "decision": "allow" }] });
+                let all: Vec<Value> = [guard].into_iter().chain(self.rules.clone()).collect();
+                all.into()
+            }
+            ("GET", "apps?per_page=50&page=2") => json!([]),
+            ("GET", "policies/list") => json!({ "id": "list", "decision": "allow",
+                "name": "Us", "include": self.people }),
+            ("PUT", "policies/list") => {
+                assert_eq!(json()["name"], "Us");
+                self.people = json()["include"].clone();
+                json()
+            }
+            ("POST", "apps/all/revoke_tokens") => {
+                self.ended += 1;
+                json!({})
+            }
+            ("POST", "apps") => {
+                let mut rule = json();
+                rule["id"] = format!("rule{}", self.rules.len()).into();
+                self.rules.push(rule.clone());
+                rule
+            }
+            ("DELETE", _) => {
+                let id = path.strip_prefix("apps/").expect(path);
+                self.rules.retain(|rule| rule["id"] != *id);
+                json!({ "id": id })
+            }
+            _ => panic!("{method} {path}"),
+        }
     }
 }
 
@@ -647,14 +704,85 @@ fn an_app_goes_live_on_a_press_and_comes_back_on_another() {
         (&json!("live"), &json!(true)),
         "{now}"
     );
-    let cloud = cloud.lock().expect("lock");
-    let (_, server) = &cloud.scripts["laelaps-server-tally"].versions[0];
-    assert!(!cloud.scripts["laelaps-server-tally"].open);
-    assert!(
-        server["modules"]
-            .as_array()
-            .expect("modules")
-            .contains(&json!(["index_bg.wasm", "application/wasm"])),
-        "{server}"
+    {
+        let cloud = cloud.lock().expect("lock");
+        let (_, server) = &cloud.scripts["laelaps-server-tally"].versions[0];
+        assert!(!cloud.scripts["laelaps-server-tally"].open);
+        assert!(
+            server["modules"]
+                .as_array()
+                .expect("modules")
+                .contains(&json!(["index_bg.wasm", "application/wasm"])),
+            "{server}"
+        );
+    }
+
+    // Who gets in is decided here (APP-010): a change of somebody's address goes by the hub to the desk, and
+    // from there to Cloudflare. Once it has the list, whoever is on it and isn't here goes.
+    let list = json!([{ "email": { "email": "ann@example.com" } }]);
+    cloud.lock().expect("lock").people = list.clone();
+    let members = http("GET", "/v1/members", true, None, None).json();
+    for member in members["members"].as_array().expect("members") {
+        let path = format!(
+            "/v1/members/{}/email",
+            member["user_id"].as_str().expect("id")
+        );
+        let body = json!({ "email": "Ann@Example.com" });
+        let reply = http("PUT", &path, true, None, Some(&body));
+        assert_eq!(reply.status, 200, "{}", reply.body);
+    }
+    assert_eq!(cloud.lock().expect("lock").ended, 0);
+    cloud.lock().expect("lock").people =
+        json!([list[0], { "email": { "email": "gone@example.com" } }]);
+    let people = http("POST", "/v1/live/people", true, None, None).json();
+    {
+        let cloud = cloud.lock().expect("lock");
+        assert_eq!((&cloud.people, cloud.ended > 0), (&list, true));
+    }
+    assert_eq!(
+        people,
+        json!({ "set_up": true, "managed": true, "in_step": true, "words": null })
     );
+    // The desk's own door for that is the hub's alone.
+    let inside = http("POST", "/internal/apps/people", true, None, None);
+    assert_eq!(inside.status, 404);
+
+    // An app of files alone goes live for the people on the list, and is opened to everybody later.
+    let thread = unique("th", "door");
+    init_thread(&thread, &unique("mch", "door"));
+    let page = put_view(&thread, 9, "<!doctype html><p>door");
+    let sql = format!("UPDATE app_views SET title = 'Door' WHERE id = '{page}'");
+    wrangler(&["d1", "execute", "DB", "--command", &sql]);
+    let live = press(&page, json!({ "signed_in": true, "instead_of": null }));
+    assert_eq!(live.status, 200, "{}", live.body);
+    assert_eq!(live.json()["closed"], true);
+    let turn = |app: &Value, what: &str, body: Value| {
+        let path = format!("/v1/live/{}/{what}", app["id"].as_str().expect("id"));
+        let reply = http("POST", &path, true, None, Some(&body));
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        reply.json()
+    };
+    let open = turn(
+        &live.json(),
+        "door",
+        json!({ "everyone": true, "instead_of": 1 }),
+    );
+    assert_eq!(open["failed"], Value::Null, "{open}");
+    {
+        let cloud = cloud.lock().expect("lock");
+        let worker = &cloud.rules[0]["destinations"][0]["worker_id"];
+        assert_eq!((cloud.rules.len(), worker), (1, &json!("tag-door")));
+    }
+    turn(&open, "door", json!({ "everyone": false, "instead_of": 1 }));
+    assert!(cloud.lock().expect("lock").rules.is_empty());
+
+    // What the app with a server kept is deleted once it is off the internet.
+    let path = format!("/v1/live/{}/wipe", now["id"].as_str().expect("id"));
+    let refused = http("POST", &path, true, None, Some(&json!({ "yes": true })));
+    assert_eq!(refused.json()["error"], "still_live", "{}", refused.body);
+    turn(now, "off", json!({}));
+    let gone = turn(now, "wipe", json!({ "yes": true }));
+    assert_eq!(gone["kept"], false, "{gone}");
+    let cloud = cloud.lock().expect("lock");
+    assert!(!cloud.scripts.contains_key("laelaps-server-tally"));
 }

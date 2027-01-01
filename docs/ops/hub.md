@@ -383,23 +383,41 @@ desk alone calls Cloudflare, on a person's press.
    Secrets** → **Add**, type **Secret**, for both, then **Deploy**: `APPS_CLOUDFLARE_ACCOUNT_ID` and
    `APPS_CLOUDFLARE_API_TOKEN`. Or, from `crates/desk-worker`, `wrangler secret put <name> --env production`.
 
-Who can open a live app (APP-009, migration 0084). An app of files alone is one Worker without code; whether
+Who can open a live app (APP-009 and APP-010, migrations 0084 and 0085). An app of files alone is one Worker without code; whether
 strangers get in is Cloudflare's to say. An app with a server keeps what people save, and goes live only behind
-**Cloudflare Access**, which is set up once, in the apps' account:
+**Cloudflare Access**, which is set up once, in the apps' account. After step 7 nobody has to go there again:
 
 1. **Zero Trust**: pick a team name and the **Free** plan (50 people, $0; it asks for a payment method).
 2. **Integrations** → **Identity providers** → **Add an identity provider** → **One-time PIN**.
-3. **Access controls** → **Policies** → **Add a policy**: action **Allow**, include **Emails**, the people who may
-   open the apps. Later, people are added and removed here; nothing changes in Laelaps.
+3. **Access controls** → **Policies** → **Add a policy**: action **Allow**, include **Emails**, your own
+   address. Nothing else in it: from step 7 on Laelaps writes the list.
 4. For each app that is open to everyone: **Access controls** → **Applications** → **Create new application** →
-   **Self-hosted**, the app's Worker, with a policy of action **Bypass** that includes **Everyone**. Before step 5,
+   **Self-hosted**, the app's Worker, with one policy of action **Bypass** that includes **Everyone** and nothing else. Name the
+   application after the app and end it with `, open to everyone`: by that Laelaps knows a rule it may take away. Before step 5,
    or the app shuts.
 5. **Workers & Pages** → **Cloudflare Access** → **All traffic**, with the policy of step 3.
 6. **Access controls** → **Applications** → **All Workers** → **Additional settings** → **Cookie settings**: see that
    **HTTP Only** is on, as it was when we set this up. With it off, the script of an app's page can read the sign-in
    of whoever opened it, which counts for every app behind step 5.
+7. So that Laelaps keeps the list and opens and shuts apps itself (APP-010): **Manage account** → **Account API
+   tokens** → the token Laelaps has → **Edit** → the pencil of its policy → search for `Access` → in the row
+   **Access** ("applications and policies"), tick **Revoke** and **Edit** → **Review token**, and save. Its value stays as it is, so nothing is
+   pasted anywhere. It can then change who gets into every app of that account, and nothing outside it.
+   Laelaps takes the list over within some minutes, when everybody on it is a member here; if somebody isn't, Members says so and nothing changes.
 
-From then on a new app is shut from its first second, and step 4 opens one. The app `name` with a server has two
+From step 5 on a new app is shut from its first second. From step 7 on the list is the members of this
+Laelaps (Members → "Who can open your live apps"), made anew at Cloudflare at each change and looked at every hour: **what is
+changed in that policy by hand is written over**. Opening an app is a press in its card, which makes the
+application of step 4. Any other application for an app, by its Worker or its address, is left alone, and Laelaps then refuses
+to open or shut that app until it is gone. When somebody is taken off, `revoke_tokens` of **All Workers** ends everybody's sign-in, and the others sign in
+again. To take step 7 back, untick both: the list and the doors stay as they are, Members says that Cloudflare refuses,
+they are set by hand again, and apps go live as before step 7.
+
+Taking APP-010 itself back: revert it. Nothing at Cloudflare changes by that. The list keeps the addresses it has, each app
+that was open stays open by its application ("…, open to everyone") and every other one stays shut; from then on both are changed there by
+hand, also when somebody leaves. What 0085 added to the database stays and is read by nobody. Then untick step 7.
+
+The app `name` with a server has two
 Workers: `name`, our front (`crates/hub/src/apps/worker/front.js`), and `laelaps-server-name`, its code and its one
 object, which never gets an address. `laelaps-door` has nothing: Laelaps looks at its address to see that strangers
 are kept out. The front checks the sign-in itself, for the team and the audience it was sent out with: when step 5 is undone, such an app
@@ -410,8 +428,8 @@ The server's network: the free plan has nothing like the Worker Loader of the pr
 (`sealed.js`) takes `fetch`, sockets and the rest from the code before it runs. That stops an app that calls out
 by mistake or on somebody's word, and is no wall against code written to get past it. What its page may reach is fenced by the browser.
 The server isn't told who asks; the page can find out, since Cloudflare answers it at `/cdn-cgi/access/get-identity`.
-To delete what an app saved, delete its `laelaps-server-…` Worker there; Laelaps has no call for it, and makes the
-Worker again with the app's next version. To take all of
+What an app saved is deleted in Settings, under "Apps on the internet", once the app is off: that deletes its
+`laelaps-server-…` Worker, and the app's next version makes it anew. To take all of
 this out again, revert it: apps that are live stay as they are, shut and with their data, and are taken off in the dashboard.
 On the free plan an app's server has 100,000 requests a day with all others, 10 ms of work for each, and 5 GB for all stores.
 

@@ -26,7 +26,7 @@ type Files = BTreeMap<String, (String, Vec<u8>)>;
 
 /// One version of a Worker: its files, its modules, and what else was said of it.
 #[derive(Default, Clone)]
-struct Version {
+pub(super) struct Version {
     files: Files,
     modules: Files,
     metadata: Value,
@@ -40,35 +40,42 @@ fn login(team: &str, aud: &str) -> String {
 }
 
 #[derive(Default)]
-struct Script {
-    versions: Vec<Version>,
+pub(super) struct Script {
+    pub(super) versions: Vec<Version>,
     deployed: usize,
-    open: bool,
+    pub(super) open: bool,
     previews: bool,
 }
 
 #[derive(Default)]
-struct Cloud {
-    scripts: BTreeMap<String, Script>,
+pub(super) struct Cloud {
+    pub(super) scripts: BTreeMap<String, Script>,
     /// Files by their hash, with the type they first came with.
     stored: BTreeMap<String, (String, Vec<u8>)>,
     manifests: Vec<Value>,
-    calls: Vec<String>,
+    pub(super) calls: Vec<String>,
     /// The next call whose line has these words answers so: `None` does it, but the answer is lost.
-    fault: Option<(&'static str, Option<u16>)>,
+    pub(super) fault: Option<(&'static str, Option<u16>)>,
     /// Nothing is answered any more, though it is done.
     dark: bool,
     /// What else happens here while the call whose line has these words is on its way.
-    meanwhile: Option<(&'static str, &'static str)>,
+    pub(super) meanwhile: Option<(&'static str, &'static str)>,
     /// How many looks at a public page still get what was there before.
-    slow: usize,
+    pub(super) slow: usize,
     urls: Vec<String>,
     /// Where the account's sign-in sends a stranger, and the Workers that it lets everybody into.
     sign_in: Option<String>,
-    everyone: Vec<String>,
+    pub(super) everyone: Vec<String>,
+    /// The rules about who gets in, where the key may change them, and the one policy that is a list.
+    pub(super) rules: Option<Vec<Value>>,
+    /// The key may not any more, and they are as they were.
+    pub(super) refused: bool,
+    pub(super) list: Value,
+    /// How often all sign-ins were ended.
+    pub(super) ended: usize,
 }
 
-struct Stand(RefCell<Cloud>, Rc<Fake>);
+pub(super) struct Stand(RefCell<Cloud>, Rc<Fake>);
 
 impl Cloud {
     fn answer(&mut self, method: &str, path: &str, call: &Call) -> (u16, Value) {
@@ -80,7 +87,7 @@ impl Cloud {
             ("GET", ["scripts"]) => ok(self
                 .scripts
                 .keys()
-                .map(|name| json!({ "id": name }))
+                .map(|name| json!({ "id": name, "tag": format!("tag-{name}") }))
                 .collect()),
             ("POST", ["scripts", _, "assets-upload-session"]) => {
                 let Body::Json(body) = &call.body else {
@@ -184,8 +191,67 @@ impl Cloud {
                 Some(script) => ok(json!({ "enabled": script.open })),
                 None => none,
             },
+            ("DELETE", ["scripts", name]) => {
+                let name = name.strip_suffix("?force=true").expect("by force");
+                assert!(name.starts_with("laelaps-server-"), "{name}");
+                match self.scripts.remove(name) {
+                    Some(_) => ok(Value::Null),
+                    None => none,
+                }
+            }
             _ => panic!("{method} {path}"),
         }
+    }
+
+    /// Who gets in: the rules, and the list.
+    fn gate(&mut self, method: &str, path: &str, call: &Call) -> (u16, Value) {
+        let ok = |result: Value| (200, json!({ "success": true, "result": result }));
+        let Some(rules) = self.rules.as_mut().filter(|_| !self.refused) else {
+            return (403, json!({ "errors": [{ "code": 10000 }] }));
+        };
+        let body = match &call.body {
+            Body::Json(body) => body.clone(),
+            _ => Value::Null,
+        };
+        match (method, path.split('/').collect::<Vec<_>>().as_slice()) {
+            ("GET", ["apps?per_page=50&page=1"]) => ok(rules.clone().into()),
+            ("GET", ["apps?per_page=50&page=2"]) => ok(json!([])),
+            ("GET", ["policies", "pol_list"]) => ok(self.list.clone()),
+            ("PUT", ["policies", "pol_list"]) => {
+                // Cloudflare takes the place of all of it, and keeps what is its own.
+                assert_eq!(body.get("id"), None);
+                self.list = body;
+                self.list["id"] = "pol_list".into();
+                self.list["reusable"] = true.into();
+                ok(self.list.clone())
+            }
+            ("POST", ["apps", "app_all", "revoke_tokens"]) => {
+                self.ended += 1;
+                ok(json!({}))
+            }
+            ("POST", ["apps"]) => {
+                let mut rule = body;
+                rule["id"] = format!("app_{}", rules.len()).into();
+                rules.push(rule.clone());
+                ok(rule)
+            }
+            ("DELETE", ["apps", id]) => {
+                assert_ne!(*id, "app_all");
+                rules.retain(|rule| rule["id"] != **id);
+                ok(json!({ "id": id }))
+            }
+            _ => panic!("{method} {path}"),
+        }
+    }
+
+    /// Whether a rule lets everybody into the Worker.
+    fn lets_all_into(&self, name: &str) -> bool {
+        let tag = format!("tag-{name}");
+        let for_it = |rule: &&Value| {
+            rule["destinations"][0]["worker_id"] == *tag
+                && rule["policies"][0]["decision"] == "bypass"
+        };
+        self.rules.iter().flatten().any(|rule| for_it(&rule))
     }
 
     /// What an upload makes: its files, by their token, and its modules.
@@ -243,8 +309,9 @@ impl Cloud {
 impl Host for Stand {
     async fn call(&self, call: Call) -> Result<(u16, Value), String> {
         let mut cloud = self.0.borrow_mut();
-        let own = format!("{API}/accounts/acc_1/workers/");
-        let path = call.url.strip_prefix(&own).expect("our account").to_owned();
+        let own = format!("{API}/accounts/acc_1/");
+        let path = call.url.strip_prefix(&own).expect("our account");
+        let path = path.strip_prefix("workers/").unwrap_or(path).to_owned();
         if !path.starts_with("assets/") {
             assert_eq!(call.bearer, KEY);
         }
@@ -261,7 +328,10 @@ impl Host for Stand {
         if let Some((_, Some(status))) = fault {
             return Ok((status, json!({ "errors": [{ "code": 10021 }] })));
         }
-        let answer = cloud.answer(call.method, &path, &call);
+        let answer = match path.strip_prefix("access/") {
+            Some(path) => cloud.gate(call.method, path, &call),
+            None => cloud.answer(call.method, &path, &call),
+        };
         if fault.is_some() || cloud.dark {
             return Err(format!("the line broke: {} {}", call.url, call.bearer));
         }
@@ -291,6 +361,7 @@ impl Host for Stand {
         };
         if let Some(to) = &cloud.sign_in
             && !cloud.everyone.iter().any(|one| one == name)
+            && !cloud.lets_all_into(name)
         {
             return Ok(page(302, "", Some(to.clone())));
         }
@@ -313,15 +384,15 @@ impl Host for Stand {
     }
 }
 
-struct World {
-    db: Rc<Fake>,
-    blobs: MemoryBlobs,
-    ann: Principal,
-    account: Account<Stand>,
+pub(super) struct World {
+    pub(super) db: Rc<Fake>,
+    pub(super) blobs: MemoryBlobs,
+    pub(super) ann: Principal,
+    pub(super) account: Account<Stand>,
 }
 
 impl World {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let db = Rc::new(Fake::new());
         let ann = seed_org(&db, "org_1", "usr_ann");
         Self {
@@ -338,12 +409,12 @@ impl World {
         }
     }
 
-    fn cloud(&self) -> std::cell::RefMut<'_, Cloud> {
+    pub(super) fn cloud(&self) -> std::cell::RefMut<'_, Cloud> {
         self.account.host.0.borrow_mut()
     }
 
     /// A task shows an app; answers the view's id.
-    fn show(&self, place: &str, title: &str, page: &str) -> String {
+    pub(super) fn show(&self, place: &str, title: &str, page: &str) -> String {
         let file = |path: &str, text: &str| folder::File {
             path: path.to_owned(),
             bytes: text.as_bytes().to_vec(),
@@ -376,7 +447,7 @@ impl World {
     }
 
     /// A task shows an app with a server, which says `words`.
-    fn serve(&self, page: &str, words: &str) -> String {
+    pub(super) fn serve(&self, page: &str, words: &str) -> String {
         let view = self.show("ann/bars:dist", "Bars", page);
         let index = format!(
             "import {{ connect }} from \"cloudflare:sockets\"; import x from './index_bg.wasm'; \
@@ -398,7 +469,7 @@ impl World {
     }
 
     /// The account's sign-in is on, and Laelaps has seen that before.
-    fn closed(&self) {
+    pub(super) fn closed(&self) {
         self.cloud().sign_in = Some(login("ours", &"a".repeat(64)));
         let door = Script {
             versions: vec![Version::default()],
@@ -408,16 +479,26 @@ impl World {
         self.cloud().scripts.insert("laelaps-door".to_owned(), door);
     }
 
-    fn ship(&self, view: &str, instead_of: Option<i64>, now: i64) -> Result<Value, ApiError> {
+    pub(super) fn ship(
+        &self,
+        view: &str,
+        instead_of: Option<i64>,
+        now: i64,
+    ) -> Result<Value, ApiError> {
         self.press(view, (true, false), instead_of, now)
     }
 
     /// The yes to an app that keeps things, for the people who sign in.
-    fn ship_closed(&self, view: &str, was: Option<i64>, now: i64) -> Result<Value, ApiError> {
+    pub(super) fn ship_closed(
+        &self,
+        view: &str,
+        was: Option<i64>,
+        now: i64,
+    ) -> Result<Value, ApiError> {
         self.press(view, (false, true), was, now)
     }
 
-    fn press(
+    pub(super) fn press(
         &self,
         view: &str,
         (public, signed_in): (bool, bool),
@@ -428,6 +509,7 @@ impl World {
             public,
             signed_in,
             instead_of,
+            was_closed: true,
         };
         block_on(live::ship(
             &*self.db,
@@ -439,7 +521,7 @@ impl World {
         ))
     }
 
-    fn look(&self, view: &str, now: i64) -> Value {
+    pub(super) fn look(&self, view: &str, now: i64) -> Value {
         let sql = format!("SELECT place FROM app_views WHERE id = '{view}'");
         let rows = block_on(self.db.query(&sql, &[])).expect("place");
         let place = rows[0]["place"].as_str().expect("place");
@@ -454,12 +536,12 @@ impl World {
     }
 
     /// As if all of it was put there some minutes earlier, so that no address is new any more.
-    fn later(&self) {
+    pub(super) fn later(&self) {
         let sql = "UPDATE live_releases SET created_at_ms = created_at_ms - 200000";
         block_on(self.db.execute(sql, &[])).expect("later");
     }
 
-    fn undo(&self, app: &Value, to: i64, now: i64) -> Result<Value, ApiError> {
+    pub(super) fn undo(&self, app: &Value, to: i64, now: i64) -> Result<Value, ApiError> {
         let id = app["id"].as_str().expect("id");
         block_on(live::undo(
             &*self.db,
@@ -470,12 +552,12 @@ impl World {
         ))
     }
 
-    fn off(&self, app: &Value, now: i64) -> Result<Value, ApiError> {
+    pub(super) fn off(&self, app: &Value, now: i64) -> Result<Value, ApiError> {
         let id = app["id"].as_str().expect("id");
         block_on(live::off(&*self.db, &self.account, &self.ann, id, now))
     }
 
-    fn front(&self, name: &str) -> Option<String> {
+    pub(super) fn front(&self, name: &str) -> Option<String> {
         let cloud = self.cloud();
         let script = cloud.scripts.get(name).filter(|script| script.open)?;
         assert!(!script.previews, "a version has an address of its own");
@@ -609,6 +691,7 @@ fn nothing_goes_live_without_a_persons_yes_to_that() {
         public: false,
         signed_in: false,
         instead_of: None,
+        was_closed: false,
     };
     let sent = live::ship(&*w.db, &w.blobs, &w.account, &w.ann, (&one, no), T0);
     assert_eq!(block_on(sent).unwrap_err().status, 400);

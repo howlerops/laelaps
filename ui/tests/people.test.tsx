@@ -128,3 +128,56 @@ test("a GitHub username is read from what people paste", () => {
   const words = inviteMessage(invite, HUB);
   for (const part of [HUB, "octocat", "Continue with GitHub", "January 13"]) expect(words).toContain(part);
 });
+
+// APP-010: who can open the live apps is decided here, and nobody goes to Cloudflare for it.
+test("Members: each person's address for the live apps, and how the list at Cloudflare stands", async () => {
+  const people = { set_up: true, managed: true, in_step: true, words: null as string | null };
+  let now = { ...people };
+  let all = [{ ...members[0], apps_email: "ada@example.com" }, { ...members[1], apps_email: null as string | null }];
+  let refuse = true;
+  const it = await app("admin", {
+    [`GET ${HUB}/v1/members`]: () => ({ body: { members: all } }),
+    [`GET ${HUB}/v1/live/people`]: () => ({ body: now }),
+    [`POST ${HUB}/v1/live/people`]: () => ((now = { ...people }), { body: now }),
+    [`PUT ${HUB}/v1/members/u2/email`]: () => {
+      if (refuse) return { status: 400, body: { error: { code: "invalid_request", message: "no" } } };
+      all = [all[0]!, { ...all[1]!, apps_email: "kim@example.com" }];
+      now = { ...people, in_step: false, words: "Cloudflare didn't answer. Try again in a moment." };
+      return { body: {} };
+    },
+  });
+  await it.press("id:settings");
+  await it.press("id:settings-members");
+  await it.waitFor("text:They sign in with a code that Cloudflare sends to that address.");
+  await it.waitFor("text:No email yet, so they can't open them");
+  await it.press("id:apps-email-u2");
+  await it.type("id:address-input", "kim@home");
+  await it.press("id:address-save");
+  await it.waitFor("id:address-note");
+  refuse = false;
+  await it.clear("id:address-input");
+  await it.type("id:address-input", "kim@example.com");
+  await it.press("id:address-save");
+  await it.waitFor("text:kim@example.com");
+  expect(sent(it, "PUT", "/v1/members/u2/email").map((r) => JSON.parse(r.body ?? "{}"))).toEqual([{ email: "kim@home" }, { email: "kim@example.com" }]);
+  // What Cloudflare doesn't have yet is said, with the way on.
+  await it.waitFor("text:Cloudflare doesn't have this list yet. Cloudflare didn't answer. Try again in a moment.");
+  await it.press("id:apps-people-again");
+  await it.waitFor("text:They sign in with a code that Cloudflare sends to that address.");
+  // An invite can carry the address.
+  await it.press("id:invite");
+  await it.type("id:invite-login", "octocat");
+  await it.press("id:invite-look");
+  await it.type("id:invite-email", "mona@example.com");
+  await it.press("id:invite-send");
+  await it.waitFor("id:invite-message");
+  expect(JSON.parse(sent(it, "POST", "/v1/invites")[0].body ?? "{}").apps_email).toBe("mona@example.com");
+});
+
+test("Members: without live apps there is no word of them", async () => {
+  const it = await app("admin", { [`GET ${HUB}/v1/live/people`]: { body: { set_up: false, managed: false, in_step: false, words: null } } });
+  await it.press("id:settings");
+  await it.press("id:settings-members");
+  await it.waitFor("id:member-u2");
+  expect(it.shows("id:apps-people")).toBe(false);
+});

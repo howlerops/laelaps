@@ -12,7 +12,7 @@ import { LiveApp } from "./LiveApp";
 const LOOK_MS = 15_000;
 
 export function AppCard(props: { thread: string; running: boolean }) {
-  const shown = signal<Shown>({ apps: [], live: {}, can: false });
+  const shown = signal<Shown>({ apps: [], live: {}, can: false, choose: false });
   let alive = true;
   cleanup(() => (alive = false));
   const look = () =>
@@ -37,6 +37,7 @@ export function AppCard(props: { thread: string; running: boolean }) {
         <OneApp
           apps={shown().apps.filter((a) => a.app === app())}
           can={shown().can}
+          choose={shown().choose}
           live={shown().live[app()] ?? null}
           onLook={look}
           onChange={(live) => shown.set({ ...shown(), live: { ...shown().live, [app()]: live } })}
@@ -46,7 +47,7 @@ export function AppCard(props: { thread: string; running: boolean }) {
   );
 }
 
-function OneApp(props: { apps: AppView[]; can: boolean; live: Live | null; onLook: () => void; onChange: (live: Live | null) => void }) {
+function OneApp(props: { apps: AppView[]; can: boolean; choose: boolean; live: Live | null; onLook: () => void; onChange: (live: Live | null) => void }) {
   const apps = () => props.apps;
   const earlier = signal(false);
   const busy = signal(false);
@@ -95,7 +96,7 @@ function OneApp(props: { apps: AppView[]; can: boolean; live: Live | null; onLoo
           <Text testID="task-app-note" class="text-row text-destructive">{note()}</Text>
         </If>
         <If when={props.can}>
-          <LiveApp newest={newest()} live={props.live} onLook={props.onLook} onChange={props.onChange} />
+          <LiveApp newest={newest()} live={props.live} choose={props.choose} onLook={props.onLook} onChange={props.onChange} />
         </If>
       </View>
     </If>

@@ -98,6 +98,8 @@ pub fn form(parts: &[Part]) -> Result<(String, Vec<u8>), ApiError> {
 pub enum Refusal {
     /// The token opens nothing any more, or not enough.
     Key,
+    /// The token may not change who gets in.
+    Gate,
     /// Cloudflare has no such thing.
     Gone,
     /// It said no: the number of its reason.
@@ -112,6 +114,10 @@ impl fmt::Display for Refusal {
             Self::Key => f.write_str(
                 "Cloudflare didn't accept this Laelaps' key for apps. Whoever looks after Laelaps has \
                  to give it a new one.",
+            ),
+            Self::Gate => f.write_str(
+                "This Laelaps' key for apps may not change who gets in at Cloudflare. Whoever looks after \
+                 Laelaps can allow that, once.",
             ),
             Self::Gone => f.write_str("Cloudflare doesn't have that any more."),
             Self::Said(why) => write!(f, "Cloudflare didn't take it ({why})."),
@@ -240,14 +246,14 @@ pub struct Account<H> {
 }
 
 impl<H: Host> Account<H> {
-    async fn ask(
+    pub(super) async fn ask(
         &self,
         method: &'static str,
         path: &str,
         bearer: &str,
         body: Body,
     ) -> Result<Value, Refusal> {
-        let url = format!("{}/accounts/{}/workers{path}", self.api, self.id);
+        let url = format!("{}/accounts/{}{path}", self.api, self.id);
         let call = Call {
             method,
             url,
@@ -267,8 +273,14 @@ impl<H: Host> Account<H> {
         }
     }
 
-    async fn own(&self, method: &'static str, path: &str, body: Body) -> Result<Value, Refusal> {
-        self.ask(method, path, &self.token, body).await
+    pub(super) async fn own(
+        &self,
+        method: &'static str,
+        path: &str,
+        body: Body,
+    ) -> Result<Value, Refusal> {
+        let path = format!("/workers{path}");
+        self.ask(method, &path, &self.token, body).await
     }
 
     /// The address an app called `name` has.
@@ -330,7 +342,7 @@ impl<H: Host> Account<H> {
             if parts.is_empty() {
                 continue;
             }
-            let path = "/assets/upload?base64=true";
+            let path = "/workers/assets/upload?base64=true";
             let sent = self.ask("POST", path, &token, Body::Form(parts)).await?;
             whole = text(&sent).or(whole);
         }

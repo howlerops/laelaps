@@ -6,6 +6,8 @@
 //!   who joins by signing in with that GitHub account ([`accept`]).
 //! - `GET /v1/invites` (admin), `DELETE /v1/invites/{id}` (admin): open invites, revoke one.
 //! - `PATCH /v1/members/me {display_name}` (anyone): what the others see you as.
+//! - `PUT /v1/members/{user_id}/email {email}` (admin, their own too): the address a person opens live apps
+//!   with (`apps::people`); `null` is the one they sign in here with.
 //! - `PATCH /v1/members/{user_id} {role}`, `DELETE /v1/members/{user_id}` (admin): change a role
 //!   or remove a member. Never above your own role, never yourself (so an org keeps an owner),
 //!   and a removed member's sessions in the org are revoked at once.
@@ -127,6 +129,10 @@ pub async fn handle(
             200,
             revoke_invite(db, caller, target, now_ms, request_id).await?,
         )),
+        ("PUT", Some(action)) => Ok((
+            200,
+            set_email(db, caller, action, target, body, request_id).await?,
+        )),
         ("PATCH", Some("member.name")) => Ok((200, rename(db, caller, body, request_id).await?)),
         ("PATCH", Some(action)) => Ok((
             200,
@@ -146,6 +152,7 @@ fn member_json(row: &Row) -> Result<Value, DbError> {
         "display_name": text(row, "display_name")?,
         "github_login": opt_text(row, "github_login")?,
         "role": text(row, "role")?,
+        "apps_email": opt_text(row, "apps_email")?,
         "joined_at": text(row, "created_at")?,
     }))
 }
@@ -154,10 +161,16 @@ pub async fn list_members(db: &impl Db, caller: &Principal) -> Result<Value, Api
     let rows = db
         .query(
             "SELECT m.user_id AS user_id, u.display_name AS display_name, \
-             u.github_login AS github_login, m.role AS role, m.created_at AS created_at \
-             FROM members m JOIN users u ON u.id = m.user_id WHERE m.org_id = ? \
+             u.github_login AS github_login, m.role AS role, m.created_at AS created_at, \
+             CASE WHEN ?2 OR m.user_id = ?3 THEN COALESCE(m.apps_email, u.email) END AS apps_email \
+             FROM members m JOIN users u ON u.id = m.user_id WHERE m.org_id = ?1 \
              ORDER BY m.created_at, m.user_id",
-            &[caller.org_id.as_str().into()],
+            &[
+                caller.org_id.as_str().into(),
+                // An address is for its owner, and for whoever decides who gets in.
+                i64::from(caller.require(Role::Admin).is_ok()).into(),
+                caller.user_id.as_str().into(),
+            ],
         )
         .await
         .map_err(db_failure)?;
@@ -241,6 +254,7 @@ pub async fn create_invite(
             ApiError::invalid_request("github_id must be the GitHub account's numeric id")
         })?),
     };
+    let apps_email = parse_email(body.get("apps_email"))?;
     let role = parse_role(body.get("role"), Some(Role::Member))?;
     require_not_above(caller, role, "invite")?;
 
@@ -283,7 +297,7 @@ pub async fn create_invite(
     let inserted = db
         .execute(
             "INSERT INTO org_invites (id, org_id, github_login, role, invited_by_user_id, \
-             created_at_ms, expires_at_ms, github_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+             created_at_ms, expires_at_ms, github_id, apps_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             &[
                 id.as_str().into(),
                 caller.org_id.as_str().into(),
@@ -293,6 +307,7 @@ pub async fn create_invite(
                 now_ms.into(),
                 expires_at_ms.into(),
                 id_param,
+                Param::opt(apps_email.as_deref()),
             ],
         )
         .await;
@@ -417,6 +432,77 @@ pub async fn set_role(
     .await
     .map_err(db_failure)?;
     Ok(json!({ "user_id": user_id, "role": new_role.as_str() }))
+}
+
+/// An address as it is kept: `None` for none. It goes into Cloudflare's list, which takes it word for word.
+fn parse_email(value: Option<&Value>) -> Result<Option<String>, ApiError> {
+    let wrong = || ApiError::invalid_request("email must be an address like ann@example.com");
+    let email = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(email)) => email.trim().to_lowercase(),
+        Some(_) => return Err(wrong()),
+    };
+    if is_address(&email) {
+        Ok(Some(email))
+    } else {
+        Err(wrong())
+    }
+}
+
+/// Whether it is a mail address as Cloudflare takes one.
+pub fn is_address(email: &str) -> bool {
+    let name = |name: &str| {
+        name.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'+-/=?^_`{|}~".contains(&b))
+        })
+    };
+    let host = |host: &str| {
+        host.contains('.')
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+    };
+    let parts = email.split_once('@');
+    email.len() <= 254 && parts.is_some_and(|(left, right)| name(left) && host(right))
+}
+
+/// `PUT /v1/members/{user_id}/email {email}`: the address somebody opens live apps with.
+async fn set_email(
+    db: &impl Db,
+    caller: &Principal,
+    action: &str,
+    user_id: &str,
+    body: &Value,
+    request_id: &str,
+) -> Result<Value, ApiError> {
+    let email = parse_email(body.get("email"))?;
+    let role = member_role(db, &caller.org_id, user_id).await?;
+    require_not_above(caller, role, "change")?;
+    audit::record(
+        db,
+        &Event::by(caller, action, "user", user_id, request_id, json!({})),
+    )
+    .await?;
+    db.execute(
+        "UPDATE members SET apps_email = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+         WHERE org_id = ? AND user_id = ?",
+        &[
+            Param::opt(email.as_deref()),
+            caller.org_id.as_str().into(),
+            user_id.into(),
+        ],
+    )
+    .await
+    .map_err(db_failure)?;
+    Ok(json!({ "user_id": user_id, "apps_email": email }))
 }
 
 /// The longest name a person may give themselves.
