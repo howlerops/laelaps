@@ -2353,8 +2353,8 @@ fn a_link_from_before_goes_back_to_what_was_shared() {
     let all = crate::db::MIGRATIONS;
     let (_, sql) = all
         .iter()
-        .find(|(name, _)| name.starts_with("0082_"))
-        .expect("0082");
+        .find(|(name, _)| name.starts_with("0083_"))
+        .expect("0083");
     let (_, rest) = sql
         .split_once("UPDATE idea_sketches")
         .expect("the links there are");

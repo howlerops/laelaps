@@ -1036,6 +1036,9 @@ M4-002 (repos: M4-003; launch with a task: M4-007b; a copied Claude login: M4-00
 | Route | Auth | Answer |
 | --- | --- | --- |
 | `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?, login_from?, copy_setup?, test_model?, credential_check?, fork_from?, build?}` | admin; audited `workspace.create` (and `thread.create` for a task's thread, `workspace.login_copied` for a copied login, `workspace.setup_copied` for copied settings, `workspace.forked` for a fork's files) | `201 {workspace, runner, thread_id?, task_id?, launch_error?}` started, or `429 {error: "queued", position, workspace}` |
+| `POST /v1/workspaces/early` `{a create's body, without name and task}` | admin; audited as a create (`"early": true`) | `200 {early: "started" \| "kept" \| "not"}`, below |
+| `DELETE /v1/workspaces/early` | admin | `{let_go}`: whether one waited |
+| `POST /v1/workspaces/{id}/early-wake` | the workspace's owner; audited as a wake with `"trigger": "typing"` | `{asked}`, at once: false for one that a message wouldn't wake |
 | `GET /v1/workspaces` | viewer | `{workspaces: [...]}`, newest first, archived left out |
 | `GET /v1/workspaces/{id}` | viewer | one workspace |
 | `POST /v1/workspaces/{id}/start` | admin (a workspace with `login_from`: its owner) | as create: `201` (with `thread_id` and `task_id` when it launches the workspace's task) or `429` |
@@ -1246,6 +1249,25 @@ oh-my-pi and Teumi run Claude models on (M4-009d, below), and so never the Claud
   "org_credential:anthropic-key"}`, an `agent_api_key` the owner saved once (§5.12).
 
 #### Sign-ins (M7-012c)
+
+**The early start** (M7-020). `POST /v1/workspaces/early` starts the workspace of a task that its person
+still types: the body is checked as a create's, and the container, the copied sign-ins and the clones are
+made. It has no thread and no agent, runs no model, pushes nothing, and is in no list until a task has it.
+Each person has one at a time: the same request again keeps it (`kept`), another one replaces it. `not`:
+none was started, as the account is full, the person's typing started eight in ten minutes, or the default image's runner
+can't take the task's branch. A
+`fork_from` or a `build` is `400`. The next `POST /v1/workspaces` of the same person gets it when all but
+the name and the task is the same, and answers as any create does; the runner then fetches and makes the
+work branch, named after the task, from the newest commit before the agent starts (its `hello` lists the
+feature `launch_branch`; the workspace of a runner without it is never given). Audited
+`workspace.early_taken` `{name, task, ahead_s}`. One that no create took is deleted, as `DELETE
+/v1/workspaces/{id}` does, five minutes after it was last asked for, or sooner: when another replaces it,
+the create was for something else, a key or sign-in changed, or `DELETE /v1/workspaces/early` says the
+words are gone.
+
+`POST /v1/workspaces/{id}/early-wake` wakes a sleeping workspace for a message that its owner still types,
+as the message would (one wake a sleep), and keeps one that is up from sleeping. If no message follows, it
+sleeps again by its usual rule, with its backups.
 
 `GET /v1/workspaces/{id}/signins` answers which sign-ins a workspace keeps, for the app's New
 workspace page ("Sign-ins": Claude, ChatGPT, GitHub): `{claude: bool, chatgpt: bool, checked_at:

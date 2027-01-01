@@ -11524,7 +11524,7 @@ items:
     lane: ui
     owner: worker
     status: in_progress
-    blocked_on: 'Screen tests at phone and desktop sizes with a slow and a dropped hub; the real-speed change (a container started while he types) waits on Jacob'
+    blocked_on: 'Screen tests at phone and desktop sizes with a slow and a dropped hub; the real-speed change (a container started while he types) is M7-020'
     deps: [M7-012e]
     paths:
       - 'ui/progress.ts'
@@ -12090,3 +12090,39 @@ items:
       - 'cd ui && nsh test tests/people.test.tsx tests/screens.test.tsx'
       - 'SM_UI_TESTS=e2e/members.test.tsx bash ui/e2e/run.sh'
     evidence: 'CI of the pull request, with stand-in accounts. The first real invite is its owner''s to send.'
+  - id: M7-020
+    title: "A task's workspace starts while its words are still typed"
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: in_progress
+    blocked_on: 'Live, and the wait measured again there'
+    deps: [M7-018, M7-019, M4-007b]
+    paths:
+      - 'crates/hub/migrations/0082_workspace_early.sql'
+      - 'crates/hub/src/workspaces/early.rs'
+      - 'crates/hub/src/workspaces/create.rs'
+      - 'crates/hub/src/workspace_do/routes.rs'
+      - 'crates/hub/src/do/machine.rs'
+      - 'crates/a2a-worker/src/lib.rs'
+      - 'crates/sidecar/src/repo/mod.rs'
+      - 'crates/runner/src/launch_branch.rs'
+      - 'crates/runner/src/server/launch.rs'
+      - 'crates/runner/src/wake_note.rs'
+      - 'ui/screens/early.ts'
+      - 'ui/screens/TaskBox.tsx'
+      - 'ui/screens/NewTask.tsx'
+      - 'ui/screens/Session.tsx'
+      - 'docs/specs/client-api.md'
+    acceptance:
+      - 'The first words in the box or in New task start the workspace, and Start gets that one when the repo, branch, sign-in and the rest are the same'
+      - 'Before Start no agent runs, no model is called, nothing is pushed, and the workspace is in no list'
+      - 'The task works on its own branch, from the newest commit at the time of Start'
+      - 'One that no task took is stopped and deleted by the hub, and nobody else can start, take or wake one'
+      - 'Typing to a task whose workspace sleeps wakes it; with no message it sleeps again with its backups'
+    verify:
+      - 'cargo test -p hub --test workspaces'
+      - 'cargo test -p sidecar -p runner --lib'
+      - 'cd ui && nsh test tests/workspace-screens.test.tsx'
+    evidence: 'Jacob, Jan 1 00:59Z: "Build the early start". Before, from the audit log: Start to task 4.5-5.2 s warm, 17.6-27 s cold, 61 s for the first on a new image; a follow-up to a sleeping task about 25 s'

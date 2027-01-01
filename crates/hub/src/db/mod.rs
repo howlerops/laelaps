@@ -332,8 +332,12 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../migrations/0081_app_servers.sql"),
     ),
     (
-        "0082_sketch_link_version.sql",
-        include_str!("../../migrations/0082_sketch_link_version.sql"),
+        "0082_workspace_early.sql",
+        include_str!("../../migrations/0082_workspace_early.sql"),
+    ),
+    (
+        "0083_sketch_link_version.sql",
+        include_str!("../../migrations/0083_sketch_link_version.sql"),
     ),
 ];
 

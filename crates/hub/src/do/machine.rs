@@ -16,7 +16,7 @@
 //!   a machine that never reconnects is still cleaned up. Every push, socket loss and alarm
 //!   leaves the alarm at the earlier of the heartbeat check and the next sweep.
 //! - Internal routes (only reachable through a DO stub): `provision`, `revoke`, `disconnect`, `commands`
-//!   (the push of a Thread DO) and `state`.
+//!   (the push of a Thread DO), `wake` (its owner types a message, M7-020) and `state`.
 //! - `GET /internal/machines/{id}/connect` (the Worker's `sm connect` route, after its checks):
 //!   a client socket of `sm.connect.v1`, relayed frame by frame to the runner as `exec_*`
 //!   frames (docs/specs/connect.md). The DO keeps no pipe data, only each socket's tags.
@@ -172,6 +172,13 @@ impl DurableObject for Machine {
                     "revoke" => self.revoke().await,
                     "disconnect" => self.disconnect().await,
                     "commands" => self.push(&body).await,
+                    "wake" => {
+                        // Its owner types a message for it (M7-020): up already, it stays up;
+                        // asleep, it wakes now, and the message finds the gate taken.
+                        self.keep_workspace_awake().await;
+                        self.wake_workspace(crate::workspace_do::keepalive::TYPING);
+                        json_response(200, &json!({ "asked": true }))
+                    }
                     "wake-failed" => self.wake_failed(&body).await,
                     "relay" => self.relay_call(body).await,
                     _ => json_response(404, &error_body("no such internal route")),
@@ -526,9 +533,9 @@ impl Machine {
     /// at again `WAKE_RETRY_MS` later (`check`), and the tasks end only if the runner is still
     /// away and a second ask fails too. None waits on Working for a runner that is not coming,
     /// and none runs twice: a command goes down once, when the runner says `hello`.
-    fn wake_workspace(&self) {
+    fn wake_workspace(&self, trigger: &'static str) {
         use crate::workspace_do::keepalive::{WAKE_RETRY_MS, WakeAnswer};
-        let Some((machine_id, path, body)) = self.wake_target() else {
+        let Some((machine_id, path, body)) = self.wake_target(trigger) else {
             return;
         };
         if !self.wakes.due(self.runner_connecting(), now_ms()) {
@@ -561,14 +568,15 @@ impl Machine {
     }
 
     /// The machine id, the A2A Worker's wake route and its body, for a sandbox machine.
-    fn wake_target(&self) -> Option<(String, String, String)> {
+    fn wake_target(&self, trigger: &str) -> Option<(String, String, String)> {
         let core = self.core().ok()?.borrow();
         let state = core.state();
         let workspace_id = state.workspace_id.as_ref()?;
         Some((
             state.machine_id.clone(),
             format!("https://a2a.internal/internal/workspaces/{workspace_id}/wake"),
-            json!({ "org_id": state.org_id, "machine_id": state.machine_id }).to_string(),
+            json!({ "org_id": state.org_id, "machine_id": state.machine_id, "trigger": trigger })
+                .to_string(),
         ))
     }
 
@@ -591,7 +599,7 @@ impl Machine {
         let reason = if body.get("check") == Some(&Value::Bool(true)) {
             let connecting = self.runner_connecting();
             let next = after_failed_wake(connecting, self.wakes.due(connecting, now_ms()));
-            let target = self.wake_target();
+            let target = self.wake_target(crate::workspace_do::keepalive::MESSAGE);
             let (AfterFailedWake::AskAgain, Some((_, path, ask))) = (next, target) else {
                 return json_response(200, &json!({ "ended": false }));
             };
@@ -1196,7 +1204,7 @@ impl Machine {
                 // Dec 30: the message is stored, so answer now. The wake (seconds, sometimes a
                 // minute) goes on after the answer: its gate is set before it, so a repeat of
                 // this push starts no second wake.
-                self.wake_workspace();
+                self.wake_workspace(crate::workspace_do::keepalive::MESSAGE);
                 json_response(200, &json!({ "queued": queued }))
             }
             Err(error) => json_response(409, &error_body(&error.0)),

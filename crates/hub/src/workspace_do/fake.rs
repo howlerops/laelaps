@@ -3,7 +3,8 @@
 //! It mirrors `workers/workspace/src/core.ts` over `fake.ts` (`FakeSandbox`): the same
 //! `stopped -> running -> stopped` machine, the same argument checks, and the same error code and
 //! message for each invalid state (`409 invalid_state`, `404 not_found`, `400 invalid_argument`).
-//! The sandbox is fake, so `exec` only knows `echo`, `false` and `env`, as `FakeSandbox` does.
+//! The sandbox is fake, so `exec` only knows `echo`, `false` and `env`, as `FakeSandbox` does, and a
+//! shell script does nothing and ends well.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -306,6 +307,11 @@ fn fake_exec(cmd: &[String], env: Option<&BTreeMap<String, String>>) -> ExecResp
             stdout: env
                 .map(|vars| vars.iter().map(|(k, v)| format!("{k}={v}\n")).collect())
                 .unwrap_or_default(),
+            stderr: String::new(),
+        },
+        "sh" => ExecResponse {
+            exit_code: 0,
+            stdout: String::new(),
             stderr: String::new(),
         },
         other => ExecResponse {

@@ -12,6 +12,7 @@
 pub mod admission;
 pub mod claude_key;
 pub mod create;
+pub mod early;
 pub mod launch;
 pub mod login;
 pub mod no_questions;
