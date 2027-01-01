@@ -309,7 +309,7 @@ pub async fn env_value(
 ) -> Result<RunnerPlan, ApiError> {
     let rows = db
         .query(
-            "SELECT repos, pending_task, launch_thread_id, test_model, credential_check FROM workspaces \
+            "SELECT repos, pending_task, launch_thread_id, test_model, credential_check, early FROM workspaces \
              WHERE id = ? AND org_id = ? AND kind = 'cloud'",
             &[workspace_id.into(), org_id.into()],
         )
@@ -324,8 +324,11 @@ pub async fn env_value(
             .filter(|text| !text.is_empty())
             .map(str::to_owned)
     };
+    // One started ahead of its task (M7-020) gets that task's thread later: its id is known now.
     let launch_thread = text("launch_thread_id").or_else(|| {
-        text("pending_task").map(|_| super::launch::launch_ids(org_id, workspace_id).thread_id)
+        text("pending_task")
+            .or_else(|| text("early"))
+            .map(|_| super::launch::launch_ids(org_id, workspace_id).thread_id)
     });
     Ok(RunnerPlan {
         repos: text("repos").filter(|text| text != "[]"),

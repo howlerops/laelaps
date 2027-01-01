@@ -541,6 +541,13 @@ async fn run_with(
             launch::HOLD_BOUND,
             plan.launch_thread,
         )
+        .settling({
+            let (state_dir, root) = (options.state_dir.clone(), options.cwd.clone());
+            Box::new(move || {
+                let harness = Some(crate::host::HARNESS_USER.to_owned());
+                crate::launch_branch::settle(&state_dir, &root, harness)
+            })
+        })
     });
     let mut router = router::Router::new(
         router::Context {

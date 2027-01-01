@@ -846,6 +846,35 @@ pub async fn wake_for_message<'s>(
     now_ms: u64,
     request_id: &str,
 ) -> Result<MessageWake, ApiError> {
+    wake_for(
+        super::keepalive::MESSAGE,
+        db,
+        machines,
+        workspace,
+        org_id,
+        workspace_id,
+        machine_id,
+        keys,
+        now_ms,
+        request_id,
+    )
+    .await
+}
+
+/// [`wake_for_message`], for what `trigger` says: a message, or one its owner still types (M7-020).
+#[allow(clippy::too_many_arguments)]
+pub async fn wake_for<'s>(
+    trigger: &str,
+    db: &impl Db,
+    machines: &impl SandboxMachines,
+    workspace: &impl WorkspaceControl,
+    org_id: &str,
+    workspace_id: &str,
+    machine_id: &str,
+    keys: impl Into<Sources<'s>>,
+    now_ms: u64,
+    request_id: &str,
+) -> Result<MessageWake, ApiError> {
     if !valid_workspace_id(workspace_id) || machine_id != sandbox_machine_id(org_id, workspace_id) {
         return Err(ApiError::invalid_request(
             "machine is not the sandbox machine of that workspace",
@@ -886,7 +915,7 @@ pub async fn wake_for_message<'s>(
             action: "workspace.runner_wake".to_owned(),
             thread_id: None,
             request_id,
-            detail: json!({ "workspace_id": workspace_id, "trigger": "message" }),
+            detail: json!({ "workspace_id": workspace_id, "trigger": trigger }),
         },
     )
     .await?;

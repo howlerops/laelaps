@@ -237,6 +237,8 @@ pub fn capabilities(found: &[Found], max_sessions: u32) -> Capabilities {
         // `child_dispatch`: a delegated child's dispatch names its parent (crate::pulls).
         // `dispatch_again`: a dispatch sent again after a restart is refused for a thread this
         // runner has no record of (server/router.rs).
+        // `launch_branch`: a workspace started ahead of its task takes the task's work branch
+        // (crate::launch_branch).
         features: [
             "workspace_here",
             "reads_files",
@@ -244,6 +246,7 @@ pub fn capabilities(found: &[Found], max_sessions: u32) -> Capabilities {
             "child_dispatch",
             "picks",
             "dispatch_again",
+            crate::launch_branch::FEATURE,
         ]
         .map(str::to_owned)
         .to_vec(),

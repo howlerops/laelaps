@@ -567,6 +567,21 @@ export async function wakeWorkspace(id: string): Promise<void> {
   }
 }
 
+/** `POST /v1/workspaces/early` (M7-020): starts the copy of a task that is still typed, or keeps the one
+ * that waits. The create of the same body but for its name and task then gets it. */
+export async function askEarly(body: Omit<WorkspaceBody, "name">): Promise<void> {
+  await request("POST", "/v1/workspaces/early", { body });
+}
+/** `DELETE /v1/workspaces/early`: the words are gone, and so is what waited for them. */
+export async function dropEarly(): Promise<void> {
+  await request("DELETE", "/v1/workspaces/early");
+}
+/** `POST /v1/workspaces/{id}/early-wake`: wakes a sleeping copy for a message that is still typed. It
+ * answers at once. */
+export async function wakeEarly(id: string): Promise<void> {
+  await request("POST", `/v1/workspaces/${encodeURIComponent(id)}/early-wake`, { body: {} });
+}
+
 /** `DELETE /v1/workspaces/{id}`: stops the sandbox and archives the workspace. */
 export async function archiveWorkspace(id: string): Promise<void> {
   await request("DELETE", `/v1/workspaces/${encodeURIComponent(id)}`, { key: true });

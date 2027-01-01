@@ -8,6 +8,9 @@
 //! | `DELETE /v1/workspaces/{id}/runner`              | session token, admin; audited: stops it and revokes its credential |
 //! | `POST /v1/workspaces/{id}/runner/wake`           | session token, admin; audited: wakes a sleeping workspace with a new credential, keeping the runner's resume token (M0-011) |
 //! | `POST /v1/workspaces` `{name, image?, instance?, egress?, sleep_after_ms?, credentials?, repos?, github?, task?}` | session token, admin; audited: stores a cloud workspace (from GitHub repos, M4-003) and starts it, or `429` with its queue place (M4-002); with a `task`, its first task once it runs (M4-007b) |
+//! | `POST /v1/workspaces/early` (a create's body, no task) | session token, admin; audited: starts the workspace of a task its person still types, which the create then takes (M7-020, `workspaces::early`) |
+//! | `DELETE /v1/workspaces/early`                    | session token, admin: lets go of it |
+//! | `POST /v1/workspaces/{id}/early-wake`            | session token, the workspace's owner: wakes it, if asleep, for a message they still type, as the message would (M7-020) |
 //! | `GET /v1/workspaces`                             | session token, viewer: the org's cloud workspaces |
 //! | `GET /v1/workspaces/{id}`                        | session token, viewer                        |
 //! | `POST /v1/workspaces/{id}/start`                 | session token, admin: starts a queued or stopped workspace (admission first), and its pending task (M4-007b) |
@@ -75,6 +78,8 @@ pub fn workspace_routes() -> Router<AppState> {
             post(borrow_check),
         )
         .route("/v1/workspaces", post(workspaces).get(workspaces))
+        .route("/v1/workspaces/early", post(workspaces).delete(workspaces))
+        .route("/v1/workspaces/{workspace_id}/early-wake", post(early_wake))
         .route(
             "/v1/workspaces/{workspace_id}",
             get(workspace).delete(workspace),
@@ -409,10 +414,88 @@ pub(crate) fn limits(env: &AppState) -> crate::workspaces::Limits {
     )
 }
 
-/// `POST` and `GET /v1/workspaces`.
+/// What the workspace that `body` copies its sign-ins from holds: a copy of the caller's Claude login
+/// (M4-008c) and a loan of their ChatGPT session (M4-009b). Theirs to copy, and there for the task's
+/// agent (the source's Workspace DO says yes or no for each, nothing more). `None`: it copies none.
+async fn logins_for(
+    db: &D1<'_>,
+    env: &AppState,
+    caller: &crate::auth::Principal,
+    body: &Value,
+) -> Result<Option<crate::workspace_do::LoginKinds>, ApiError> {
+    let Some(source) = crate::workspaces::login::parse(body.get("login_from"))? else {
+        return Ok(None);
+    };
+    // M4-009d: refused with a Claude API key before the source is asked anything.
+    crate::workspaces::claude_key::plan_or_key(
+        true,
+        None,
+        crate::workspaces::claude_key::body_binds_key(body),
+    )?;
+    crate::workspaces::login::owned_source(db, caller, &source).await?;
+    let source = crate::workspace_do::credential::workspace_object(&caller.org_id, &source);
+    let agent = body.get("task").filter(|t| !t.is_null()).map(|task| {
+        task.get("agent")
+            .and_then(Value::as_str)
+            .unwrap_or(crate::workspaces::launch::DEFAULT_AGENT)
+    });
+    crate::workspaces::login::require_logins(
+        &crate::workspace_do::binding::WorkspaceDoBinding::new(env, &source),
+        agent,
+    )
+    .await
+    .map(Some)
+}
+
+/// How often a create looks again at an early workspace that is still starting.
+const EARLY_LOOK_MS: u64 = 300;
+/// An early start whose container is not there after so long was cut off (its page was closed in the
+/// middle of it): the create doesn't wait for it.
+const EARLY_CUT_MS: i64 = 30_000;
+
+/// The early workspace (M7-020, `workspaces::early`) that the create `checked` can have: its id and
+/// the create's answer. Waits for one that is still starting, which is never longer than starting
+/// another would take. `None`: there is none, or it came to nothing.
+async fn taken_early(
+    db: &D1<'_>,
+    env: &AppState,
+    caller: &crate::auth::Principal,
+    checked: &crate::workspaces::create::Checked,
+    request_id: &str,
+) -> Result<Option<(String, crate::workspaces::Created)>, ApiError> {
+    use crate::workspace_do::WorkspaceControl;
+    use crate::workspaces::early::{self, State};
+    let now = || i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+    let Some(id) = early::fitting(db, caller, checked, now()).await? else {
+        return Ok(None);
+    };
+    let object = crate::workspace_do::credential::workspace_object(&caller.org_id, &id);
+    let workspace = crate::workspace_do::binding::WorkspaceDoBinding::new(env, &object);
+    loop {
+        match early::ready(db, &caller.org_id, &id, now()).await? {
+            State::Ready => break,
+            State::Gone => return Ok(None),
+            State::Starting(ms)
+                if ms > EARLY_CUT_MS && !workspace.there().await.unwrap_or(false) =>
+            {
+                return Ok(None);
+            }
+            State::Starting(_) => {
+                worker::Delay::from(std::time::Duration::from_millis(EARLY_LOOK_MS)).await;
+            }
+        }
+    }
+    let taken = early::take(db, &workspace, caller, checked, &id, now(), request_id).await?;
+    Ok(taken.map(|created| (id, created)))
+}
+
+/// `POST` and `GET /v1/workspaces`, and `POST` and `DELETE /v1/workspaces/early` (M7-020): one
+/// handler, so the Worker carries the create's checks once.
 #[worker::send]
 async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
     let create = req.method() == axum::http::Method::POST;
+    let drop_early = req.method() == axum::http::Method::DELETE;
+    let early = req.uri().path().ends_with("/early");
     let result = async {
         let (headers, body) = if create {
             read_body(req).await?
@@ -422,37 +505,22 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
         let database = database(&env)?;
         let db = D1::new(&database);
         let caller = caller(&db, &headers).await?;
+        if drop_early {
+            let had = crate::workspaces::early::let_go(&db, &caller).await?;
+            sweep_early(&env).await;
+            return Ok((200, serde_json::json!({ "let_go": had })));
+        }
         if !create {
             return crate::workspaces::list(&db, &caller)
                 .await
                 .map(|v| (200, v));
         }
-        // A copy of the caller's Claude login (M4-008c) and a loan of their ChatGPT session
-        // (M4-009b): theirs to copy, and there for the task's agent (the source's Workspace DO
-        // says yes or no for each, nothing more).
-        let mut logins = None;
-        if let Some(source) = crate::workspaces::login::parse(body.get("login_from"))? {
-            // M4-009d: refused with a Claude API key before the source is asked anything.
-            crate::workspaces::claude_key::plan_or_key(
-                true,
-                None,
-                crate::workspaces::claude_key::body_binds_key(&body),
-            )?;
-            crate::workspaces::login::owned_source(&db, &caller, &source).await?;
-            let source = crate::workspace_do::credential::workspace_object(&caller.org_id, &source);
-            let agent = body.get("task").filter(|t| !t.is_null()).map(|task| {
-                task.get("agent")
-                    .and_then(Value::as_str)
-                    .unwrap_or(crate::workspaces::launch::DEFAULT_AGENT)
-            });
-            logins = Some(
-                crate::workspaces::login::require_logins(
-                    &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &source),
-                    agent,
-                )
-                .await?,
-            );
-        }
+        let body = if early {
+            crate::workspaces::early::body(&body)
+        } else {
+            body
+        };
+        let logins = logins_for(&db, &env, &caller, &body).await?;
         // APP-001: the brief of an idea that its task builds.
         let build = crate::ideas::builds::named(body.get("build"))?;
         if let Some((idea, number)) = &build {
@@ -472,22 +540,70 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
             client: client.as_ref(),
             http: &crate::github::accounts_routes::FetchAccounts,
         };
-        let created = crate::workspaces::create::create_with(
+        let sources = crate::credentials::Sources {
+            keys: keys.as_ref(),
+            github: Some(github.as_ref()),
+            access: Some(&access),
+        };
+        let now_ms = worker::Date::now().as_millis();
+        let checked =
+            crate::workspaces::create::check(&db, &caller, &body, sources, now_ms, logins).await?;
+        if !early {
+            if let Some((id, created)) =
+                taken_early(&db, &env, &caller, &checked, &request_id).await?
+            {
+                let created = launch_started(&db, &env, &caller, &id, created, &headers).await;
+                return Ok((created.status(), created.to_json()));
+            }
+            // The words went to another workspace than the one that waited for them.
+            crate::workspaces::early::let_go(&db, &caller).await?;
+        }
+        let machines = DoControl { env: &env };
+        let workspace = crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object);
+        let now_ms = worker::Date::now().as_millis();
+        if early {
+            use crate::workspaces::early::Began;
+            let began = crate::workspaces::early::begin(
+                &db,
+                &machines,
+                &workspace,
+                &caller,
+                checked,
+                limits(&env),
+                sources,
+                &workspace_id,
+                now_ms,
+                &request_id,
+            )
+            .await?;
+            // One that gave way to this stops now: a container that runs counts.
+            sweep_early(&env).await;
+            let state = match began {
+                Began::Started => "started",
+                Began::Kept(id) => {
+                    // Typed for longer than a workspace sits idle: it stays up meanwhile.
+                    let object =
+                        crate::workspace_do::credential::workspace_object(&caller.org_id, &id);
+                    let kept = crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object);
+                    let _ = kept.post_raw("touch", "{}").await;
+                    "kept"
+                }
+                Began::Not => "not",
+            };
+            return Ok((200, serde_json::json!({ "early": state })));
+        }
+        let created = crate::workspaces::create::create_checked(
             &db,
-            &DoControl { env: &env },
-            &crate::workspace_do::binding::WorkspaceDoBinding::new(&env, &object),
+            &machines,
+            &workspace,
             &caller,
-            &body,
+            &checked,
             limits(&env),
-            crate::credentials::Sources {
-                keys: keys.as_ref(),
-                github: Some(github.as_ref()),
-                access: Some(&access),
-            },
+            sources,
             &workspace_id,
-            worker::Date::now().as_millis(),
+            now_ms,
             &request_id,
-            logins,
+            None,
         )
         .await?;
         if let Some((idea, number)) = &build {
@@ -510,6 +626,68 @@ async fn workspaces(State(env): State<AppState>, req: Request) -> Response {
     }
     .await;
     respond_with(result)
+}
+
+/// Archives the workspaces started ahead of a task that never came (M7-020), as a delete does
+/// (`workspaces::early`): every minute, and when one gives way.
+pub async fn sweep_early(env: &worker::Env) {
+    let Ok(database) = env.d1("DB") else {
+        worker::console_log!("early starts: no D1 binding DB");
+        return;
+    };
+    let db = D1::new(&database);
+    let now = i64::try_from(worker::Date::now().as_millis()).unwrap_or(i64::MAX);
+    let left = match crate::workspaces::early::left(&db, now).await {
+        Ok(left) => left,
+        Err(error) => {
+            worker::console_log!("early starts: {}", error.message);
+            return;
+        }
+    };
+    for one in left {
+        let object = crate::workspace_do::credential::workspace_object(&one.org_id, &one.id);
+        let workspace = crate::workspace_do::binding::WorkspaceDoBinding::new(env, &object);
+        // One that fails is there for the next minute.
+        if let Err(error) =
+            crate::workspaces::early::archive(&db, &DoControl { env }, &workspace, &one).await
+        {
+            worker::console_log!("early start {} was not archived: {}", one.id, error.message);
+        }
+    }
+}
+
+/// `POST /v1/workspaces/{id}/early-wake` (M7-020): the workspace's owner types a message for it, so
+/// its Machine DO wakes it now, as it would for the message (the same gate: one wake a sleep), or
+/// keeps it up. Answers at once.
+#[worker::send]
+async fn early_wake(
+    State(env): State<AppState>,
+    Path(workspace_id): Path<String>,
+    req: Request,
+) -> Response {
+    let headers = req.headers().clone();
+    let result = async {
+        let database = database(&env)?;
+        let db = D1::new(&database);
+        let caller = caller(&db, &headers).await?;
+        let machine = crate::workspaces::early::may_wake(&db, &caller, &workspace_id).await?;
+        let asked = machine.is_some();
+        if let Some(machine_id) = machine {
+            crate::machines::internal::call(
+                &env,
+                crate::machines::internal::MACHINE_BINDING,
+                &machine_id,
+                worker::Method::Post,
+                &format!("/internal/machines/{machine_id}/wake"),
+                None,
+            )
+            .await
+            .map_err(|error| ApiError::internal(format!("waking early: {error}")))?;
+        }
+        Ok(serde_json::json!({ "asked": asked }))
+    }
+    .await;
+    respond(result, StatusCode::OK)
 }
 
 /// `GET`/`DELETE /v1/workspaces/{id}` and `POST /v1/workspaces/{id}/start`.
@@ -700,6 +878,10 @@ async fn terminal(
             &wanted.program,
         )
         .await?;
+        // A new sign-in: one started early holds a copy of the old one.
+        if crate::workspaces::early::new_sign_in(&wanted.program) {
+            crate::workspaces::early::let_go(&db, &caller).await?;
+        }
         crate::workspaces::terminal::record(
             &db,
             &caller,
@@ -790,7 +972,12 @@ async fn wake_for_message(
             http: &crate::github::accounts_routes::FetchAccounts,
         };
         let github = github(&env);
-        crate::workspace_do::credential::wake_for_message(
+        let trigger = match body.get("trigger").and_then(Value::as_str) {
+            Some(crate::workspace_do::keepalive::TYPING) => crate::workspace_do::keepalive::TYPING,
+            _ => crate::workspace_do::keepalive::MESSAGE,
+        };
+        crate::workspace_do::credential::wake_for(
+            trigger,
             &db,
             &DoControl { env: &env },
             &workspace,

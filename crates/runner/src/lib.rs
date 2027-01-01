@@ -7,6 +7,7 @@ pub mod embed;
 pub mod harness;
 pub mod herdr;
 pub mod host;
+pub mod launch_branch;
 pub mod login;
 pub mod omp_bridge;
 pub mod openai_borrow;
