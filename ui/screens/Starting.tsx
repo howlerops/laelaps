@@ -14,6 +14,7 @@ import { Button, isWide, Meta, PaneBody, PaneHeader, Trail, Transcript } from ".
 import { type AgentId, agentLabel, agentSignins, ApiError, createWorkspace, DEFAULT_AGENT, type SigninKind, startedNote, type WorkspaceBody } from "../hub";
 import { go, LAST_LOGIN_KEY, page, refresh, refreshCloud, workspaceNote } from "../store";
 import { buildError, draft, formOf, keepLastTask, type Launching, launchError, launching, nameFrom, resetForm } from "./draft";
+import { startedEarly } from "./early";
 import { KIND_NAME, SigninButton, SigninNotes, useSignins } from "./signins";
 import { makesIn, pickRepo, readReach, repos } from "./TaskBox";
 import { GettingReady } from "./Session";
@@ -85,6 +86,7 @@ export async function launch(
     if (body.task && files.length > 0) body.task.files = draft.files.ready();
     on("copy");
     const result = await createWorkspace(body);
+    startedEarly();
     if (body.login_from) void Storage.setItem(LAST_LOGIN_KEY, body.login_from).catch(() => {});
     const id = result.workspace?.workspace_id;
     if (!id) return back(startedNote(result));

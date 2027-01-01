@@ -43,10 +43,12 @@ mod entry {
         }
     }
 
-    /// Every minute: ends the files that stopped arriving (IDEA-017), and asks the reader for the
-    /// recordings that are due (TALK-003).
+    /// Every minute: archives the workspaces started ahead of a task that never came (M7-020), ends the
+    /// files that stopped arriving (IDEA-017), and asks the reader for the recordings that are due
+    /// (TALK-003).
     #[event(scheduled)]
     pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+        hub::workspace_do::routes::sweep_early(&env).await;
         hub::ideas::readings_net::clock(&env).await;
     }
 }

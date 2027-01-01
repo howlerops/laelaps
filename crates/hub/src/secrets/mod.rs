@@ -422,6 +422,7 @@ async fn put(
     )
     .await
     .map_err(db_error)?;
+    crate::workspaces::early::credential_changed(db, &caller.org_id).await?;
     audit::record(
         db,
         &Event::by(

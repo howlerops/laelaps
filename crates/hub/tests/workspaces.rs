@@ -980,3 +980,371 @@ fn the_org_owner_may_delete_another_persons_workspace_and_the_log_says_whose() {
     let detail: Value = serde_json::from_str(&text(&rows[0], "detail_json").unwrap()).unwrap();
     assert_eq!(detail["owner_user_id"], "u_bob");
 }
+
+// ---- started while the task is typed (M7-020) ----------------------------------------------------
+
+use hub::workspaces::early::{self, Began, State};
+
+const AT: i64 = NOW as i64;
+
+impl World {
+    /// Asks for a workspace ahead of the task, as `POST /v1/workspaces/early` does.
+    fn early(
+        &self,
+        caller: &Principal,
+        ws: &Workspace,
+        id: &str,
+        body: Value,
+        now_ms: i64,
+    ) -> Result<Began, ApiError> {
+        let sources = hub::credentials::Sources::from(None);
+        let checked = block_on(hub::workspaces::create::check(
+            &self.db,
+            caller,
+            &early::body(&body),
+            sources,
+            NOW,
+            None,
+        ))?;
+        block_on(early::begin(
+            &self.db,
+            &self.machines,
+            ws,
+            caller,
+            checked,
+            self.limits,
+            hub::credentials::Sources::from(None),
+            id,
+            now_ms as u64,
+            "r",
+        ))
+    }
+
+    /// The runner of `id` says hello with `features`.
+    fn hello(&self, id: &str, features: Value) {
+        block_on(hub::machines::admin::record_capabilities(
+            &self.db,
+            &sandbox_machine_id("org_acme", id),
+            &json!({ "features": features }),
+        ))
+        .unwrap();
+    }
+
+    fn checked(&self, caller: &Principal, body: Value) -> hub::workspaces::create::Checked {
+        block_on(hub::workspaces::create::check(
+            &self.db,
+            caller,
+            &body,
+            hub::credentials::Sources::from(None),
+            NOW,
+            None,
+        ))
+        .expect("the body is fine")
+    }
+
+    /// The early workspace the create `body` would be given, if its runner is there.
+    fn fitting(&self, caller: &Principal, body: Value) -> Option<String> {
+        let checked = self.checked(caller, body);
+        block_on(early::fitting(&self.db, caller, &checked, AT)).unwrap()
+    }
+
+    fn take(&self, ws: &Workspace, id: &str, body: Value) -> Result<Option<Created>, ApiError> {
+        let checked = self.checked(&owner(), body);
+        block_on(early::take(&self.db, ws, &owner(), &checked, id, AT, "r"))
+    }
+
+    fn early_of(&self, id: &str) -> Option<String> {
+        text(&self.row(id), "early")
+    }
+
+    fn sweep(&self, ws: &Workspace, now_ms: i64) -> Vec<String> {
+        let left = block_on(early::left(&self.db, now_ms)).unwrap();
+        for one in &left {
+            let _ = block_on(early::archive(&self.db, &self.machines, ws, one));
+        }
+        left.into_iter().map(|one| one.id).collect()
+    }
+}
+
+fn on_repo(name: &str, repo: &str) -> Value {
+    json!({ "name": name, "repos": [{ "repo": repo }] })
+}
+
+#[test]
+fn a_workspace_started_while_typing_is_shown_nowhere_and_has_no_task() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    let began = w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT);
+    assert_eq!(began.unwrap(), Began::Started);
+    assert_eq!(ws.inner.starts(), 1);
+    let row = w.row("ws_e");
+    assert_eq!(text(&row, "early").as_deref(), Some("wanted"));
+    assert_eq!(text(&row, "pending_task"), None);
+    assert_eq!(text(&row, "run_state").as_deref(), Some("running"));
+    let count = |sql: &str| block_on(w.db.query(sql, &[])).unwrap().len();
+    assert_eq!(count("SELECT thread_id FROM thread_hosts"), 0);
+    let listed = block_on(hub::workspaces::list(&w.db, &owner())).unwrap();
+    assert_eq!(listed["workspaces"], json!([]), "{listed}");
+    assert_eq!(count("SELECT id FROM machines"), 1);
+    let machines = block_on(hub::machines::admin::list_machines(&w.db, &owner())).unwrap();
+    assert_eq!(machines["machines"], json!([]), "{machines}");
+}
+
+#[test]
+fn a_person_has_one_at_a_time_and_another_choice_replaces_it() {
+    let w = world(Limits::default());
+    let (one, two, bobs) = (workspace(), workspace(), workspace());
+    let ann = owner();
+    w.early(&ann, &one, "ws_1", on_repo("x", "acme/api"), AT)
+        .unwrap();
+    // The same again keeps it.
+    let again = w.early(&ann, &two, "ws_2", on_repo("y", "Acme/API"), AT + 60_000);
+    assert_eq!(again.unwrap(), Began::Kept("ws_1".to_owned()));
+    assert_eq!(w.row("ws_1")["early_at"], json!(AT + 60_000));
+    assert_eq!(two.inner.starts(), 0);
+    // Another person's is their own.
+    let bob = principal("u_bob", Role::Admin);
+    let other = w.early(&bob, &bobs, "ws_b", on_repo("x", "acme/api"), AT);
+    assert_eq!(other.unwrap(), Began::Started);
+    // Another repo starts another, and the first is let go.
+    let other = w.early(&ann, &two, "ws_2", on_repo("x", "acme/web"), AT + 60_000);
+    assert_eq!(other.unwrap(), Began::Started);
+    assert_eq!(w.early_of("ws_1").as_deref(), Some("going"));
+    assert_eq!(w.early_of("ws_b").as_deref(), Some("wanted"));
+}
+
+#[test]
+fn the_database_holds_one_early_workspace_a_person() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.early(&owner(), &ws, "ws_1", on_repo("x", "acme/api"), AT)
+        .unwrap();
+    let second = block_on(w.db.execute(
+        "INSERT INTO workspaces (id, org_id, name, kind, owner_user_id, early) \
+         VALUES ('ws_2', 'org_acme', 'two', 'cloud', 'u_ann', 'wanted')",
+        &[],
+    ));
+    assert!(second.is_err());
+}
+
+#[test]
+fn typing_starts_only_so_many() {
+    let w = world(Limits::default());
+    for n in 0..early::BURST {
+        let ws = workspace();
+        let repo = format!("acme/r{n}");
+        let began = w
+            .early(&owner(), &ws, &format!("ws_{n}"), on_repo("x", &repo), AT)
+            .unwrap();
+        assert_eq!(began, Began::Started, "{n}");
+    }
+    let ws = workspace();
+    let more = w.early(&owner(), &ws, "ws_more", on_repo("x", "acme/more"), AT);
+    assert_eq!(more.unwrap(), Began::Not);
+    assert_eq!(ws.inner.starts(), 0);
+    let later = AT + early::BURST_MS + 1;
+    let more = w.early(&owner(), &ws, "ws_more", on_repo("x", "acme/more"), later);
+    assert_eq!(more.unwrap(), Began::Started);
+}
+
+#[test]
+fn a_full_copy_never_starts_early_and_nobody_without_the_right_starts_one() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.create(&ws, "ws_a", json!({ "name": "api" })).unwrap();
+    let copy = workspace();
+    let refused = w.early(
+        &owner(),
+        &copy,
+        "ws_e",
+        json!({ "name": "x", "fork_from": "ws_a" }),
+        AT,
+    );
+    assert_eq!(refused.unwrap_err().status, 400);
+    let refused = w.early(
+        &principal("u_bob", Role::Member),
+        &copy,
+        "ws_e",
+        on_repo("x", "acme/api"),
+        AT,
+    );
+    assert_eq!(refused.unwrap_err().status, 403);
+    assert_eq!(copy.inner.starts(), 0);
+}
+
+#[test]
+fn nothing_waits_in_the_queue_for_words_and_a_failed_start_is_let_go() {
+    let w = world(one_standard_2());
+    let (full, ws) = (workspace(), workspace());
+    w.create(&full, "ws_a", json!({ "name": "api" })).unwrap();
+    let began = w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT);
+    assert_eq!(began.unwrap(), Began::Not);
+    assert_eq!(
+        text(&w.row("ws_e"), "run_state").as_deref(),
+        Some("stopped")
+    );
+    assert_eq!(w.sweep(&ws, AT), ["ws_e"]);
+
+    let w = world(Limits::default());
+    let broken = Workspace {
+        fail_start: true,
+        ..workspace()
+    };
+    assert!(
+        w.early(&owner(), &broken, "ws_e", on_repo("x", "acme/api"), AT)
+            .is_err()
+    );
+    assert_eq!(w.early_of("ws_e").as_deref(), Some("going"));
+    assert_eq!(w.sweep(&broken, AT), ["ws_e"]);
+    assert_eq!(text(&w.row("ws_e"), "status").as_deref(), Some("archived"));
+}
+
+#[test]
+fn the_create_takes_the_one_that_fits_with_the_tasks_name_and_branch() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
+        .unwrap();
+    let sent = on_repo("Fix login", "acme/api");
+    assert_eq!(w.fitting(&owner(), sent.clone()).as_deref(), Some("ws_e"));
+    let created = w.take(&ws, "ws_e", sent).unwrap().expect("taken");
+    assert_eq!(created.status(), 201);
+    let out = created.to_json();
+    assert_eq!(out["workspace"]["workspace_id"], "ws_e");
+    assert_eq!(out["workspace"]["name"], "Fix login");
+    assert_eq!(
+        out["runner"]["machine_id"],
+        sandbox_machine_id("org_acme", "ws_e")
+    );
+    // The runner is told the branch the row has from now on.
+    let repos: Value = serde_json::from_str(&text(&w.row("ws_e"), "repos").unwrap()).unwrap();
+    let branch = repos[0]["work_branch"].as_str().unwrap();
+    assert!(branch.starts_with("sm/fix-login"), "{branch}");
+    let told = ws.inner.execs();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0][2], early::BRANCH_SCRIPT);
+    assert_eq!(told[0].last().unwrap(), branch);
+    // It is a workspace like any other now: shown, started once, and not the sweep's.
+    let listed = block_on(hub::workspaces::list(&w.db, &owner())).unwrap();
+    assert_eq!(listed["workspaces"][0]["workspace_id"], "ws_e");
+    assert_eq!(ws.inner.starts(), 1);
+    assert!(w.sweep(&ws, AT + 2 * early::KEEP_MS).is_empty());
+    let again = w.take(&ws, "ws_e", on_repo("Another", "acme/api")).unwrap();
+    assert!(again.is_none(), "two sends never share one");
+}
+
+#[test]
+fn a_create_that_asks_for_anything_else_does_not_get_it() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
+        .unwrap();
+    let same = on_repo("Fix login", "acme/api");
+    let with = |key: &str, value: Value| {
+        let mut body = same.clone();
+        body[key] = value;
+        body
+    };
+    for body in [
+        on_repo("Fix login", "acme/web"),
+        with("repos", json!([{ "repo": "acme/api", "branch": "next" }])),
+        with("instance", json!("standard-4")),
+        with("egress", json!(["example.com"])),
+        with("credential_check", json!(false)),
+        with("sleep_after_ms", json!(60_000)),
+    ] {
+        assert_eq!(w.fitting(&owner(), body.clone()), None, "{body}");
+    }
+    let bob = principal("u_bob", Role::Admin);
+    assert_eq!(w.fitting(&bob, same.clone()), None, "another person's");
+    assert!(w.fitting(&owner(), same).is_some());
+}
+
+#[test]
+fn a_create_waits_for_the_runner_and_never_for_one_that_cannot_take_a_branch() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
+        .unwrap();
+    let began = block_on(w.db.query(
+        "SELECT CAST(strftime('%s', created_at) AS INTEGER) * 1000 AS at FROM workspaces \
+         WHERE id = 'ws_e'",
+        &[],
+    ))
+    .unwrap()[0]["at"]
+        .as_i64()
+        .unwrap();
+    let state =
+        |after: i64| block_on(early::ready(&w.db, "org_acme", "ws_e", began + after)).unwrap();
+    assert_eq!(state(2_000), State::Starting(2_000));
+    assert_eq!(state(early::READY_LIMIT_MS), State::Gone);
+    w.hello("ws_e", json!(["cancel"]));
+    assert_eq!(state(2_000), State::Gone, "a runner of an older image");
+    w.hello("ws_e", json!(["cancel", early::FEATURE]));
+    assert_eq!(state(2_000), State::Ready);
+    block_on(early::let_go(&w.db, &owner())).unwrap();
+    assert_eq!(state(2_000), State::Gone);
+}
+
+#[test]
+fn one_whose_container_went_is_not_taken() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
+        .unwrap();
+    ws.inner.sleep();
+    let taken = w.take(&ws, "ws_e", on_repo("Fix login", "acme/api"));
+    assert!(taken.unwrap().is_none());
+    assert_eq!(w.early_of("ws_e").as_deref(), Some("wanted"));
+}
+
+#[test]
+fn one_nobody_takes_is_archived_with_all_it_holds() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
+        .unwrap();
+    let kept = workspace();
+    w.create(&kept, "ws_a", json!({ "name": "api" })).unwrap();
+    assert!(w.sweep(&ws, AT + early::KEEP_MS - 1).is_empty(), "too soon");
+    // A failure leaves it for the next minute.
+    ws.inner.fail_next_forget();
+    assert_eq!(w.sweep(&ws, AT + early::KEEP_MS), ["ws_e"]);
+    assert_ne!(text(&w.row("ws_e"), "status").as_deref(), Some("archived"));
+    assert_eq!(w.sweep(&ws, AT + early::KEEP_MS), ["ws_e"]);
+    let row = w.row("ws_e");
+    assert_eq!(text(&row, "status").as_deref(), Some("archived"));
+    assert_eq!(text(&row, "run_state").as_deref(), Some("stopped"));
+    assert_eq!(ws.inner.forgets().len(), 1);
+    assert!(w.sweep(&ws, AT + early::KEEP_MS).is_empty(), "once");
+    // Nobody else's goes with it.
+    assert_eq!(text(&w.row("ws_a"), "status").as_deref(), Some("active"));
+    assert!(kept.inner.forgets().is_empty());
+}
+
+#[test]
+fn a_new_key_for_the_org_lets_go_of_those_started_with_the_old_one() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.early(&owner(), &ws, "ws_e", on_repo("x", "acme/api"), AT)
+        .unwrap();
+    block_on(early::credential_changed(&w.db, "org_other")).unwrap();
+    assert_eq!(w.early_of("ws_e").as_deref(), Some("wanted"));
+    block_on(early::credential_changed(&w.db, "org_acme")).unwrap();
+    assert_eq!(w.early_of("ws_e").as_deref(), Some("going"));
+}
+
+#[test]
+fn only_its_owner_wakes_a_workspace_by_typing() {
+    let w = world(Limits::default());
+    let ws = workspace();
+    w.create(&ws, "ws_a", json!({ "name": "api" })).unwrap();
+    let machine = sandbox_machine_id("org_acme", "ws_a");
+    let may = |who: &Principal| block_on(early::may_wake(&w.db, who, "ws_a"));
+    assert_eq!(may(&owner()).unwrap(), Some(machine));
+    let refused = may(&principal("u_bob", Role::Admin)).unwrap_err();
+    assert_eq!(refused.status, 403);
+    // One that was stopped by hand stays stopped, as it does for a message.
+    block_on(w.db.execute("UPDATE workspaces SET run_state = 'stopped'", &[])).unwrap();
+    assert_eq!(may(&owner()).unwrap(), None);
+}
