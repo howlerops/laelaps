@@ -256,8 +256,7 @@ fn app_json(app: &App, all: &[Release], now_ms: i64) -> Value {
     };
     let new_until = new_until(all);
     let late = |now: &Release| now_ms - now.at_ms.max(new_until) > LATE_MS;
-    let brief =
-        |one: &Release| json!({ "version": one.version, "at_ms": one.at_ms, "closed": one.closed });
+    let brief = |one: &Release| json!({ "version": one.version, "at_ms": one.at_ms });
     json!({
         "id": app.id,
         "title": app.title,
@@ -1074,9 +1073,11 @@ pub async fn undo<H: Host>(
              Put it live again from the task that built it",
         ));
     }
+    // It changes the files, and not who gets in: that is Cloudflare's rule for the address, as it is now.
     let new = Release {
         kind: "undo".to_owned(),
         at_ms: now_ms,
+        closed: back.sign_in.is_some() || done(&all).next().is_some_and(|now| now.closed),
         ..back.clone()
     };
     let mut one = begin(db, caller, &app, &all, new).await?;

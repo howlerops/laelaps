@@ -40,7 +40,7 @@ export function LiveApp(props: { newest: AppView; live: Live | null; onChange: (
     const live = q.live;
     if (q.step === "undo") {
       if (live?.state === "off") return { ask: `Put it back on the internet? ${live.closed ? LISTED : "Anyone with the address can open it."}`, yes: "Put it back" };
-      return { ask: `Put back what was live before, from ${ago(live?.undo?.at_ms ?? 0)}? It takes a moment. What people saved in the app stays as it is now: Undo can't change that.${live?.server && live.undo?.closed === false ? " Its address opens for everyone again, as it did then." : ""}`, yes: "Undo" };
+      return { ask: `Put back what was live before, from ${ago(live?.undo?.at_ms ?? 0)}? It takes a moment. What people saved in the app stays as it is now: Undo can't change that.`, yes: "Undo" };
     }
     if (q.step === "no") return q.mine ? { ask: "Take it back? Nothing goes on the internet.", yes: "Take it back" } : { ask: `Say no to it? Nothing goes on the internet, and ${live?.asked?.by.name ?? "whoever asked"} can ask again.`, yes: "Say no" };
     if (q.step === "off") return { ask: "Take it off the internet? Its address stops working for everyone. You can put it back.", yes: "Take it off" };

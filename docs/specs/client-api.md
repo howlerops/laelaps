@@ -1876,7 +1876,7 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   address, which the front alone calls. `/api/` is as in a preview, except that the page is at the root of its
   address with an origin of its own, and calls from another site are refused. `App` has one store for good: updates, Undo and Take
   it off leave what is in it. Once an app has had a server, each version is behind the sign-in, also one of
-  files alone; only Undo to a version from before opens it again. `409 open_to_all` when Cloudflare has a rule that
+  files alone, and Undo to one from before changes the files and not who gets in. `409 open_to_all` when Cloudflare has a rule that
   lets everybody into that app, and `409 sign_in_changed` for an Undo to a version that takes a sign-in which is no more.
   A service worker is refused, since it would outlive its version. The network is taken from its code by a module that runs before it, which is weaker than the
   preview's (docs/ops/hub.md, "Apps"). Who is on the list is set in Cloudflare alone.
@@ -1899,7 +1899,7 @@ Worker (`crates/desk-worker`), forwarded by the hub.
   for it, and with a server only for the very one its front takes. `failed` says in words why the last try
   did not get there; what was live before still is. One change at a time: `409 busy`.
 - **Undo** puts back the version that was live before, as Cloudflare kept it: nothing is built again. `undo` is
-  that version, `{version, at_ms, closed}`, or `null`. Undoing an undo goes forth again; undoing `off` puts the same
+  that version, `{version, at_ms}`, or `null`. Undoing an undo goes forth again; undoing `off` puts the same
   version back. It changes the app's files, and with a server its code: what people saved in the app stays as it is.
 - Without the two secrets of the apps' account (docs/ops/hub.md, "Apps") nothing of this is offered, and the
   routes answer `409 no_apps_account`.

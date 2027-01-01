@@ -78,11 +78,8 @@ test("an app with a server goes live for the people who sign in, and says so", a
   const next = await start({ apps: [{ ...view(1), server: true }, served], live: closed({ version: 2 }) });
   await tell(next.app, "live-app-ship");
   await next.app.waitFor("text:Replace what is live with version 1? The address and what people saved stay the same, and Undo puts the old one back.");
-  // A later version of files alone stays behind the sign-in. Undo to a time before that opens it again, and says so.
-  const files = await start({ apps: [view(2), view(1)], live: closed({ version: 2, view_id: "apv_1", undo: { version: 1, at_ms: Date.now(), closed: false } }) });
-  await tell(files.app, "live-app-undo");
-  expect(files.app.texts().some((t) => t.endsWith("Its address opens for everyone again, as it did then."))).toBe(true);
-  await files.app.press("id:live-app-no");
+  // A later version of files alone stays behind the sign-in.
+  const files = await start({ apps: [view(2), view(1)], live: closed({ version: 2, view_id: "apv_1", undo: { version: 1, at_ms: Date.now() } }) });
   await tell(files.app, "live-app-ship");
   files.hub.next = { status: 409, body: { error: "open_to_all", message: "take that rule away first" } };
   await files.app.press("id:live-app-yes");

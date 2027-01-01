@@ -899,7 +899,7 @@ fn an_app_of_files_alone_says_who_can_open_it() {
 }
 
 #[test]
-fn a_live_app_that_gets_a_server_shuts_and_opens_again_with_undo() {
+fn a_live_app_that_gets_a_server_shuts_and_stays_shut_with_undo() {
     let mut w = World::new();
     let one = w.show("ann/bars:dist", "Bars", "one");
     w.ship(&one, None, T0).expect("ship");
@@ -936,13 +936,21 @@ fn a_live_app_that_gets_a_server_shuts_and_opens_again_with_undo() {
         (&live["state"], &live["closed"], &live["asked"]),
         (&json!("live"), &json!(true), &Value::Null)
     );
-    assert_eq!(live["undo"]["closed"], true);
     // The next one takes one person again.
     let three = w.serve("<p>three", "three");
     let live = w.ship_closed(&three, Some(3), T0 + 3).expect("update");
     assert_eq!(live["version"], 4);
-    w.undo(&live, 3, T0 + 4).expect("undo");
+    let live = w.undo(&live, 3, T0 + 4).expect("undo");
     assert_eq!(says(&w), "two");
+    // Files from before it had a server come back behind the sign-in too: nothing was opened meanwhile.
+    let sql = "DELETE FROM live_releases WHERE number IN (2, 3, 5)";
+    block_on(w.db.execute(sql, &[])).expect("as if they never were");
+    assert_eq!(live["closed"], true);
+    let live = w.undo(&live, 1, T0 + 5).expect("undo");
+    assert_eq!(
+        (&live["version"], &live["closed"]),
+        (&json!(1), &json!(true))
+    );
 }
 
 #[test]

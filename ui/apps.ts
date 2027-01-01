@@ -25,7 +25,7 @@ export type LiveApp = {
   late: boolean;
   /** `checking`, and the address had nothing on it until now: it takes two minutes to open for everyone. */
   new_address?: boolean;
-  undo: { version: number; at_ms: number; closed?: boolean } | null;
+  undo: { version: number; at_ms: number } | null;
   /** Why the last try didn't get there. */
   failed: string | null;
   /** Its address asks for a sign-in, so only the people on that list get in. Always so with `server`:
