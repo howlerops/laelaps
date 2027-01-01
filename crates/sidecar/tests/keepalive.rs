@@ -92,3 +92,47 @@ fn other_frames_and_events_change_nothing() {
     }
     assert!(!work.busy(NOW));
 }
+
+/// Jan 1 live run: two approvals answered on the page (the hub emits their `InterruptResolved`
+/// itself) kept the workspace awake ten minutes more. The run that goes on after the answer, or
+/// the thread's run ending, settles them.
+#[test]
+fn an_approval_answered_by_the_hub_stops_holding_when_the_run_goes_on_or_ends() {
+    let mut work = WorkTracker::new();
+    work.observe(&event("th_1", json!({ "type": "RunStarted" })), NOW);
+    work.observe(&interrupt("int_1", "2099-01-01T00:00:00Z"), NOW);
+    let paused = event(
+        "th_1",
+        json!({ "type": "RunFinished", "outcome": { "type": "interrupt" } }),
+    );
+    work.observe(&paused, NOW);
+    assert!(work.busy(NOW + 1_000), "waits for the answer");
+    // Answered on the page: the hub resolves it, and the run goes on.
+    work.observe(
+        &event(
+            "th_1",
+            json!({ "type": "RunStarted", "reason": "resume", "parent_run_id": "run_1" }),
+        ),
+        NOW + 2_000,
+    );
+    work.observe(
+        &event(
+            "th_1",
+            json!({ "type": "RunFinished", "outcome": { "type": "success" } }),
+        ),
+        NOW + 3_000,
+    );
+    assert!(!work.busy(NOW + 3_000), "idle once the run is over");
+    // Another thread's approval is its own.
+    work.observe(
+        &event(
+            "th_2",
+            json!({ "type": "Interrupt", "interrupt_id": "int_2", "kind": "approval",
+                    "title": "Run it?", "expires_at": "2099-01-01T00:00:00Z" }),
+        ),
+        NOW,
+    );
+    work.observe(&event("th_1", json!({ "type": "RunStarted" })), NOW);
+    work.observe(&event("th_1", json!({ "type": "RunError" })), NOW);
+    assert!(work.busy(NOW + 1_000), "th_2 still waits");
+}

@@ -188,7 +188,8 @@ pub const APPROVAL_HOLD_MS: u64 = 10 * 60 * 1000;
 #[derive(Debug, Default)]
 pub struct WorkTracker {
     runs: std::collections::HashSet<String>,
-    interrupts: std::collections::HashMap<String, u64>,
+    /// Open approvals by id: their thread, and until when they hold.
+    interrupts: std::collections::HashMap<String, (String, u64)>,
 }
 
 impl WorkTracker {
@@ -214,12 +215,33 @@ impl WorkTracker {
                 .and_then(|e| e.get(name))
                 .and_then(serde_json::Value::as_str)
         };
+        // Jan 1 (live run): the hub answers an approval and emits `InterruptResolved` itself, so it
+        // never came up from here, and each answered approval kept the workspace awake for its
+        // whole hold (it slept about 19 minutes after the last turn, not 10). A run of the thread
+        // that starts (the one that goes on after the answer) or ends other than on a question
+        // settles the thread's approvals.
+        let settle = |interrupts: &mut std::collections::HashMap<String, (String, u64)>| {
+            interrupts.retain(|_, (of, _)| of != thread);
+        };
         match field("type") {
             Some("RunStarted") => {
                 self.runs.insert(thread.to_owned());
+                settle(&mut self.interrupts);
             }
-            Some("RunFinished" | "RunError") => {
+            Some("RunFinished") => {
                 self.runs.remove(thread);
+                let paused = event
+                    .and_then(|e| e.get("outcome"))
+                    .and_then(|o| o.get("type"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("interrupt");
+                if !paused {
+                    settle(&mut self.interrupts);
+                }
+            }
+            Some("RunError") => {
+                self.runs.remove(thread);
+                settle(&mut self.interrupts);
             }
             Some("Interrupt") => {
                 if let Some(id) = field("interrupt_id") {
@@ -227,7 +249,8 @@ impl WorkTracker {
                     let until = field("expires_at")
                         .and_then(protocol::turn_event::parse_timestamp)
                         .map_or(cap, |at| at.min(cap));
-                    self.interrupts.insert(id.to_owned(), until);
+                    self.interrupts
+                        .insert(id.to_owned(), (thread.to_owned(), until));
                 }
             }
             Some("InterruptResolved") => {
@@ -242,7 +265,7 @@ impl WorkTracker {
     /// Whether a run is open or an approval is pending at `now_ms`. Expired approvals are
     /// dropped.
     pub fn busy(&mut self, now_ms: u64) -> bool {
-        self.interrupts.retain(|_, until| *until > now_ms);
+        self.interrupts.retain(|_, (_, until)| *until > now_ms);
         !self.runs.is_empty() || !self.interrupts.is_empty()
     }
 }
