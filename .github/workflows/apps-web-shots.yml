@@ -1,0 +1,49 @@
+name: apps-web-shots
+# Throwaway: the same pictures of the web page built with nsh 0.9 and 0.12, and how big each page is.
+on:
+  push:
+    branches: [claude/apps-web-shots]
+permissions:
+  contents: write
+concurrency:
+  group: apps-web-shots
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        nsh: [v0.9.0, v0.12.0]
+    env:
+      NSH_VERSION: ${{ matrix.nsh }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - name: Pictures
+        working-directory: ui
+        continue-on-error: true
+        run: |
+          B=$(command -v google-chrome)
+          mkdir -p shots out
+          nsh test trial/shots.test.tsx --target web --browser "$B" 2>&1 | tail -40 | tee out/wide.log
+          mkdir -p out/wide && mv shots/*.png out/wide/
+          sed -i 's/= false ?/= true ?/' trial/shots.test.tsx
+          nsh test trial/shots.test.tsx --target web --browser "$B" 2>&1 | tail -40 | tee out/phone.log
+          mkdir -p out/phone && mv shots/*.png out/phone/
+      - name: The page's size
+        working-directory: ui
+        run: |
+          nsh package App.tsx --target web -o pkg 2>&1 | tail -5
+          find pkg -type f -printf '%s %p\n' | sort -rn | head -30 | tee out/size.txt
+      - name: Push them
+        if: always()
+        working-directory: ui/out
+        run: |
+          git init -q -b s . && git add -A
+          git -c user.name=trial -c user.email=trial@laelaps.invalid commit -qm pictures
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" s:claude/apps-shots-web-${{ matrix.nsh }}
