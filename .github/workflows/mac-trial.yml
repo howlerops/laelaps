@@ -1,0 +1,82 @@
+name: mac-trial
+# Throwaway: the whole Mac app against a hub on the same Mac.
+on:
+  push:
+    branches: [claude/mac-trial]
+permissions:
+  contents: write
+concurrency:
+  group: mac-trial
+  cancel-in-progress: true
+jobs:
+  trial:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      NSH_VERSION: v0.12.0
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with: { tool: worker-build@0.8.7 }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install -g wrangler@4.154.0
+      - name: nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/shim"; printf '#!/usr/bin/perl\nuse POSIX; POSIX::setsid(); exec @ARGV or die;\n' > "$HOME/shim/setsid"; chmod +x "$HOME/shim/setsid"
+          command -v sha256sum || { printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' > "$HOME/shim/sha256sum"; chmod +x "$HOME/shim/sha256sum"; }
+          echo "$HOME/shim" >> "$GITHUB_PATH"
+      - uses: actions/cache/restore@v4
+        id: builds
+        with:
+          path: ~/.nsh/builds
+          key: nsh-builds-macOS-v0.12.0-${{ hashFiles('ui/nsh.lock', 'ui/ext/**', 'crates/mod-sandbox/**') }}
+          restore-keys: nsh-builds-macOS-v0.12.0-
+      - name: The app
+        run: bash scripts/mac-app.sh
+      - uses: actions/cache/save@v4
+        if: steps.builds.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          path: ~/.nsh/builds
+          key: ${{ steps.builds.outputs.cache-primary-key }}
+      - name: The trial
+        timeout-minutes: 35
+        run: |
+          set +e
+          mkdir -p shots
+          export SM_PORT=8787 BOOTSTRAP_OWNER_TOKEN=$(openssl rand -hex 24) ATTACHMENT_SIGNING_KEY=$(openssl rand -hex 32) SIGNIN_EMAIL=ui-owner@example.com CARGO_BUILD_JOBS=4
+          export SM_BASE_URL=http://127.0.0.1:8787
+          bash ui/e2e/hub.sh > shots/hub.log 2>&1 &
+          for _ in $(seq 1200); do curl -fsS $SM_BASE_URL/healthz >/dev/null 2>&1 && break; sleep 1; done
+          curl -sS $SM_BASE_URL/healthz || { tail -40 shots/hub.log; exit 1; }
+          S=$(node ui/trial/session.mjs); T=$(node -p 'JSON.parse(process.argv[1]).token' "$S")
+          APP=ui/.nsh/out/Laelaps.app
+          SM_HUB=$SM_BASE_URL LAELAPS_TRIAL_SESSION="$S" $APP/Contents/MacOS/Laelaps > shots/app.log 2>&1 &
+          P=$!
+          L="$HOME/Library/Application Support"
+          for mark in settings on hidden shown; do
+            for _ in $(seq 120); do F=$(find "$L" -name trial.log -path '*laelaps*' | head -1); [ -n "$F" ] && grep -q "MARK $mark" "$F" && break; sleep 1; done
+            perl -e 'alarm 20; exec @ARGV' screencapture -x shots/$mark.png
+          done
+          cp "$F" shots/trial.log; cat "$F"
+          echo "== the hub's list"; curl -sS -H "authorization: Bearer $T" $SM_BASE_URL/v1/machines | tee shots/machines.json; echo
+          echo "== running"; pgrep -fl 'assets/mac/laelaps' | tee shots/running.txt
+          ls -la ~/Laelaps
+          kill -9 $P; sleep 8
+          echo "== after the app was killed"; pgrep -fl 'assets/mac/laelaps' && echo STILL RUNNING || echo gone
+          sleep 20; curl -sS -H "authorization: Bearer $T" $SM_BASE_URL/v1/machines; echo
+          tail -30 shots/app.log
+          security find-generic-password -s dev.howlerops.laelaps 2>&1 | grep -v 'password:' | head -20
+          exit 0
+      - name: Push them
+        if: always()
+        run: |
+          cd shots && git init -q -b s . && git add -A
+          git -c user.name=trial -c user.email=trial@laelaps.invalid commit -qm pictures
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" s:claude/apps-shots-mac-trial

@@ -330,3 +330,5 @@ mount(() => (
 
 // Used by the tests' sign-out path.
 export { clearSession };
+import { drive } from "./trial/drive";
+void drive();

@@ -33,6 +33,7 @@
     "process": {
       "env": [
         "SM_HUB",
+        "LAELAPS_TRIAL_SESSION",
         "SM_UI_FIXTURES",
         "LAELAPS_UI_SAFE",
         "LAELAPS_UI_CONFIG_DIR",
@@ -48,6 +49,7 @@
     },
     "homeDir": true,
     "fs": {
+      "write": ["${dataDir}"],
       "read": [
         "${homeDir}/.config/laelaps/ui",
         "${homeDir}/.config/sprite-machine/ui"
