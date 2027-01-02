@@ -1,0 +1,13 @@
+trial/record/App.tsx(6,26): error TS2307: Cannot find module 'laelaps-device' or its corresponding type declarations.
+warn type errors above (exit status: 2); building anyway: `nsh check` fails on them
+✓ Built App.tsx (573.6 KB js, 991.7 KB bytecode, 260ms)
+✓ Wrote the source map to .nsh/out/Laelaps-android.map (2.3 MB)
+→ tree-shaking of Android packages (`nsh package --target android`) is not installed for this nsh: adding it (`nsh component add android-link-kit`)
+Downloading `android-link-kit` (v0.12.0)…
+✓ Installed `android-link-kit` (676ms)
+→ linker of the Linux runner (`nsh package --target linux`) is not installed for this nsh: adding it (`nsh component add linux-linker`)
+✓ Installed `linux-linker` (478ms)
+✓ Linked the library without 14 parts (450ms)
+warn signing with the debug key: pass --keystore for store releases
+Packaging .nsh/out/Laelaps.apk…
+✓ Packaged .nsh/out/Laelaps.apk (arm64-v8a, armeabi-v7a) (2.8s)
