@@ -22,6 +22,7 @@
     "picker": true,
     "clipboard": true,
     "audio": true,
+    "windows": true,
     "network": {
       "hosts": [
         "*"
