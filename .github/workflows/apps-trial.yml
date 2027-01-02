@@ -19,7 +19,7 @@ jobs:
         nsh: [v0.9.0, v0.12.0]
         exclude: [{ target: android, nsh: v0.9.0 }]
     runs-on: ${{ matrix.target == 'android' && 'ubuntu-latest' || 'macos-26' }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     env:
       NSH_VERSION: ${{ matrix.nsh }}
     defaults:
@@ -62,8 +62,11 @@ jobs:
       - name: Package (iPhone)
         if: matrix.target == 'ios' && !cancelled()
         run: |
-          nsh package App.tsx --target ios-simulator --run 2>&1 | tee shots/package.log
-          sleep 15; xcrun simctl io booted screenshot shots/packaged.png || true
+          nsh package App.tsx --target ios-simulator 2>&1 | tee shots/package.log
+          D=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone 17 Pro \([0-9A-F-]+\)' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$D"; xcrun simctl bootstatus "$D" > /dev/null
+          xcrun simctl install "$D" .nsh/out/Laelaps.app && xcrun simctl launch "$D" dev.howlerops.spritemachine.ui
+          sleep 12; xcrun simctl io "$D" screenshot shots/packaged.png || true
           nsh package App.tsx --target ios --out .nsh/device 2>&1 | tee -a shots/package.log || true
           find .nsh/out .nsh/device -maxdepth 2; du -sh .nsh/out/* .nsh/device/*; plutil -p .nsh/device/*.app/Info.plist
       - name: Package (Android)
