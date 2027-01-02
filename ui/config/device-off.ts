@@ -16,3 +16,10 @@ export const Recorder = {
   close: (_id: string): Promise<void> => none(),
   left: (): string[] => [],
 };
+
+export const Vault = {
+  available: (): boolean => false,
+  get: (_name: string): Promise<string | null> => none(),
+  set: (_name: string, _value: string): Promise<void> => none(),
+  remove: (_name: string): Promise<void> => none(),
+};

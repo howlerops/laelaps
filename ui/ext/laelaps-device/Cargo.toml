@@ -20,6 +20,7 @@ dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSDate", "NSDictionary", "NSError", "NSNotification", "NSOperation", "NSString", "NSURL", "NSValue", "block2"] }
 objc2-avf-audio = { version = "0.3", features = ["AVAudioApplication", "AVAudioRecorder", "AVAudioSession", "AVAudioSessionTypes", "AVAudioSettings", "block2"] }
+security-framework = "3.7"
 
 # What a packaged app needs for it; nsh merges this into its Info.plist.
 [package.metadata.nsh.ios.infoPlist]
