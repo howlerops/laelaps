@@ -191,7 +191,8 @@ test("the bar goes with the selection, and a press on it still counts", async ()
   await app.waitUntil(() => !app.shows("id:comment-bar"));
   await app.drag("id:idea-text >> text:Ten a month", { x: 0, y: 30 });
   await app.waitFor("id:comment-picked");
-  await app.drag("id:idea-comment", { x: 0, y: 200 });
+  // A press on a button keeps the words picked; one on the words lets go of them.
+  await app.drag("id:idea-text >> text:Ten a month", { x: 1, y: 0 });
   await app.waitUntil(() => !app.shows("id:comment-bar"));
 });
 
