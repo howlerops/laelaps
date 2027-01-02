@@ -56,7 +56,7 @@ jobs:
           for _ in $(seq 1200); do curl -fsS $SM_BASE_URL/healthz >/dev/null 2>&1 && break; sleep 1; done
           curl -sS $SM_BASE_URL/healthz || { tail -40 shots/hub.log; exit 1; }
           S=$(node ui/trial/session.mjs); T=$(node -p 'JSON.parse(process.argv[1]).token' "$S")
-          api() { curl -sS -H "authorization: Bearer $T" -H 'content-type: application/json' "$SM_BASE_URL$1" "${@:2}"; }
+          api() { curl -sS -H "authorization: Bearer $T" -H 'content-type: application/json' -H "idempotency-key: $(uuidgen)" "$SM_BASE_URL$1" "${@:2}"; }
           # An agent that only the person's own shell finds.
           cargo build --release --locked -p acp-mock
           mkdir -p "$HOME/my tools"; cp "${CARGO_TARGET_DIR:-target}/release/acp-mock" "$HOME/my tools/acp-mock"
