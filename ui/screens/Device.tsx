@@ -16,6 +16,7 @@ import { OtpInput } from "nsh/base";
 import { Button, ButtonRow, Dialog, Field, isWide, Note, Sheet } from "../components";
 import { ApiError, hub, request } from "../hub";
 import { age } from "../status";
+import { AddThisMac } from "./ThisMac";
 
 type Pending = { user_code: string; requested_at: string; expires_at: string; ip?: string | null; country?: string | null };
 
@@ -133,6 +134,7 @@ function ApproveForm(props: { code: string; onClose: () => void }) {
   return (
     <View testID="device-form" class="gap-4">
       <If when={!done()}>
+        <AddThisMac />
         <View class="gap-2">
           <Note>In a terminal on that computer, run this. Then type the code it shows here.</Note>
           <Command testID="device-login">{`laelaps login --hub ${hub() ?? ""}`}</Command>

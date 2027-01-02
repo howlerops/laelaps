@@ -146,6 +146,9 @@ def outputs():
         "laelaps-16.svg": svg(g16, palette, "Laelaps, the 16 x 16 mark").encode(),
         "laelaps-8.svg": svg(g8, palette, "Laelaps, the 8 x 8 mark (12 px and under)").encode(),
     }
+    # The Mac menu bar draws one colour and its own: the coat is filled, the face and the collar are open.
+    coat = ["".join(letter if letter in "kdDTt" else "." for letter in row) for row in g16]
+    files["laelaps-menu.svg"] = svg(coat, dict.fromkeys("kdDTt", "#000000"), "Laelaps in the Mac menu bar").encode()
     for size, scale in ICONS.items():
         files[f"web/laelaps-{size}.png"] = png(size, size, raster(g16, palette, size, scale, BACKGROUND), False)
     for size in MASKABLE:

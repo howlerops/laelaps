@@ -4,10 +4,11 @@
 
 import process from "process";
 import { effect, platform, signal, Storage } from "nsh";
-import { Application, FileDialog, Tray } from "nsh/desktop";
+import { Application, FileDialog, Tray, Window } from "nsh/desktop";
 import { checkForUpdate, downloadUpdate, installAndRestart, installOnQuit } from "nsh/updater";
-import mark from "./icons/laelaps-16.svg";
+import mark from "./icons/laelaps-menu.svg";
 import { hub, request, session } from "./hub";
+import { machines } from "./store";
 import { type Child, type MacState, thisMac } from "./thisMac";
 
 /** Put there by `scripts/mac-app.sh` before it packages the app (nsh.json's `macos.assets`). */
@@ -28,6 +29,7 @@ const mac = thisMac({
     return { code: code ?? null, stdout, stderr };
   },
   hub: () => hub(),
+  others: (machine) => machines().some((m) => m.machine_id === machine && m.mine === false),
   approve: (code, name) => request("POST", "/v1/devices/approve", { body: { user_code: code, name } }).then(() => {}),
   name: async () => {
     try {
@@ -109,9 +111,20 @@ export function macLine(state: MacState): string {
 export const opensAtLogin = () => Application.launchAtLogin();
 export const openAtLogin = (on: boolean) => Application.setLaunchAtLogin(on);
 
+/** The app's one window. Its close button hides it, so this Mac stays connected and what waits is still
+ * said; the Dock, the menu bar and a notification bring it back. */
+export const MAIN = "main";
+export const isMac = platform.os === "macos";
+export const hideMain = () => void Window.get(MAIN)?.hide();
+export function showMain(): void {
+  const main = Window.get(MAIN);
+  main?.show();
+  main?.focus();
+}
+
 /** The icon in the menu bar: how this Mac is, and the same switch as on its page. Without the program
  * in the app there is nothing to switch, and no icon. */
-export function macBar(open: () => void): void {
+export function macBar(): void {
   effect(() => {
     if (!onMac()) return;
     const now = mac.state();
@@ -123,7 +136,7 @@ export function macBar(open: () => void): void {
         { label: macLine(now), disabled: true },
         busy ? { label: "Disconnect this Mac", onSelect: () => void disconnectMac() } : { label: "Connect this Mac", disabled: !session(), onSelect: () => void connectMac() },
         { type: "separator" },
-        { label: "Open Laelaps", onSelect: open },
+        { label: "Open Laelaps", onSelect: showMain },
         { role: "quit" },
       ],
     });

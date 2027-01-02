@@ -6,6 +6,7 @@ import type { JSX } from "nsh";
 import { signal, Text, View } from "nsh";
 import { Switch } from "nsh/base";
 import { Button, SectionLabel } from "../components";
+import { askNotices, wantsNotices } from "../notices";
 import { chooseFolder, connectMac, disconnectMac, macFolder, macLine, macState, newVersion, onMac, openAtLogin, opensAtLogin, restartIntoNew } from "../macApp";
 import type { MacState } from "../thisMac";
 
@@ -17,7 +18,7 @@ export function macHint(state: MacState): string {
     case "adding":
       return "This takes a few seconds.";
     case "on":
-      return "Tasks can run here while Laelaps is open. Closing its window leaves it open.";
+      return "Tasks can run here. It stays connected when you close this window, until you quit Laelaps.";
     case "again":
       return state.why ? `It stopped: ${state.why}` : "It stopped and is started again.";
     case "elsewhere":
@@ -44,10 +45,45 @@ function Row(props: { title: string; detail: string; testID?: string; children?:
   );
 }
 
+const SWITCH = {
+  class: "rounded-full focus-visible:outline-2 focus-visible:outline-ring",
+  trackClass: "h-6 w-10 rounded-full bg-border-strong p-0.5 transition-colors checked:bg-primary",
+  thumbClass: "size-5 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4",
+};
+const connected = () => !["off", "left", "failed"].includes(macState().at);
+
+/** In "Add a computer" on a Mac whose app can do it by itself: no terminal and no code. */
+export function AddThisMac() {
+  return (
+    <If when={onMac() && macState().at !== "on"}>
+      <View testID="add-this-mac" class="gap-3 border-b border-border pb-4">
+        <Text class="text-body text-foreground">{connected() || macState().at === "failed" ? `${macLine(macState())}. ${macHint(macState())}` : "Is it this Mac? Then nothing has to be typed."}</Text>
+        <Button testID="add-this-mac-on" variant="primary" size="sm" class="self-start" label="Connect this Mac" disabled={connected()} onPress={() => void connectMac()} />
+        <Text class="text-meta text-muted-foreground">For another computer:</Text>
+      </View>
+    </If>
+  );
+}
+
+/** The Mac app's own notifications: no push service is between them and the list on its screens. */
+export function MacNotices() {
+  const on = signal(false);
+  const refused = signal(false);
+  void wantsNotices().then(on.set);
+  const set = async (yes: boolean) => {
+    on.set(await askNotices(yes));
+    refused.set(yes && !on());
+  };
+  return (
+    <Row title={on() ? "Notifications on" : "Notifications off"} detail={refused() ? "Allow them in System Settings, under Notifications, then Laelaps." : "When a task waits for you or ends, while Laelaps is behind other windows."}>
+      <Switch testID={on() ? "notify-off" : "notify"} checked={on()} accessibilityLabel="Notifications" onChange={({ checked }) => void set(checked)} hitSlop={8} {...SWITCH} />
+    </Row>
+  );
+}
+
 export function ThisMac() {
   const login = signal(false);
   void opensAtLogin().then(login.set);
-  const connected = () => !["off", "left", "failed"].includes(macState().at);
   const setLogin = (on: boolean) =>
     void openAtLogin(on)
       .catch(() => {})
@@ -77,9 +113,7 @@ export function ThisMac() {
               accessibilityLabel="Open at login"
               onChange={({ checked }) => setLogin(checked)}
               hitSlop={8}
-              class="rounded-full focus-visible:outline-2 focus-visible:outline-ring"
-              trackClass="h-6 w-10 rounded-full bg-border-strong p-0.5 transition-colors checked:bg-primary"
-              thumbClass="size-5 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+              {...SWITCH}
             />
           </Row>
           <If when={newVersion()}>

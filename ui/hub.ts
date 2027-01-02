@@ -4,6 +4,7 @@
 
 import { platform, signal, Storage, UrlScheme } from "nsh";
 import type { FilePart } from "./attachments";
+import { dropSecret, keepSecret, readSecret } from "./vault";
 
 export type Session = {
   token: string;
@@ -49,6 +50,9 @@ export type ThreadRow = {
 
 const SESSION_KEY = "sm.session";
 const HUB_KEY = "sm.hub";
+/** Where the Mac and phone apps go until somebody types another address. */
+const OUR_HUB = "https://laelaps.howlerops.com";
+const ours = () => (platform.os === "macos" || platform.os === "ios" || platform.os === "android" ? OUR_HUB : null);
 
 export class ApiError extends Error {
   status: number;
@@ -97,7 +101,7 @@ export async function isHub(origin: string): Promise<boolean> {
 }
 
 /** Reads the hub and the session: the environment's hub wins, then (on the web) the hub that served
- * the page, then the stored one. */
+ * the page, then the stored one, then (in an app of its own) ours. */
 export async function load(): Promise<void> {
   let fromEnv: string | null = null;
   try {
@@ -108,9 +112,9 @@ export async function load(): Promise<void> {
   const origin = !fromEnv && platform.os === "web" ? pageOrigin(UrlScheme.url()) : null;
   const fromPage = origin && (await isHub(origin)) ? origin : null;
   const stored = normalizeHub((await Storage.getItem(HUB_KEY)) ?? "");
-  hub.set(fromEnv ?? fromPage ?? stored);
+  hub.set(fromEnv ?? fromPage ?? stored ?? ours());
   try {
-    const raw = JSON.parse((await Storage.getItem(SESSION_KEY)) ?? "null");
+    const raw = JSON.parse((await readSecret(SESSION_KEY)) ?? "null");
     session.set(raw && typeof raw.token === "string" ? (raw as Session) : null);
   } catch {
     session.set(null);
@@ -124,13 +128,13 @@ export async function setHub(base: string): Promise<void> {
 
 export async function saveSession(value: Session): Promise<void> {
   session.set(value);
-  await Storage.setItem(SESSION_KEY, JSON.stringify(value));
+  await keepSecret(SESSION_KEY, JSON.stringify(value));
 }
 
 export async function clearSession(message = ""): Promise<void> {
   notice.set(message);
   session.set(null);
-  await Storage.removeItem(SESSION_KEY);
+  await dropSecret(SESSION_KEY);
 }
 
 let counter = 0;

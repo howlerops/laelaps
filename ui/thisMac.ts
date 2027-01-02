@@ -21,6 +21,8 @@ export type Around = {
   /** Runs it to its end. */
   run(args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }>;
   hub(): string | null;
+  /** Whether a computer of the hub is somebody else's: they used this Mac before. */
+  others(machine: string): boolean;
   approve(code: string, name: string): Promise<void>;
   name(): Promise<string>;
   wait(ms: number, then: () => void): () => void;
@@ -48,6 +50,8 @@ const KEPT = 20;
 export const codeIn = (line: string) => /^\s*([A-Z0-9]{4}-[A-Z0-9]{4})\s*$/.exec(line)?.[1] ?? null;
 /** The hub this Mac is added to, from `laelaps status`; null when it is added to none. */
 export const addedTo = (status: string) => (/^credential:\s*present/m.test(status) ? (/^hub:\s*(\S+)/m.exec(status)?.[1] ?? null) : null);
+/** Which computer of the hub this Mac is, from `laelaps status`. */
+export const machineIn = (status: string) => /^machine:\s*(\S+)/m.exec(status)?.[1] ?? "";
 /** The reason in the last lines of a program that stopped, without its "Error:". */
 export function reason(lines: string[]): string {
   const said = lines.map((line) => line.trim()).filter(Boolean);
@@ -141,12 +145,13 @@ export function thisMac(around: Around, now: () => number = Date.now) {
       if (mine !== turn) return;
       if (status.code !== 0) throw new Error(reason(status.stderr.split("\n")) || "Laelaps on this Mac does not start.");
       const hub = addedTo(status.stdout);
+      const added = !!hub && !(hub === around.hub() && around.others(machineIn(status.stdout)));
       if (hub && hub !== around.hub()) {
         // Never moved without a word: a terminal on this Mac may use that hub.
         state.set({ at: "left", hub });
         return;
       }
-      if (!hub) {
+      if (!added) {
         if (!mayAdd) return state.set({ at: "left", hub: "" });
         if (!(await add(mine))) return;
       }

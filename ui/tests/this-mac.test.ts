@@ -38,6 +38,7 @@ function mac(status: string) {
     },
     run: async () => ({ code: 0, stdout: at.status, stderr: "" }),
     hub: () => "https://hub.example.com",
+    others: (machine) => machine === "mch_theirs",
     approve: async (code, name) => {
       if (at.refuse) throw at.refuse;
       at.approved.push([code, name]);
@@ -98,6 +99,15 @@ test("a start by itself adds nothing, and a Mac of another hub stays with it", a
   await other.it.connect();
   expect(other.it.state()).toEqual({ at: "left", hub: "https://other.example.com" });
   expect(none.at.started.length + other.at.started.length).toBe(0);
+});
+
+test("a Mac somebody else added before is added again, for who is signed in now", async () => {
+  const { at, it } = mac(ADDED.replace("mch_1", "mch_theirs"));
+  await it.resume();
+  expect(it.state()).toEqual({ at: "left", hub: "" });
+  void it.connect();
+  await turns();
+  expect(at.started[0]!.args[0]).toBe("login");
 });
 
 test("an approval the hub refuses says why and ends the login", async () => {
