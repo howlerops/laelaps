@@ -49,7 +49,7 @@ pub struct Begun {
 
 /// Where recordings are until the hub has them.
 fn folder() -> Result<PathBuf, String> {
-    let folder = nsh_core::prelude::data_dir()
+    let folder = nsh_core::data_dir()
         .ok_or("failed")?
         .join("recordings");
     std::fs::create_dir_all(&folder).map_err(|_| "failed")?;

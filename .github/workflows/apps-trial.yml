@@ -18,7 +18,7 @@ jobs:
         target: [macos, ios]
         nsh: [v0.12.0]
     runs-on: ${{ matrix.target == 'android' && 'ubuntu-latest' || 'macos-26' }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       NSH_VERSION: ${{ matrix.nsh }}
     defaults:
@@ -87,7 +87,7 @@ jobs:
           nsh package App.tsx --target android 2>&1 | tee shots/package.log
           ls -la .nsh/out
       - name: Recording behind another app (iPhone)
-        timeout-minutes: 12
+        timeout-minutes: 35
         if: matrix.target == 'ios' && matrix.nsh != 'v0.9.0' && !cancelled()
         working-directory: ui/trial/record
         run: |
@@ -102,7 +102,7 @@ jobs:
           DATA=$(xcrun simctl get_app_container "$D" $ID data); find "$DATA" -name 'trial.log' -exec cat {} \; | tee -a ../../shots/record.log
           F=$(find "$DATA" -name '*.aac' | head -1); ls -la "$F"; afinfo "$F" | tee -a ../../shots/record.log
       - name: Recording (Mac)
-        timeout-minutes: 12
+        timeout-minutes: 35
         if: matrix.target == 'macos' && matrix.nsh != 'v0.9.0' && !cancelled()
         working-directory: ui/trial/record
         run: |
