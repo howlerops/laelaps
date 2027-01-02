@@ -9,6 +9,6 @@ publish = false
 description = "UX-005: runs a UI mod (ui/mods) in a QuickJS runtime of its own with no host bindings, a memory limit and a time limit per call. Used by the app's nshm, ui/ext/sm-mods."
 
 [dependencies]
-# The QuickJS bindings nsh 0.9's own engine (nsh-js 0.9.0) links, pinned to the same version so
+# The QuickJS bindings nsh 0.12's own engine (nsh-js 0.12.0) links, pinned to the same version so
 # the app's host has one QuickJS library, not two. Its library is named `rquickjs`.
-rquickjs = { package = "quickjs-jit", version = "=0.14.2" }
+rquickjs = { package = "quickjs-jit", version = "=0.15.5" }

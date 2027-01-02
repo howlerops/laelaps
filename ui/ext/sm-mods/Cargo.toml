@@ -10,5 +10,5 @@ description = "UX-005: the app's nshm that runs UI mods (ui/mods) in sandboxes o
 [workspace]
 
 [dependencies]
-nsh-core = "0.9.0"
+nsh-core = "0.12.0"
 mod-sandbox = { path = "../../../crates/mod-sandbox" }
