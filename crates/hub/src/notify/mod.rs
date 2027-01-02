@@ -21,8 +21,8 @@
 //!   [`webpush::Vapid`] (ES256 JWT; key from the Worker secret `VAPID_PRIVATE_KEY`, base64url of the
 //!   32-byte scalar, never logged). wrangler.toml holds no VAPID key (M2-011b);
 //!   the real public key is derived from the secret and served by `GET /v1/push/vapid-public-key`.
-//! - [`provider`]: the [`provider::PushProvider`] trait with [`provider::WebPush`] and the APNs
-//!   and FCM stubs, which answer `NotConfigured` (P3, P7).
+//! - [`provider`]: the [`provider::PushProvider`] trait with [`provider::WebPush`] and the FCM stub,
+//!   which answers `NotConfigured` (P7). [`apns`]: the iPhone app's pushes, through Apple.
 //! - [`prefs`], [`store`], [`service`]: preferences, D1 access and the endpoint logic.
 //! - `routes` and `env` (wasm32 only): the axum routes and the Worker configuration.
 //!
@@ -65,6 +65,7 @@
 //! "first answer wins" exactly as for an answer typed in the app, and a push can be replayed
 //! without effect because the interrupt resolves once.
 
+pub mod apns;
 pub mod job;
 pub mod prefs;
 pub mod presence;

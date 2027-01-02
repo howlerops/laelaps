@@ -23,7 +23,7 @@ import "./fonts/Geist-SemiBold.woff2";
 import "./fonts/GeistMono-Regular.woff2";
 import "./fonts/GeistMono-Medium.woff2";
 import { cleanup, computed, effect, lifecycle, mount, platform, signal, UrlScheme, View } from "nsh";
-import { Window } from "nsh/desktop";
+import { Application, Window } from "nsh/desktop";
 import { onScreen } from "./actions";
 import { AppShell, CommandPalette, isWide, Meta, type PaletteCommand } from "./components";
 import { forgetProfile, loadUi, paletteCommands, runCommand, safeMode, setAppearance, setView, startProfileSync } from "./config/profile";
@@ -34,6 +34,8 @@ import { addressTarget } from "./address";
 import { contextOn } from "./context";
 import { ideasOn, loadAskPlace, loadIdeas } from "./ideas";
 import { clearOutbox, startOutbox } from "./outbox";
+import { hideMain, isMac, keepUpToDate, macBar, MAIN, disconnectMac, showMain, startMac } from "./macApp";
+import { sayNews } from "./notices";
 import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
 import { computerUnread, go, listed, listError, loadComputer, loaded, machines, machineName, openTask, page, refresh, route, setupNeeded, signinBack, titleOf } from "./store";
@@ -77,7 +79,7 @@ const POLL_MS = 5000;
 /** How often the count of suggestions that wait is read. */
 const ASKS_MS = 60_000;
 
-const signOutNow = () => void clearOutbox().then(() => disablePush()).then(forgetProfile).then(clearForm).then(signOut);
+const signOutNow = () => void (isMac ? disconnectMac() : Promise.resolve()).then(clearOutbox).then(() => disablePush()).then(forgetProfile).then(clearForm).then(signOut);
 
 /** On the web, the screen the page's address names (address.ts). A sign-in token or GitHub's return
  * is used once, so the address is set back to the page's own at once (it leaves the address bar and
@@ -170,6 +172,13 @@ function nextNeedingYou(step: 1 | -1): void {
   openTask(list[next]);
 }
 
+/** The task of a notification that was pressed, in front. */
+function openSaid(id: string): void {
+  showMain();
+  const task = listed().find((t) => t.thread_id === id);
+  if (task) openTask(task);
+}
+
 function SignedIn() {
   void refresh();
   void loadComputer();
@@ -180,6 +189,7 @@ function SignedIn() {
   void readAsks();
   const asksTimer = setInterval(() => void readAsks(), ASKS_MS);
   cleanup(() => clearInterval(asksTimer));
+  if (isMac) cleanup(sayNews(listed, loaded, titleOf, openSaid));
   const palette = signal(false);
   cleanup(startProfileSync(lifecycle));
   // Bound again whenever the keys change (a profile arrives, the folder is saved).
@@ -279,7 +289,13 @@ function App() {
   void Promise.all([loadUi(), load(), loadLastTask(), loadAskPlace()]).then(() => {
     openAddress();
     ready.set(true);
+    void startMac();
   });
+  if (isMac) {
+    macBar();
+    cleanup(Application.on("reopen", showMain));
+    cleanup(keepUpToDate());
+  }
   // Queued messages go out every few seconds while any wait; a 401 leaves them for the next sign-in.
   const stopOutbox = startOutbox();
   cleanup(stopOutbox);
@@ -306,7 +322,11 @@ function App() {
   );
 }
 
-mount(() => <Window id="main">{App}</Window>);
+mount(() => (
+  <Window id={MAIN} closeOnPress={!isMac} onClosePress={isMac ? hideMain : undefined}>
+    {App}
+  </Window>
+));
 
 // Used by the tests' sign-out path.
 export { clearSession };

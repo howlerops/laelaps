@@ -1,9 +1,10 @@
 // A talk recorded on an idea's page (client-api.md §5.21, IDEA-018). Its sound goes to the hub as somebody
-// talks, so a page that closes loses the last seconds and no more. The browser records (ui/web-host.js);
-// where there is none (the terminal, a phone's own app) nothing of this is offered.
+// talks, so a page that closes loses the last seconds and no more. What records is the browser or the app's
+// own recorder (ui/microphone.ts); where there is none (the terminal) nothing of this is offered.
 
-import { host, signal, untracked } from "nsh";
+import { signal, untracked } from "nsh";
 import { ApiError, request } from "./hub";
+import { allowIt, mic, ownMic } from "./microphone";
 import { fileFailure, type IdeaFile, uploadsOf } from "./ideaFiles";
 import { newKey, talkTitle } from "./ideas";
 import { stopHearing } from "./moments";
@@ -14,7 +15,6 @@ import { type Begun, pace, patient, uploadAt } from "./uploads";
  * sound; `waiting`: no connection, and the sound is kept here meanwhile; `talk`: it goes to Teumi after
  * (talking.ts). */
 export type Recording = { idea: string; state: "on" | "saving"; seconds: number; level: number | null; quiet: boolean; waiting: boolean; talk: boolean };
-type Look = { size: number; seconds: number; level: number | null; quiet: boolean; ended: boolean; why: string | null; url: string | null; head?: string | null };
 
 /** The one recording of this page, or null. */
 export const recording = signal<Recording | null>(null);
@@ -24,17 +24,16 @@ export const recorderNote = signal<{ idea: string; text: string }>({ idea: "", t
 export const records = signal<boolean | null>(null);
 export async function askRecorder(): Promise<void> {
   if (untracked(records) !== null) return;
-  const said = (await host.call("record.state", {}).catch(() => null)) as { supported?: boolean } | null;
-  records.set(!!said?.supported);
+  records.set(await mic.supported());
 }
 
 /** Why there is no recording, and what to press after. */
 const refused = (why: string, talk: boolean) => {
   const again = `then press ${talk ? "Talk" : "Record"} again.`;
-  if (why === "denied") return `Laelaps may not use the microphone. Allow it for this site, in most browsers with the icon beside the address, ${again}`;
+  if (why === "denied") return `Laelaps may not use the microphone. ${allowIt()} ${again}`;
   if (why === "none") return "No microphone was found.";
   if (why === "busy") return `Another app or page is using the microphone. Close it there, ${again}`;
-  return "This browser could not start recording.";
+  return ownMic() ? "The recording could not start." : "This browser could not start recording.";
 };
 const CUT: Record<string, string> = { interrupted: "The microphone was taken away, so the recording stopped. What was said until then is saved." };
 const LOOK_MS = 400;
@@ -44,7 +43,7 @@ const two = (n: number) => String(n).padStart(2, "0");
 /** "Recording of Dec 26 at 2:05 PM.m4a". */
 export function nameOfTalk(type: string, now = new Date()): string {
   const hour = now.getHours();
-  const kind = type.includes("webm") ? "webm" : type.includes("ogg") ? "ogg" : "m4a";
+  const kind = type.includes("webm") ? "webm" : type.includes("ogg") ? "ogg" : type.includes("aac") ? "aac" : "m4a";
   return `${talkTitle(now).replace("Notes", "Recording")} at ${hour % 12 || 12}:${two(now.getMinutes())} ${hour < 12 ? "AM" : "PM"}.${kind}`;
 }
 
@@ -93,7 +92,7 @@ export async function startRecording(idea: string, talk = false): Promise<void> 
   if (asking) return permission.set(wanted);
   asking = true;
   const asks = setTimeout(() => permission.set(wanted), ASKS_MS);
-  const got = (await host.call("record.start", {}, { timeout: 0 }).catch(() => ({ error: "failed" }))) as { id: string; type: string; error?: undefined } | { error: string };
+  const got = await mic.start();
   clearTimeout(asks);
   asking = false;
   const now = wanted;
@@ -105,7 +104,7 @@ export async function startRecording(idea: string, talk = false): Promise<void> 
   recording.set({ idea, state: "on", seconds: 0, level: 0, quiet: false, waiting: false, talk });
   stop = async () => {
     show({ state: "saving" });
-    await host.call("record.stop", { id: got.id }, { timeout: 0 });
+    await mic.stop(got.id);
   };
   await bring({ idea, id: got.id, name: nameOfTalk(got.type), type: got.type.split(";")[0], key: newKey(), talk });
 }
@@ -127,7 +126,7 @@ async function bring(what: Unsaved): Promise<void> {
     } else text = "Nothing was recorded.";
     await close(id);
   } catch (error) {
-    await host.call("record.stop", { id }, { timeout: 0 }).catch(() => {});
+    await mic.stop(id).catch(() => {});
     unsaved.set({ ...what, text: `The recording could not be saved. ${fileFailure(error)} All of it is still on this page: try again, or download it.` });
   }
   clearInterval(watch);
@@ -135,7 +134,7 @@ async function bring(what: Unsaved): Promise<void> {
   recorderNote.set({ idea, text });
 }
 
-const close = (id: string) => host.call("record.close", { id }, { timeout: 0 }).catch(() => {});
+const close = (id: string) => mic.close(id).catch(() => {});
 
 export async function saveAgain(): Promise<void> {
   const what = untracked(unsaved);
@@ -146,7 +145,7 @@ export async function saveAgain(): Promise<void> {
   await bring(what);
 }
 
-export const downloadUnsaved = () => host.call("record.keep", { id: untracked(unsaved)?.id, name: untracked(unsaved)?.name }, { timeout: 0 });
+export const downloadUnsaved = () => mic.keep(untracked(unsaved)?.id ?? "", untracked(unsaved)?.name ?? "");
 
 /** Lets go of it. What the hub has of it is a file on the idea. */
 export async function dropUnsaved(): Promise<void> {
@@ -161,7 +160,7 @@ let stop: () => Promise<void> = async () => {};
 /** Ends the recording. It is a file on its idea once its last seconds are saved. */
 export const stopRecording = () => void (untracked(recording)?.state === "on" && stop().catch(() => {}));
 
-const look = (id: string, from: number, to = from) => host.call("record.look", { id, from, to }) as Promise<Look>;
+const look = (id: string, from: number, to = from) => mic.look(id, from, to);
 
 /** Sends what there is, and then what comes, until the recording ended and all of it is there. */
 async function save({ idea, id, name, type, key }: Unsaved): Promise<{ file: IdeaFile | null; why: string | null }> {
@@ -183,8 +182,8 @@ async function save({ idea, id, name, type, key }: Unsaved): Promise<{ file: Ide
   for (;;) {
     const { id: there, at } = upload;
     const now = await look(id, at, speed.end(at, Number.MAX_SAFE_INTEGER));
-    if (now.url) {
-      const data = await (await fetch(now.url)).blob();
+    if (now.data) {
+      const data = now.data;
       const began = Date.now();
       try {
         upload = await ask((signal) => request<Begun>("PUT", `${uploadAt(idea, there)}?at=${at}`, { file: { type: "application/octet-stream", data: data.slice(0, speed.end(at, at + data.size) - at) }, signal }), speed.slower);

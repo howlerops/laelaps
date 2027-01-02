@@ -510,6 +510,23 @@ async fn a_dispatch_runs_a_session_and_its_events_reach_the_hub() {
     running.stop().await;
 }
 
+/// The Mac app starts this somewhere else than the folder it works in (APPS-002).
+#[tokio::test]
+async fn a_dispatch_to_dot_works_in_its_own_folder_and_not_in_the_processs() {
+    let rig = Rig::new(&[one("hi")]).await;
+    let running = start(rig.options());
+    let (mut conn, _) = rig.hub.accept().await;
+
+    conn.dispatch("th_1", "tk_1", "opencode", Path::new("."))
+        .await;
+    conn.until(run_finished("tk_1")).await;
+    running.stop().await;
+
+    let store = sidecar::store::Store::open(&rig.state().join("sessions/th_1")).unwrap();
+    let cwd = store.thread("th_1").unwrap().unwrap().cwd;
+    assert_eq!(Path::new(&cwd), rig.work().canonicalize().unwrap());
+}
+
 /// `start`, with the session links going to `sink`.
 fn start_announcing(options: Options, sink: server::Sink) -> Running {
     let (stop, rx) = oneshot::channel::<()>();
@@ -1722,7 +1739,14 @@ fn rc_flags_parse_with_defaults() {
         Some(SpawnMode::SameDir)
     );
 
+    assert!(!defaults.app);
+    let app = RcArgs::parse(&args(&["--app", "--dir", "/Users/ada/code"])).unwrap();
+    assert!(app.app);
+    assert_eq!(app.dir, Some(PathBuf::from("/Users/ada/code")));
+
     for bad in [
+        // At a terminal the folder is the one it stands in.
+        vec!["--dir", "/Users/ada/code"],
         vec!["--spawn", "moon"],
         vec!["--capacity", "0"],
         vec!["--permission-mode", "yolo"],

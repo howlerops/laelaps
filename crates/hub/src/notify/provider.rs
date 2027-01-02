@@ -2,8 +2,8 @@
 //!
 //! [`PushProvider`] sends one [`Notification`] to one stored [`Subscription`] and says what
 //! happened ([`Delivery`]). [`WebPush`] is the real one (RFC 8291 + 8292 over an [`HttpSender`]);
-//! [`Apns`] and [`Fcm`] are stubs that answer [`Delivery::NotConfigured`] until the native apps
-//! exist (P3 desktop/iOS, P7). Tests give providers and senders fakes; the Worker's sender is
+//! [`super::apns`] is the iPhone app's; [`Fcm`] is a stub that answers
+//! [`Delivery::NotConfigured`] until there is an Android app (P7). Tests give providers and senders fakes; the Worker's sender is
 //! `queues_notify::FetchSender`.
 
 use std::future::Future;
@@ -162,16 +162,6 @@ pub fn classify_status(status: u16) -> Delivery {
         404 | 410 => Delivery::Gone,
         429 | 500..=599 => Delivery::Retry(format!("push service answered {status}")),
         other => Delivery::Failed(format!("push service answered {other}")),
-    }
-}
-
-/// Apple Push Notification service: not built yet (P3).
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Apns;
-
-impl PushProvider for Apns {
-    async fn send(&self, _: &Subscription, _: &Notification, _: u64) -> Delivery {
-        Delivery::NotConfigured
     }
 }
 

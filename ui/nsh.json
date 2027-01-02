@@ -2,7 +2,14 @@
   "name": "Laelaps",
   "id": "dev.howlerops.spritemachine.ui",
   "appearance": "dark",
-  "icon": "icons/web/laelaps-1024.png",
+  "icon": {
+    "macos": "icons/laelaps-mac.png",
+    "windows": "icons/web/laelaps-1024.png",
+    "linux": "icons/web/laelaps-1024.png",
+    "ios": "icons/web/laelaps-1024.png",
+    "android": "icons/web/laelaps-1024.png",
+    "web": "icons/web/laelaps-1024.png"
+  },
   "theme": "theme.json",
   "tailwind": {
     "fontSize": {
@@ -22,6 +29,9 @@
     "picker": true,
     "clipboard": true,
     "audio": true,
+    "windows": true,
+    "application": true,
+    "notifications": true,
     "network": {
       "hosts": [
         "*"
@@ -39,7 +49,8 @@
         "NSH_TUI_COLORS"
       ],
       "execute": [
-        "sm"
+        "sm",
+        "/usr/sbin/scutil"
       ]
     },
     "homeDir": true,
@@ -70,16 +81,47 @@
         "linux",
         "windows"
       ]
+    },
+    "laelaps-device": {
+      "path": "ext/laelaps-device",
+      "targets": [
+        "macos",
+        "ios"
+      ]
     }
   },
   "resolve": {
     "alias": {
+      "laelaps-device": "./config/device-off.ts",
       "sm-mods": "./config/mods-off.ts"
     }
   },
   "web": {
     "base": "/",
     "host": "./web-host.js"
+  },
+  "window": {
+    "title": "Laelaps",
+    "defaultSize": {
+      "width": 1280,
+      "height": 820
+    },
+    "minSize": {
+      "width": 420,
+      "height": 560
+    },
+    "restoreBounds": true
+  },
+  "updater": {
+    "github": "howlerops/laelaps"
+  },
+  "macos": {
+    "assets": [
+      "mac/laelaps"
+    ],
+    "infoPlist": {
+      "LSApplicationCategoryType": "public.app-category.developer-tools"
+    }
   },
   "schemes": [
     "dev.howlerops.laelaps",

@@ -24,9 +24,10 @@ use worker::{
 };
 
 use crate::db::d1::D1;
-use crate::notify::env::load_vapid;
+use crate::notify::apns::Apns;
+use crate::notify::env::{load_apns, load_vapid};
 use crate::notify::job::NotifyJob;
-use crate::notify::provider::{Apns, Fcm, HttpSender, Providers, PushRequest, WebPush};
+use crate::notify::provider::{Fcm, HttpSender, Providers, PushRequest, WebPush};
 use crate::notify::service::{Requeue, Settle, collapse_batch, settle_message};
 
 /// The Queue producer binding (wrangler.toml `[[queues.producers]]`).
@@ -118,7 +119,10 @@ pub async fn consume(batch: MessageBatch<serde_json::Value>, env: &Env) -> Resul
             http: FetchSender,
             vapid: load_vapid(env),
         },
-        apns: Apns,
+        apns: Apns {
+            http: FetchSender,
+            key: load_apns(env),
+        },
         fcm: Fcm,
     };
     let now_ms = worker::Date::now().as_millis();

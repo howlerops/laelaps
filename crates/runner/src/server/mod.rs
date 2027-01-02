@@ -263,6 +263,10 @@ pub struct RcArgs {
     pub allow_remote_terminal: bool,
     /// `--allow-connect`.
     pub allow_connect: bool,
+    /// `--app`: the Laelaps Mac app started it ([`crate::app_host`]).
+    pub app: bool,
+    /// `--dir`, with `--app` only: the folder the person chose in the app for tasks on this Mac.
+    pub dir: Option<PathBuf>,
 }
 
 /// `90`, `90s`, `15m` or `2h`.
@@ -283,7 +287,7 @@ fn parse_duration(text: &str) -> Option<Duration> {
 
 pub const RC_USAGE: &str = "usage: laelaps rc [--hub <url>] [--spawn same-dir|worktree] [--capacity <n>] \
 [--permission-mode default|acceptEdits|plan|bypassPermissions] [--name-prefix <prefix>] \
-[--idle-timeout <n>[s|m|h]] [-c|--continue] [--allow-remote-terminal] [--allow-connect]";
+[--idle-timeout <n>[s|m|h]] [-c|--continue] [--allow-remote-terminal] [--allow-connect] [--app [--dir <dir>]]";
 
 impl RcArgs {
     pub fn parse(args: &[String]) -> Result<Self> {
@@ -297,6 +301,8 @@ impl RcArgs {
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             allow_remote_terminal: false,
             allow_connect: false,
+            app: false,
+            dir: None,
         };
         let mut args = args.iter();
         while let Some(flag) = args.next() {
@@ -343,8 +349,14 @@ impl RcArgs {
                 "-c" | "--continue" => parsed.continue_last = true,
                 "--allow-remote-terminal" => parsed.allow_remote_terminal = true,
                 "--allow-connect" => parsed.allow_connect = true,
+                "--app" => parsed.app = true,
+                "--dir" => parsed.dir = Some(PathBuf::from(value("--dir")?)),
                 other => bail!("unknown flag {other:?}\n{RC_USAGE}"),
             }
+        }
+        // At a terminal the folder is the one it stands in, and trusting it is a question.
+        if parsed.dir.is_some() && !parsed.app {
+            bail!("--dir goes with --app\n{RC_USAGE}");
         }
         Ok(parsed)
     }

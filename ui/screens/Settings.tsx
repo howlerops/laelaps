@@ -14,10 +14,12 @@ import { settings, setSidePanel, sidePanel } from "../config/ui";
 import { githubFailure, githubHere, githubNote, signInOptions, startGithub } from "../github";
 import { hub, imageLine, type ImagesRead, listImages, makeDefaultImage, newerImage, session, withDefault } from "../hub";
 import { disablePush, enablePush, push, pushNote } from "../push";
+import { isMac } from "../macApp";
 import { go } from "../store";
 import { openCustomizing, profileLine, ResetDialog } from "./Customize";
 import { LiveApps } from "./LiveApps";
 import { ModSettingsRows } from "./Mods";
+import { MacNotices, ThisMac } from "./ThisMac";
 
 const join = (...parts: (string | undefined | false | null)[]) => parts.filter(Boolean).join(" ");
 const FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
@@ -142,6 +144,7 @@ export function Settings(props: { onSignOut: () => void }) {
     <View class="flex-1">
       <PaneHeader title="Settings" onBack={() => go({ name: "home" })} />
       <PaneBody measure="list">
+        <ThisMac />
         <Section
           label="Notifications"
           footer={
@@ -153,7 +156,9 @@ export function Settings(props: { onSignOut: () => void }) {
           }
         >
           {() =>
-            !push().supported ? (
+            isMac ? (
+              <MacNotices />
+            ) : !push().supported ? (
               <Row title="Notifications" detail="Not available here." />
             ) : push().permission === "denied" ? (
               <Row title="Notifications" detail="Blocked in the browser's settings." />

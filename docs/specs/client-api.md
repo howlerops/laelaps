@@ -489,12 +489,13 @@ Codes, tokens, verifiers and the client secret never reach an audit row, a log o
 
 ### 5.8 Push notifications
 
-> M2-011. Web Push (RFC 8291 aes128gcm, RFC 8292 VAPID); APNs/FCM later behind the same hub
-> provider trait.
+> M2-011. Web Push (RFC 8291 aes128gcm, RFC 8292 VAPID), and Apple's push service for the iPhone
+> app (APPS-006); FCM later behind the same hub provider trait.
 
 - **`GET /v1/push/vapid-public-key`** → 200 `{ "public_key" }` (base64url, uncompressed P-256 point) (the page passes it to `pushManager.subscribe`).
 - **`POST /v1/push/subscriptions`** `{ "endpoint", "keys": { "p256dh", "auth" } }` (member) → 201,
-  or 200 with the same id when this user and device already registered the endpoint.
+  or 200 with the same id when this user and device already registered the endpoint. The iPhone app
+  sends `{ "endpoint": "apns://production/<token>" }` and no keys.
   **`DELETE /v1/push/subscriptions`** `{ "endpoint" }` → 204. Both are idempotent by the endpoint
   itself, so they are the one exception to §3: `Idempotency-Key` is accepted but not required.
 - **`GET` / `PUT /v1/push/prefs`** `{ "classes": { "approval_needed", "task_done", "task_failed", "machine_back", "pr_opened" },

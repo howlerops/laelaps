@@ -1,0 +1,35 @@
+[package]
+name = "laelaps-device"
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+description = "APPS-001: what the app's own Mac and iPhone builds do that a browser does for the web page: record sound, also while the screen is off, and keep the sign-in in the Keychain. Linked on macOS and iOS only (nsh.json \"targets\")."
+
+# Its own workspace: the repository's Cargo workspace is crates/* only.
+[workspace]
+
+[dependencies]
+nsh-core = "0.12.0"
+base64 = "0.22"
+tokio = { version = "1", default-features = false, features = ["sync"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSDate", "NSDictionary", "NSError", "NSNotification", "NSOperation", "NSString", "NSURL", "NSValue", "block2"] }
+objc2-avf-audio = { version = "0.3", features = ["AVAudioApplication", "AVAudioRecorder", "AVAudioSession", "AVAudioSessionTypes", "AVAudioSettings", "block2"] }
+security-framework = "3.7"
+
+# What a packaged app needs for it; nsh merges this into its Info.plist.
+[package.metadata.nsh.ios.infoPlist]
+NSMicrophoneUsageDescription = "Laelaps records what you say when you press Talk or Record."
+# A recording goes on while the screen is off or another app is open.
+UIBackgroundModes = ["audio"]
+
+[package.metadata.nsh.macos.infoPlist]
+NSMicrophoneUsageDescription = "Laelaps records what you say when you press Talk or Record."
+
+[package.metadata.nsh.macos.entitlements]
+"com.apple.security.device.audio-input" = true

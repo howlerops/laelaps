@@ -13,6 +13,7 @@ Writes, beside this script:
                                   maskable safe zone (a circle of radius 40% of the icon)
   web/favicon-32.png              the 16 x 16 at 2x on transparency (the tab draws it at 16 px)
   web/laelaps-1024.png            nsh.json `icon`, for the native packages
+  laelaps-mac.png                 nsh.json `icon.macos`: the same on a rounded tile with room around it
 
     python3 ui/icons/gen-mark.py --site DIR   # puts them in a packaged web app (hub-assets.sh)
 
@@ -117,6 +118,33 @@ def raster(rows, palette, size, scale, ground):
     return pixels
 
 
+# A Mac's icon is a rounded tile of 824 in the 1024, with clear space around it (Apple's grid).
+MAC_SIZE, MAC_TILE, MAC_RADIUS, MAC_SCALE = 1024, 824, 185, 44
+
+
+def mac_raster(rows, palette):
+    """The grid on the tile. Only its rounded edge is soft: 4 x 4 samples of each pixel."""
+    pixels = raster(rows, palette, MAC_SIZE, MAC_SCALE, BACKGROUND)
+    low = (MAC_SIZE - MAC_TILE) // 2
+    near, far = low + MAC_RADIUS, low + MAC_TILE - MAC_RADIUS
+
+    def inside(x, y):
+        """Sample positions in eighths of a pixel, so that nothing is rounded."""
+        dx = max(near * 8 - x, x - far * 8, 0)
+        dy = max(near * 8 - y, y - far * 8, 0)
+        return dx * dx + dy * dy <= (MAC_RADIUS * 8) ** 2
+
+    for y in range(MAC_SIZE):
+        for x in range(MAC_SIZE):
+            if not (low <= x < low + MAC_TILE and low <= y < low + MAC_TILE):
+                pixels[y][x] = (0, 0, 0, 0)
+            elif not (near <= x < far or near <= y < far):
+                hit = sum(inside(x * 8 + sx, y * 8 + sy) for sx in (1, 3, 5, 7) for sy in (1, 3, 5, 7))
+                if hit < 16:
+                    pixels[y][x] = (*pixels[y][x][:3], hit * 255 // 16) if hit else (0, 0, 0, 0)
+    return pixels
+
+
 def maskable_scale(rows, size):
     """The largest integer scale (with even padding) at which every opaque pixel's corners lie in
     the maskable safe zone: the circle of radius 0.4 * size at the centre."""
@@ -146,8 +174,12 @@ def outputs():
         "laelaps-16.svg": svg(g16, palette, "Laelaps, the 16 x 16 mark").encode(),
         "laelaps-8.svg": svg(g8, palette, "Laelaps, the 8 x 8 mark (12 px and under)").encode(),
     }
+    # The Mac menu bar draws one colour and its own: the coat is filled, the face and the collar are open.
+    coat = ["".join(letter if letter in "kdDTt" else "." for letter in row) for row in g16]
+    files["laelaps-menu.svg"] = svg(coat, dict.fromkeys("kdDTt", "#000000"), "Laelaps in the Mac menu bar").encode()
     for size, scale in ICONS.items():
         files[f"web/laelaps-{size}.png"] = png(size, size, raster(g16, palette, size, scale, BACKGROUND), False)
+    files["laelaps-mac.png"] = png(MAC_SIZE, MAC_SIZE, mac_raster(g16, palette), True)
     for size in MASKABLE:
         scale = maskable_scale(g16, size)
         files[f"web/laelaps-maskable-{size}.png"] = png(size, size, raster(g16, palette, size, scale, BACKGROUND), False)
