@@ -22,6 +22,9 @@
     "picker": true,
     "clipboard": true,
     "audio": true,
+    "windows": true,
+    "application": true,
+    "notifications": true,
     "network": {
       "hosts": [
         "*"
@@ -39,7 +42,8 @@
         "NSH_TUI_COLORS"
       ],
       "execute": [
-        "sm"
+        "sm",
+        "/usr/sbin/scutil"
       ]
     },
     "homeDir": true,
@@ -80,6 +84,26 @@
   "web": {
     "base": "/",
     "host": "./web-host.js"
+  },
+  "window": {
+    "title": "Laelaps",
+    "defaultSize": {
+      "width": 1280,
+      "height": 820
+    },
+    "minSize": {
+      "width": 420,
+      "height": 560
+    },
+    "restoreBounds": true
+  },
+  "macos": {
+    "assets": [
+      "mac/laelaps"
+    ],
+    "infoPlist": {
+      "LSApplicationCategoryType": "public.app-category.developer-tools"
+    }
   },
   "schemes": [
     "dev.howlerops.laelaps",

@@ -53,3 +53,7 @@ crates/hub/.assets.tmp/
 # wrangler local secrets (scripts/hub-test.sh writes a per-run one for the A2A Worker, M2-004b)
 .dev.vars
 __pycache__/
+
+# The program the Mac app ships, built by scripts/mac-app.sh
+ui/mac/
+ui/.nsh/
