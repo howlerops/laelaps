@@ -1,0 +1,9 @@
+✓ trial/shots.test.tsx › the hub's address (2.0s)
+✓ trial/shots.test.tsx › sign in (1.8s)
+✓ trial/shots.test.tsx › home, full (1.9s)
+✓ trial/shots.test.tsx › home, focused (1.9s)
+texts: ["Who brings what","Changed by you, 10m ago","Add","A page where a class picks who brings what to the spring picnic.","Who is it for","Parents on a phone, standing in a shop.","What it does","•","Shows what is still missing","•","Lets anyone take one thing with one press","•","Tells the organiser when the list is full","Edit the page","Comment","That's a start. Teumi can ask what's still open, one question at a time, and write the page from what you answer.","Interview me","Show me a sketch","Write the rest for me","❯","Ask Teumi about this idea"]
+✓ trial/shots.test.tsx › an idea (2.1s)
+✓ trial/shots.test.tsx › a task at work (2.1s)
+✓ trial/shots.test.tsx › nothing threw (0ms)
+✓ 7 tests: 7 passed, 0 failed (11.9s)
