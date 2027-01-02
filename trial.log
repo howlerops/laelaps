@@ -1,0 +1,13 @@
+hub http://127.0.0.1:8787 session false
+MARK settings
+state {"at":"off"}
+state {"at":"adding"}
+state {"at":"adding"}
+state {"at":"adding"}
+state {"at":"adding"}
+state {"at":"adding"}
+state {"at":"on"} folder  machines [{"machine_id":"mch_bf7f77ced9ff5e1d524afeb0b5b5ccb4","name":"sat12-dp152-d01e3f0d-9776-41d1-bc43-926f11109e25-A2A7390DB0DB","kind":"local","presence":{"state":"online","since":"2027-01-02T10:53:25.865Z"},"capabilities":{"harnesses":["codex"],"spawn":["same_dir","worktree"],"max_sessions":32,"permission_mode":"default","features":["picks","steers"]},"mine":true,"person":"Ada"}]
+MARK on
+MARK hidden
+hidden: state {"at":"on"} [{"state":"online","since":"2027-01-02T10:53:25.865Z"}]
+MARK shown

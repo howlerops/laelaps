@@ -1,0 +1,382 @@
+
+ ⛅️ wrangler 4.154.0 (update available 4.177.0)
+───────────────────────────────────────────────
+[custom build] Running: env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm && bash ../../scripts/hub-assets.sh
+[custom build] [INFO]: 🎯  Checking for the Wasm target...
+[custom build] 
+[custom build] [INFO]: ⬇️  Downloading Wasm Bindgen@0.2.129...
+[custom build] 
+[custom build] [INFO]: 🌀  Compiling to Wasm...
+[custom build] 
+[custom build]    Compiling protocol v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/protocol)
+[custom build] 
+[custom build]    Compiling fleet-mcp v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/fleet-mcp)
+[custom build] 
+[custom build]    Compiling shared-text v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/shared-text)
+[custom build] 
+[custom build]    Compiling a2a-edge v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/a2a-edge)
+[custom build]    Compiling agui-edge v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/agui-edge)
+[custom build] 
+[custom build]    Compiling hub v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/hub)
+[custom build] 
+[custom build]     Finished `wasm-release` profile [optimized] target(s) in 1m 06s
+[custom build] 
+[custom build] [INFO]: ⬇️  Downloading Wasm Opt@132...
+[custom build] 
+[custom build] [INFO]: Optimizing wasm binaries with `wasm-opt`...
+[custom build] 
+[custom build] [INFO]: ✨  Done in 1m 08s
+[custom build] [INFO]: 📦   Your wasm pkg is ready to publish at /Users/runner/work/laelaps/laelaps/crates/hub/build/.tmp.
+[custom build] 
+[custom build] [INFO]: ⬇️  Downloading Esbuild@0.28.2...
+[custom build] 
+[custom build] 
+[custom build]   index.js  39.2kb
+[custom build] 
+[custom build] ⚡ Done in 8ms
+[custom build] 
+[custom build] strip-names 
+[custom build] build/index_bg.wasm: 6330531 -> 3026661 bytes
+[custom build] 
+[custom build] gen-mark: the mark's icons are in crates/hub/.assets.tmp (favicon 32, apple-touch 180, manifest 192 and 512, maskable)
+[custom build] 
+[custom build] hub-assets: the app is at / (     150 files)
+[custom build] 
+sm-hub has access to the following bindings:
+Binding                                                                          Resource                      Mode
+env.WORKSPACE (WorkspaceDO, defined in sm-workspace)                             Durable Object                local [not connected]
+env.THREAD (Thread)                                                              Durable Object                local
+env.MACHINE (Machine)                                                            Durable Object                local
+env.FLOW (Flow, defined in sm-hub-flows)                                         Durable Object                local [not connected]
+env.EMAIL (unrestricted)                                                         Send Email                    local
+env.NOTIFY (sm-notify)                                                           Queue                         local
+env.A2A_PUSH_OUT (sm-a2a-push-out)                                               Queue                         local
+env.DB (sm-hub)                                                                  D1 Database                   local
+env.BLOBS (sm-blobs)                                                             R2 Bucket                     local
+env.BACKUPS (sm-backups)                                                         R2 Bucket                     local
+env.A2A (sm-hub-a2a)                                                             Worker                        local [not connected]
+env.DESK (laelaps-desk)                                                          Worker                        local [not connected]
+env.PAGE (laelaps-page)                                                          Worker                        local [not connected]
+env.METRICS (sm_hub_metrics)                                                     Analytics Engine Dataset      local
+env.RATE_LIMIT_API (600 requests/60s)                                            Rate Limit                    local
+env.RATE_LIMIT_SUBSCRIBE (30 requests/60s)                                       Rate Limit                    local
+env.RATE_LIMIT_UI_PROFILE (30 requests/60s)                                      Rate Limit                    local
+env.ASSETS                                                                       Assets                        local
+env.APPLE_TEAM_ID ("")                                                           Environment Variable          local
+env.APPLE_BUNDLE_ID ("")                                                         Environment Variable          local
+env.ANDROID_PACKAGE_NAME ("")                                                    Environment Variable          local
+env.ANDROID_SHA256_CERT_FINGERPRINTS ("")                                        Environment Variable          local
+env.VAPID_SUBJECT ("mailto:push@sprite-machine.invalid")                         Environment Variable          local
+env.HUB_PUBLIC_URL ("")                                                          Environment Variable          local
+env.BOOTSTRAP_OWNER_TOKEN ("(hidden)")                                           Environment Variable          local
+env.ATTACHMENT_SIGNING_KEY ("(hidden)")                                          Environment Variable          local
+env.FLEET_TOKEN_KEY ("(hidden)")                                                 Environment Variable          local
+env.DEV_FIXTURES ("(hidden)")                                                    Environment Variable          local
+env.SIGNIN_EMAIL ("(hidden)")                                                    Environment Variable          local
+env.VAPID_PRIVATE_KEY ("(hidden)")                                               Environment Variable          local
+env.VAPID_PUBLIC_KEY ("(hidden)")                                                Environment Variable          local
+
+
+Service bindings, Durable Object bindings, and Tail consumers connect to other Wrangler or Vite dev processes running locally, with their connection status indicated by [connected] or [not connected]. For more details, refer to https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/#local-development
+
+[custom build] Running: env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm
+[custom build] Running: env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm
+[custom build] Running: env ${HUB_WASM_TARGET_DIR:+CARGO_TARGET_DIR=$HUB_WASM_TARGET_DIR} worker-build --profile wasm-release && ${HUB_STRIP_BIN:-${CARGO_TARGET_DIR:-../../target}/debug/cli} wasm strip-names build/index_bg.wasm
+[custom build] [INFO]: 🎯  Checking for the Wasm target...
+[custom build] 
+[custom build] [INFO]: 🎯  Checking for the Wasm target...
+[custom build] 
+[custom build] [INFO]: 🌀  Compiling to Wasm...
+[custom build] 
+[custom build] [INFO]: 🌀  Compiling to Wasm...
+[custom build] 
+[custom build] [INFO]: 🎯  Checking for the Wasm target...
+[custom build] 
+[custom build]     Blocking
+[custom build]  waiting for file lock on package cache
+[custom build] 
+[custom build] [INFO]: 🌀  Compiling to Wasm...
+[custom build] 
+[custom build]    Compiling
+[custom build]  hub v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/hub)
+[custom build] 
+[custom build]     Blocking waiting for file lock on build directory
+[custom build] 
+[custom build]     Blocking waiting for file lock on build directory
+[custom build] 
+[custom build]    Compiling page-worker v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/page-worker)
+[custom build] 
+[custom build] warning: unused import: `Db`
+[custom build]   --> crates/page-worker/src/durable.rs:19:15
+[custom build]    |
+[custom build] 19 | use hub::db::{Db, Role, d1::D1};
+[custom build]    |               ^^
+[custom build]    |
+[custom build]    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+[custom build] 
+[custom build] 
+[custom build] warning: `page-worker` (lib) generated 1 warning
+[custom build] 
+[custom build]     Finished
+[custom build]  `wasm-release` profile [optimized] target(s) in 46.89s
+[custom build] 
+[custom build]    Compiling protocol v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/protocol)
+[custom build] 
+[custom build]    Compiling fleet-mcp v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/fleet-mcp)
+[custom build] 
+[custom build]    Compiling shared-text v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/shared-text)
+[custom build] 
+[custom build] [INFO]: Optimizing wasm binaries with `wasm-opt`...
+[custom build] 
+[custom build] [INFO]: ✨  Done in 47.92s
+[custom build] [INFO]: 📦   Your wasm pkg is ready to publish at /Users/runner/work/laelaps/laelaps/crates/page-worker/build/.tmp.
+[custom build] 
+[custom build] 
+[custom build]   index.js  29.6kb
+[custom build] 
+[custom build] ⚡ Done in 8ms
+[custom build] 
+[custom build] strip-names build/index_bg.wasm: 970024 -> 517256 bytes
+[custom build] 
+laelaps-page has access to the following bindings:
+Binding                   Resource                  Mode
+env.ROOM (PageRoom)       Durable Object            local
+env.DB (sm-hub)           D1 Database               local
+env.IDEAS ("1")           Environment Variable      local
+
+[custom build]    Compiling agui-edge v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/agui-edge)
+[custom build]    Compiling a2a-edge v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/a2a-edge)
+[custom build] 
+[custom build]    Compiling hub v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/hub)
+[custom build] 
+[custom build]    Compiling a2a-worker v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/a2a-worker)
+[custom build] 
+[custom build]     Finished `wasm-release` profile [optimized] target(s) in 1m 57s
+[custom build] 
+[custom build]    Compiling desk-worker v0.1.0 (/Users/runner/work/laelaps/laelaps/crates/desk-worker)
+[custom build] 
+[custom build] [INFO]: Optimizing wasm binaries with `wasm-opt`...
+[custom build] 
+[custom build]     Finished `wasm-release` profile [optimized] target(s) in 1m 58s
+[custom build] 
+[custom build] [INFO]: Optimizing wasm binaries with `wasm-opt`...
+[custom build] 
+[custom build] [INFO]: ✨  Done in 1m 59s
+[custom build] [INFO]: 📦   Your wasm pkg is ready to publish at /Users/runner/work/laelaps/laelaps/crates/desk-worker/build/.tmp.
+[custom build] 
+[custom build] 
+[custom build]   index.js  30.5kb
+[custom build] 
+[custom build] ⚡ Done in 18ms
+[custom build] 
+[custom build] strip-names build/index_bg.wasm: 1701567 -> 868439 bytes
+[custom build] 
+laelaps-desk has access to the following bindings:
+Binding                                                   Resource                  Mode
+env.WORKSPACE (WorkspaceDO, defined in sm-workspace)      Durable Object            local [not connected]
+env.DB (sm-hub)                                           D1 Database               local
+env.BLOBS (sm-blobs)                                      R2 Bucket                 local
+env.APP_URL ("http://localhost:8798")                     Environment Variable      local
+
+[custom build] [INFO]: ✨  Done in 2m 01s
+[custom build] [INFO]: 📦   Your wasm pkg is ready to publish at /Users/runner/work/laelaps/laelaps/crates/a2a-worker/build/.tmp.
+[custom build] 
+[custom build] 
+[custom build]   index.js  32.3kb
+[custom build] 
+[custom build] ⚡ Done in 44ms
+[custom build] 
+[custom build] strip-names build/index_bg.wasm: 5607493 -> 3094017 bytes
+[custom build] 
+sm-hub-a2a has access to the following bindings:
+Binding                                                             Resource                  Mode
+env.THREAD (Thread, defined in sm-hub)                              Durable Object            local [not connected]
+env.MACHINE (Machine, defined in sm-hub)                            Durable Object            local [not connected]
+env.FLOW (Flow, defined in sm-hub-flows)                            Durable Object            local [not connected]
+env.WORKSPACE (WorkspaceDO, defined in sm-workspace)                Durable Object            local [not connected]
+env.A2A_PUSH (sm-a2a-push-in)                                       Queue                     local
+env.DB (sm-hub)                                                     D1 Database               local
+env.BLOBS (sm-blobs)                                                R2 Bucket                 local
+env.PAGE (laelaps-page)                                             Worker                    local [not connected]
+env.RATE_LIMIT_A2A_PUSH (600 requests/60s)                          Rate Limit                local
+env.SKETCH_URL ("http://localhost:8799")                            Environment Variable      local
+
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mScheduled Workers are not automatically triggered during local development.[0m
+
+  To manually trigger a scheduled event, run:
+    curl "http://127.0.0.1:8787/cdn-cgi/local/scheduled"
+  For more details, see [4mhttps://developers.cloudflare.com/workers/configuration/cron-triggers/#test-cron-triggers-locally[0m
+
+
+⎔ Starting local server...
+sm-hub has access to the following bindings:
+Binding                                                                          Resource                      Mode
+env.WORKSPACE (WorkspaceDO, defined in sm-workspace)                             Durable Object                local [not connected]
+env.THREAD (Thread)                                                              Durable Object                local
+env.MACHINE (Machine)                                                            Durable Object                local
+env.FLOW (Flow, defined in sm-hub-flows)                                         Durable Object                local [not connected]
+env.EMAIL (unrestricted)                                                         Send Email                    local
+env.NOTIFY (sm-notify)                                                           Queue                         local
+env.A2A_PUSH_OUT (sm-a2a-push-out)                                               Queue                         local
+env.DB (sm-hub)                                                                  D1 Database                   local
+env.BLOBS (sm-blobs)                                                             R2 Bucket                     local
+env.BACKUPS (sm-backups)                                                         R2 Bucket                     local
+env.A2A (sm-hub-a2a)                                                             Worker                        local [connected]
+env.DESK (laelaps-desk)                                                          Worker                        local [connected]
+env.PAGE (laelaps-page)                                                          Worker                        local [connected]
+env.METRICS (sm_hub_metrics)                                                     Analytics Engine Dataset      local
+env.RATE_LIMIT_API (600 requests/60s)                                            Rate Limit                    local
+env.RATE_LIMIT_SUBSCRIBE (30 requests/60s)                                       Rate Limit                    local
+env.RATE_LIMIT_UI_PROFILE (30 requests/60s)                                      Rate Limit                    local
+env.ASSETS                                                                       Assets                        local
+env.APPLE_TEAM_ID ("")                                                           Environment Variable          local
+env.APPLE_BUNDLE_ID ("")                                                         Environment Variable          local
+env.ANDROID_PACKAGE_NAME ("")                                                    Environment Variable          local
+env.ANDROID_SHA256_CERT_FINGERPRINTS ("")                                        Environment Variable          local
+env.VAPID_SUBJECT ("mailto:push@sprite-machine.invalid")                         Environment Variable          local
+env.HUB_PUBLIC_URL ("")                                                          Environment Variable          local
+env.BOOTSTRAP_OWNER_TOKEN ("(hidden)")                                           Environment Variable          local
+env.ATTACHMENT_SIGNING_KEY ("(hidden)")                                          Environment Variable          local
+env.FLEET_TOKEN_KEY ("(hidden)")                                                 Environment Variable          local
+env.DEV_FIXTURES ("(hidden)")                                                    Environment Variable          local
+env.SIGNIN_EMAIL ("(hidden)")                                                    Environment Variable          local
+env.VAPID_PRIVATE_KEY ("(hidden)")                                               Environment Variable          local
+env.VAPID_PUBLIC_KEY ("(hidden)")                                                Environment Variable          local
+
+[wrangler:info] Ready on http://127.0.0.1:8787
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6073c66_0","method":"GET","path":"/healthz","status":200,"duration_ms":19}
+[wrangler:info] GET /healthz 200 OK (123688ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6073cb9_1","method":"GET","path":"/healthz","status":200,"duration_ms":0}
+[wrangler:info] GET /healthz 200 OK (8ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6073d0e_2","method":"POST","path":"/v1/auth/bootstrap","status":201,"duration_ms":55}
+[wrangler:info] POST /v1/auth/bootstrap 201 Created (65ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60827a8_4","method":"GET","path":"/v1/machines","status":200,"duration_ms":107}
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60827b3_5","method":"GET","path":"/v1/threads","status":200,"duration_ms":97}
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60827b7_6","method":"GET","path":"/v1/ideas","status":200,"duration_ms":99}
+[wrangler:info] GET /v1/machines 200 OK (183ms)
+[wrangler:info] GET /v1/threads 200 OK (181ms)
+[wrangler:info] GET /v1/ideas 200 OK (181ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6082824_7","method":"GET","path":"/v1/context","status":200,"duration_ms":36}
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6082827_9","method":"GET","path":"/v1/workspaces","status":200,"duration_ms":34}
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6082825_8","method":"GET","path":"/v1/ui/profile","status":404,"duration_ms":36}
+[wrangler:info] GET /v1/context 200 OK (226ms)
+[wrangler:info] GET /v1/workspaces 200 OK (226ms)
+[wrangler:info] GET /v1/ui/profile 404 Not Found (226ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6082861_a","method":"GET","path":"/v1/github/repos","status":200,"duration_ms":25}
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6082863_b","method":"GET","path":"/v1/workspaces","status":200,"duration_ms":24}
+[wrangler:info] GET /v1/github/repos 200 OK (37ms)
+[wrangler:info] GET /v1/workspaces 200 OK (36ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6082da7_d","method":"GET","path":"/v1/live","status":200,"duration_ms":17}
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6082da3_c","method":"GET","path":"/v1/images","status":200,"duration_ms":35}
+[wrangler:info] GET /v1/live 200 OK (76ms)
+[wrangler:info] GET /v1/images 200 OK (81ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6083a8e_f","method":"GET","path":"/v1/machines","status":200,"duration_ms":8}
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6083a8f_10","method":"GET","path":"/v1/threads","status":200,"duration_ms":9}
+[wrangler:info] GET /v1/machines 200 OK (23ms)
+[wrangler:info] GET /v1/threads 200 OK (22ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6084e29_11","method":"GET","path":"/v1/machines","status":200,"duration_ms":15}
+[wrangler:info] GET /v1/machines 200 OK (43ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6084e45_12","method":"GET","path":"/v1/threads","status":200,"duration_ms":8}
+[wrangler:info] GET /v1/threads 200 OK (46ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60856eb_13","method":"POST","path":"/v1/devices/code","status":200,"duration_ms":39}
+[wrangler:info] POST /v1/devices/code 200 OK (55ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608572c_14","method":"POST","path":"/v1/devices/approve","status":200,"duration_ms":38}
+[wrangler:info] POST /v1/devices/approve 200 OK (46ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608619d_16","method":"GET","path":"/v1/machines","status":200,"duration_ms":11}
+[wrangler:info] GET /v1/machines 200 OK (24ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60861b1_17","method":"GET","path":"/v1/threads","status":200,"duration_ms":5}
+[wrangler:info] GET /v1/threads 200 OK (33ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6086ab8_18","method":"POST","path":"/v1/devices/token","status":200,"duration_ms":53}
+[wrangler:info] POST /v1/devices/token 200 OK (59ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6086bad_19","method":"GET","path":"/v1/machines/mch_bf7f77ced9ff5e1d524afeb0b5b5ccb4/tunnel","status":101,"duration_ms":30}
+[wrangler:info] GET /v1/machines/mch_bf7f77ced9ff5e1d524afeb0b5b5ccb4/tunnel 101 Switching Protocols (40ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6087525_1a","method":"GET","path":"/v1/machines","status":200,"duration_ms":11}
+[wrangler:info] GET /v1/machines 200 OK (22ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608753a_1b","method":"GET","path":"/v1/threads","status":200,"duration_ms":4}
+[wrangler:info] GET /v1/threads 200 OK (34ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60888b4_1c","method":"GET","path":"/v1/machines","status":200,"duration_ms":11}
+[wrangler:info] GET /v1/machines 200 OK (26ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60888c6_1d","method":"GET","path":"/v1/threads","status":200,"duration_ms":4}
+[wrangler:info] GET /v1/threads 200 OK (32ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6089c35_1e","method":"GET","path":"/v1/machines","status":200,"duration_ms":6}
+[wrangler:info] GET /v1/machines 200 OK (15ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6089c40_1f","method":"GET","path":"/v1/threads","status":200,"duration_ms":4}
+[wrangler:info] GET /v1/threads 200 OK (23ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6089ce9_20","method":"GET","path":"/v1/machines","status":200,"duration_ms":6}
+[wrangler:info] GET /v1/machines 200 OK (17ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6089cf4_21","method":"GET","path":"/v1/threads","status":200,"duration_ms":4}
+[wrangler:info] GET /v1/threads 200 OK (22ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608afc3_22","method":"GET","path":"/v1/machines","status":200,"duration_ms":7}
+[wrangler:info] GET /v1/machines 200 OK (20ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608afcf_23","method":"GET","path":"/v1/threads","status":200,"duration_ms":4}
+[wrangler:info] GET /v1/threads 200 OK (24ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608c352_24","method":"GET","path":"/v1/machines","status":200,"duration_ms":11}
+[wrangler:info] GET /v1/machines 200 OK (33ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608c36a_25","method":"GET","path":"/v1/threads","status":200,"duration_ms":8}
+[wrangler:info] GET /v1/threads 200 OK (51ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608d6d4_26","method":"GET","path":"/v1/machines","status":200,"duration_ms":8}
+[wrangler:info] GET /v1/machines 200 OK (24ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608d6e4_27","method":"GET","path":"/v1/threads","status":200,"duration_ms":4}
+[wrangler:info] GET /v1/threads 200 OK (30ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608ea62_28","method":"GET","path":"/v1/machines","status":200,"duration_ms":11}
+[wrangler:info] GET /v1/machines 200 OK (36ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608ea77_29","method":"GET","path":"/v1/threads","status":200,"duration_ms":16}
+[wrangler:info] GET /v1/threads 200 OK (49ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608eb33_2a","method":"GET","path":"/v1/machines","status":200,"duration_ms":4}
+[wrangler:info] GET /v1/machines 200 OK (14ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608eb3d_2b","method":"GET","path":"/v1/threads","status":200,"duration_ms":4}
+[wrangler:info] GET /v1/threads 200 OK (21ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608eb87_2c","method":"GET","path":"/v1/ui/profile","status":404,"duration_ms":13}
+[wrangler:info] GET /v1/ui/profile 404 Not Found (36ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608f63a_2d","method":"GET","path":"/v1/machines","status":200,"duration_ms":8}
+[wrangler:info] GET /v1/machines 200 OK (18ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608f672_2e","method":"POST","path":"/v1/threads","status":201,"duration_ms":72}
+[wrangler:info] POST /v1/threads 201 Created (105ms)
+[undefined] {"queue":"sm-a2a-push-out","messages":2,"sent":0,"failed":0,"disabled":0,"retried":0}
+[wrangler:info] QUEUE sm-a2a-push-out 2/2 (23ms)
+[undefined] {"queue":"sm-notify","messages":1,"delivered":0,"skipped":0,"removed":0,"failed":0,"requeued":0,"retried":0}
+[wrangler:info] QUEUE sm-notify 1/1 (21ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608fde3_30","method":"GET","path":"/v1/machines","status":200,"duration_ms":10}
+[wrangler:info] GET /v1/machines 200 OK (23ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608fdf4_31","method":"GET","path":"/v1/threads","status":200,"duration_ms":6}
+[wrangler:info] GET /v1/threads 200 OK (32ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d608ff4c_32","method":"GET","path":"/v1/threads","status":200,"duration_ms":4}
+[wrangler:info] GET /v1/threads 200 OK (9ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60922df_33","method":"GET","path":"/v1/machines","status":200,"duration_ms":96}
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60922e7_34","method":"GET","path":"/v1/threads","status":200,"duration_ms":89}
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60922ea_35","method":"GET","path":"/v1/ui/profile","status":404,"duration_ms":88}
+[wrangler:info] GET /v1/ui/profile 404 Not Found (135ms)
+[wrangler:info] GET /v1/machines 200 OK (208ms)
+[wrangler:info] GET /v1/threads 200 OK (202ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6092352_36","method":"GET","path":"/v1/ideas","status":200,"duration_ms":62}
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6092356_37","method":"GET","path":"/v1/context","status":200,"duration_ms":58}
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6092359_38","method":"GET","path":"/v1/workspaces","status":200,"duration_ms":56}
+[wrangler:info] GET /v1/ideas 200 OK (279ms)
+[wrangler:info] GET /v1/context 200 OK (278ms)
+[wrangler:info] GET /v1/workspaces 200 OK (278ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d609239e_39","method":"GET","path":"/v1/machines/mch_bf7f77ced9ff5e1d524afeb0b5b5ccb4/tunnel","status":101,"duration_ms":6}
+[wrangler:info] GET /v1/machines/mch_bf7f77ced9ff5e1d524afeb0b5b5ccb4/tunnel 101 Switching Protocols (133ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6092404_3a","method":"GET","path":"/v1/github/repos","status":200,"duration_ms":20}
+[wrangler:info] GET /v1/github/repos 200 OK (108ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60935d9_3b","method":"GET","path":"/v1/machines","status":200,"duration_ms":6}
+[wrangler:info] GET /v1/machines 200 OK (21ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60935e5_3c","method":"GET","path":"/v1/threads","status":200,"duration_ms":5}
+[wrangler:info] GET /v1/threads 200 OK (27ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d609495b_3d","method":"GET","path":"/v1/machines","status":200,"duration_ms":7}
+[wrangler:info] GET /v1/machines 200 OK (19ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d609496b_3e","method":"GET","path":"/v1/threads","status":200,"duration_ms":3}
+[wrangler:info] GET /v1/threads 200 OK (26ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6095ce1_3f","method":"GET","path":"/v1/machines","status":200,"duration_ms":9}
+[wrangler:info] GET /v1/machines 200 OK (21ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d6095cf3_40","method":"GET","path":"/v1/threads","status":200,"duration_ms":6}
+[wrangler:info] GET /v1/threads 200 OK (32ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d609706b_41","method":"GET","path":"/v1/machines","status":200,"duration_ms":10}
+[wrangler:info] GET /v1/machines 200 OK (22ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d609707c_42","method":"GET","path":"/v1/threads","status":200,"duration_ms":5}
+[wrangler:info] GET /v1/threads 200 OK (31ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60983a4_43","method":"GET","path":"/v1/machines","status":200,"duration_ms":4}
+[wrangler:info] GET /v1/machines 200 OK (11ms)
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60983ee_44","method":"GET","path":"/v1/machines","status":200,"duration_ms":12}
+[undefined] {"level":"info","msg":"request","request_id":"req_1a2d60983f0_45","method":"GET","path":"/v1/threads","status":200,"duration_ms":10}
+[wrangler:info] GET /v1/machines 200 OK (24ms)
+[wrangler:info] GET /v1/threads 200 OK (23ms)
