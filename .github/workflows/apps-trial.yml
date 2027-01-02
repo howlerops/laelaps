@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [macos, ios, android]
+        target: [macos, ios]
         nsh: [v0.12.0]
     runs-on: ${{ matrix.target == 'android' && 'ubuntu-latest' || 'macos-26' }}
     timeout-minutes: 45
@@ -46,10 +46,13 @@ jobs:
         with:
           path: ~/.nsh/builds
           key: apps-trial-${{ matrix.target }}-${{ matrix.nsh }}-${{ hashFiles('ui/nsh.lock', 'ui/ext/**') }}
+      - run: mkdir -p shots
       - name: Type check
-        run: nsh --version; mkdir -p shots; nsh check 2>&1 | tail -40
+        if: false
+        run: nsh --version; nsh check 2>&1 | tail -40
         continue-on-error: true
       - name: Pictures of today's screens
+        if: false
         timeout-minutes: 12
         continue-on-error: true
         run: nsh test trial/shots.test.tsx --target ${{ matrix.target }} ${{ matrix.nsh != 'v0.9.0' && '--headless' || '' }} -v 2>&1 | tee shots/test.log | tail -150
@@ -61,14 +64,14 @@ jobs:
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" shots:claude/apps-shots-${{ matrix.target }}-${{ matrix.nsh }}
       - name: Package (Mac)
         timeout-minutes: 12
-        if: matrix.target == 'macos' && !cancelled()
+        if: false && matrix.target == 'macos'
         run: |
           nsh package App.tsx --target macos 2>&1 | tee shots/package.log
           find .nsh/out -maxdepth 4; du -sh .nsh/out/*; cat .nsh/out/*.app/Contents/Info.plist
           open .nsh/out/Laelaps.app; sleep 12; pgrep -fl Laelaps; perl -e 'alarm 20; exec @ARGV' screencapture -x shots/packaged.png
       - name: Package (iPhone)
         timeout-minutes: 12
-        if: matrix.target == 'ios' && !cancelled()
+        if: false && matrix.target == 'ios'
         run: |
           nsh package App.tsx --target ios-simulator 2>&1 | tee shots/package.log
           D=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone 17 Pro \([0-9A-F-]+\)' | grep -oE '[0-9A-F-]{36}')
@@ -88,8 +91,10 @@ jobs:
         if: matrix.target == 'ios' && matrix.nsh != 'v0.9.0' && !cancelled()
         working-directory: ui/trial/record
         run: |
+          rustup target add aarch64-apple-ios-sim
           nsh package App.tsx --target ios-simulator 2>&1 | tee ../../shots/record.log
-          D=$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -1); ID=dev.howlerops.laelaps.recordtrial
+          D=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone 17 Pro \([0-9A-F-]+\)' | grep -oE '[0-9A-F-]{36}'); ID=dev.howlerops.laelaps.recordtrial
+          xcrun simctl boot "$D"; xcrun simctl bootstatus "$D" > /dev/null
           plutil -p .nsh/out/RecordTrial.app/Info.plist | tee -a ../../shots/record.log
           xcrun simctl install "$D" .nsh/out/RecordTrial.app; xcrun simctl privacy "$D" grant microphone $ID
           xcrun simctl launch "$D" $ID; sleep 10; xcrun simctl io "$D" screenshot ../../shots/record.png
