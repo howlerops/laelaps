@@ -32,6 +32,8 @@ const AGENT_OPEN_MAX: i64 = 40;
 const LISTED_MAX: usize = 1000;
 /// Most comments that go to an agent with one question.
 pub const SENT_MAX: usize = 50;
+/// Most versions looked through for the words of a change that the page didn't say when it was suggested.
+const NEAR: usize = 8;
 /// How often a page is read again when somebody saves it at the same moment.
 const TRIES: usize = 4;
 /// Most characters of the page's words in a line for the agent: it has the page.
@@ -187,6 +189,12 @@ fn only_one(page: &str, quote: &str) -> Option<std::ops::Range<usize>> {
     (!page[next..].contains(quote)).then(|| at..at + quote.len())
 }
 
+fn words_twice() -> ApiError {
+    let why =
+        "the page says these words in more than one place that looks the same; quote more of it";
+    ApiError::new(409, "words_twice", why)
+}
+
 /// `409` where the page doesn't say any more what a suggested change would change.
 fn words_changed() -> ApiError {
     let why = "somebody changed these words on the page since";
@@ -211,9 +219,13 @@ impl<D: Db> Writer<'_, D> {
         // Without what stood around the words, nobody could tell them from others later.
         if !said.quote.is_empty() && said.before.is_empty() && said.after.is_empty() {
             let idea = get(self.db, self.caller, id).await?;
-            (said.before, said.after) = only_one(str_of(&idea, "body"), &said.quote)
-                .map(|at| around(str_of(&idea, "body"), &at))
-                .unwrap_or_default();
+            let page = str_of(&idea, "body");
+            match only_one(page, &said.quote) {
+                Some(at) => (said.before, said.after) = around(page, &at),
+                None if said.change.is_none() => {}
+                None if page.contains(&said.quote) => return Err(words_twice()),
+                None => return Err(words_changed()),
+            }
         }
         self.say(id, &id_of, None, said).await
     }
@@ -236,11 +248,7 @@ impl<D: Db> Writer<'_, D> {
             &said.after,
         );
         if said.change.is_some() && found == Place::Many {
-            return Err(ApiError::new(
-                409,
-                "words_twice",
-                "the page says these words in more than one place that looks the same; quote more of it",
-            ));
+            return Err(words_twice());
         }
         let version = match found {
             Place::At(_) => idea["version"].as_i64(),
@@ -419,24 +427,23 @@ impl<D: Db> Writer<'_, D> {
         comment: &Value,
         page: &str,
     ) -> Result<Option<std::ops::Range<usize>>, ApiError> {
-        let found = |text: &str| {
-            let (before, after) = (str_of(comment, "before"), str_of(comment, "after"));
-            match place(text, str_of(comment, "quote"), before, after) {
-                Place::At(at) => Some(at),
-                _ => None,
-            }
-        };
-        let sql = "SELECT v.body FROM idea_comments c \
-             JOIN idea_versions v ON v.idea_id = c.idea_id AND v.number = c.version \
-             WHERE c.id = ? AND c.idea_id = ? AND v.deleted_at_ms IS NULL";
+        // The version that it was made on. Where that one didn't say the words yet, or not any more, because
+        // somebody was writing just then, one from around that time does.
+        let sql = format!(
+            "SELECT v.body FROM idea_comments c JOIN idea_versions v ON v.idea_id = c.idea_id \
+             WHERE c.id = ? AND c.idea_id = ? AND v.deleted_at_ms IS NULL \
+             AND (c.version IS NULL OR v.number = c.version) \
+             ORDER BY ABS(v.created_at_ms - c.created_at_ms), v.number DESC LIMIT {NEAR}"
+        );
         let params = [str_of(comment, "id").into(), id.into()];
-        let was = self.db.query(sql, &params).await.map_err(failed)?;
-        let Some(was) = was.first() else {
-            // Nobody saved that page, or its words are deleted: only what still stands exactly so will do.
-            return Ok(found(page));
-        };
-        let was = text(was, "body").map_err(failed)?;
-        Ok(found(&was).and_then(|at| follow(&was, &at, page)))
+        let (before, after) = (str_of(comment, "before"), str_of(comment, "after"));
+        for was in self.db.query(&sql, &params).await.map_err(failed)? {
+            let was = text(&was, "body").map_err(failed)?;
+            if let Place::At(at) = place(&was, str_of(comment, "quote"), before, after) {
+                return Ok(follow(&was, &at, page));
+            }
+        }
+        Ok(None)
     }
 
     /// `DELETE /v1/ideas/{id}/comments/{comment_id}`: its words are gone for good, and those of its answers.

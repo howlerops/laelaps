@@ -1606,11 +1606,11 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   created_at_ms}`. Everybody who may write (`member`) may add, answer, settle, accept and delete any of them; a
   `viewer` reads them.
   - `quote` is the words of the page that it is on, as they are written there, `""` for the whole page, and
-    `before` and `after` up to 120 characters around them. The page goes on changing: a comment is found
-    again by these words, and where they are there more than once by what stands around them. Words that
-    read the same, with nothing left of what stood around them, are others: then it is on words that are gone
-    (`ui/places.ts` marks the likeliest place). Left out, the hub fills `before` and `after` in where
-    the page says `quote` once.
+    `before` and `after` the 120 characters around them, or fewer where the page begins or ends there. The page
+    goes on changing: a comment is found again by these words, and where they are there more than once by what
+    stands around them. Words that read the same, with nothing left of what stood around them, are others: then
+    it is on words that are gone (`ui/places.ts` marks the likeliest place). Left out, the hub fills `before`
+    and `after` in where the page says `quote` once.
   - With `change` it suggests other words in place of `quote`, `""` to take them out. It changes nothing until
     somebody accepts it. Accepting writes the page's next version, by whoever accepted it, with
     `by.accepted: {id, name, agent?}` for whose change it was, and marks the suggestion in the same statement:

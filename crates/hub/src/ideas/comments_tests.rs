@@ -154,8 +154,7 @@ fn a_suggested_change_waits_for_a_yes_and_then_is_a_version() {
 #[test]
 fn a_change_goes_to_its_words_wherever_they_are_by_now() {
     let w = world();
-    let second =
-        json!({ "quote": "bakers", "before": "day, for ", "after": ".\n", "change": "cooks" });
+    let second = json!({ "quote": "bakers", "before": &PAGE[..PAGE.len() - 8], "after": ".\n", "change": "cooks" });
     let id = id_of(say(&w, &w.ben, second));
     // Somebody writes before it, and the words stand there twice.
     write(&w, &format!("For bakers, new.\n\n{PAGE}"));
@@ -194,9 +193,9 @@ fn words_that_only_read_the_same_are_not_changed() {
         accept(&w, &w.ann, &other).unwrap_err().code,
         "words_changed"
     );
-    write(&w, "- Ship: yes\n- Price: yes\n- Ship: yes\n");
+    write(&w, "- Price: yes\n- Ship: yes\n- Tea: no\n");
     accept(&w, &w.ann, &other).expect("its own line is back");
-    assert_eq!(w.now()["body"], "- Ship: yes\n- Price: yes\n- Ship: no\n");
+    assert_eq!(w.now()["body"], "- Price: yes\n- Ship: no\n- Tea: no\n");
 }
 
 #[test]
@@ -214,12 +213,14 @@ fn one_line_takes_two_changes_and_words_that_nobody_saved_yet_wait_for_it() {
         "{body}"
     );
 
-    // Picked while the page was being written: the words are on it once that is saved.
-    let soon =
-        json!({ "quote": "cakes", "before": "\nAnd ", "after": " too.\n", "change": "pies" });
+    // Picked while the page was being written: the words are on it once that is saved, wherever they go then.
+    let more = format!("{body}\nAnd cakes too.\n");
+    let (before, after) = more.split_once("cakes").expect("cakes");
+    let soon = json!({ "quote": "cakes", "before": before, "after": after, "change": "pies" });
     let soon = id_of(say(&w, &w.ben, soon));
     assert_eq!(accept(&w, &w.ann, &soon).unwrap_err().code, "words_changed");
-    write(&w, &format!("{body}\nAnd cakes too.\n"));
+    write(&w, &more);
+    write(&w, &format!("New.\n{more}"));
     accept(&w, &w.ann, &soon).expect("accept");
     let now = w.now()["body"].as_str().expect("body").to_owned();
     assert!(now.ends_with("And pies too.\n"), "{now}");

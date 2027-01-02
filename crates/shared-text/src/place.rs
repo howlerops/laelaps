@@ -22,27 +22,26 @@ pub enum Place {
     Gone,
 }
 
-/// Where `text` says `quote` with exactly `before` before it and `after` after it. What is shorter than
-/// [`AROUND`] may have been cut short by the start or the end of the text, which then tells two apart.
+/// Where `text` says `quote` with exactly `before` before it and `after` after it: [`AROUND`] characters, or
+/// fewer where the text begins or ends there.
 pub fn place(text: &str, quote: &str, before: &str, after: &str) -> Place {
     if quote.is_empty() {
         return Place::Gone;
     }
-    let all = every(text, &[before, quote, after].concat());
+    let all = [before, quote, after].concat();
     let whole = |around: &str| around.chars().count() < AROUND;
-    let size = before.len() + quote.len() + after.len();
-    let edges: Vec<usize> = all
-        .iter()
-        .copied()
-        .filter(|at| (!whole(before) || *at == 0) && (!whole(after) || at + size == text.len()))
-        .collect();
-    match (&all[..], &edges[..]) {
-        ([], _) => Place::Gone,
-        ([at], _) | (_, [at]) => {
-            let at = at + before.len();
-            Place::At(at..at + quote.len())
-        }
-        _ => Place::Many,
+    let found = match (whole(before), whole(after)) {
+        (true, true) => (text == all).then_some(0),
+        (true, false) => text.starts_with(&all).then_some(0),
+        (false, true) => text.ends_with(&all).then(|| text.len() - all.len()),
+        (false, false) => match once(text, &all) {
+            Ok(found) => found,
+            Err(Twice) => return Place::Many,
+        },
+    };
+    match found.map(|at| at + before.len()) {
+        Some(at) => Place::At(at..at + quote.len()),
+        None => Place::Gone,
     }
 }
 
@@ -51,13 +50,11 @@ pub fn place(text: &str, quote: &str, before: &str, after: &str) -> Place {
 pub fn follow(old: &str, at: &Range<usize>, new: &str) -> Option<Range<usize>> {
     along(old, at, new).or_else(|| {
         let quote = &old[at.clone()];
-        if quote.chars().count() < LONG || every(old, quote).len() != 1 {
+        if quote.chars().count() < LONG || !matches!(once(old, quote), Ok(Some(_))) {
             return None;
         }
-        match every(new, quote)[..] {
-            [at] => Some(at..at + quote.len()),
-            _ => None,
-        }
+        let at = once(new, quote).ok()??;
+        Some(at..at + quote.len())
     })
 }
 
@@ -68,21 +65,66 @@ fn along(old: &str, at: &Range<usize>, new: &str) -> Option<Range<usize>> {
     let line = |at: usize| from.partition_point(|start| *start <= at) - 1;
     let (first, last) = (line(at.start), line(at.end));
     let now = lines(&pairing(&a, &b)?, a.len());
-    if let Some((there, true)) = now[first]
-        && (first..=last).all(|n| now[n] == Some((there + n - first, true)))
-    {
+    if let Some((there, true)) = now[first] {
+        if !stand(&a, &b, &now, first..last + 1) {
+            return None;
+        }
         let start = to[there] + at.start - from[first];
         return Some(start..start + at.len());
     }
     let (there, _) = now[first].filter(|_| first == last)?;
+    if !known(&a, &b, &now, &(first..last + 1), there) {
+        return None;
+    }
     let within = at.start - from[first]..at.end - from[first];
     let start = to[there] + beside(a[first], &within, b[there])?;
     Some(start..start + at.len())
 }
 
-/// What became of each line: the one it is now, and whether it says the same. Lines that were reworded in
-/// place are as many as before.
-fn lines(steps: &[Step], all: usize) -> Vec<Option<(usize, bool)>> {
+/// Whether the parts `some` of `a` stand in `b` as they did, side by side, and are themselves: no more of
+/// them read the same than did, and where others do, they are [`known`].
+fn stand(a: &[&str], b: &[&str], now: &[Now], some: Range<usize>) -> bool {
+    let Some((there, true)) = now[some.start] else {
+        return false;
+    };
+    if some
+        .clone()
+        .any(|n| now[n] != Some((there + n - some.start, true)))
+    {
+        return false;
+    }
+    let words = &a[some.clone()];
+    let (then, today) = (count(a, words), count(b, words));
+    today <= then && (then == 1 || known(a, b, now, &some, there))
+}
+
+fn count(all: &[&str], words: &[&str]) -> usize {
+    all.windows(words.len()).filter(|w| *w == words).count()
+}
+
+/// People know which of several they look at by the nearest part before it that stands there once, or else
+/// the nearest one after it. Whether that one still stands by `some`, which are at `there` now, with no
+/// others that read the same come in between.
+fn known(a: &[&str], b: &[&str], now: &[Now], some: &Range<usize>, there: usize) -> bool {
+    let words = &a[some.clone()];
+    let alone = |n: &usize| a[*n].contains(char::is_alphanumeric) && count(a, &a[*n..n + 1]) == 1;
+    let before = (0..some.start).rev().find(alone);
+    let Some(one) = before.or_else(|| (some.end..a.len()).find(alone)) else {
+        return count(a, words) == 1;
+    };
+    let Some((by, true)) = now[one] else {
+        return false;
+    };
+    let between = |from: usize, to: usize| from.min(to)..from.max(to);
+    count(&b[between(by, there)], words) <= count(&a[between(one, some.start)], words)
+}
+
+/// Where a part is now, and whether it says the same.
+type Now = Option<(usize, bool)>;
+
+/// What became of each part. One between two others that stayed was reworded there; of several nobody can
+/// say which is which.
+fn lines(steps: &[Step], all: usize) -> Vec<Now> {
     let mut now = vec![None; all];
     let (mut old, mut new) = (0, 0);
     let (mut dropped, mut put) = (0, 0);
@@ -91,10 +133,8 @@ fn lines(steps: &[Step], all: usize) -> Vec<Option<(usize, bool)>> {
             Some(Step::Drop(_)) => dropped += 1,
             Some(Step::Put(_)) => put += 1,
             _ => {
-                if dropped == put {
-                    for n in 0..dropped {
-                        now[old + n] = Some((new + n, false));
-                    }
+                if dropped == 1 && put == 1 {
+                    now[old] = Some((new, false));
                 }
                 (old, new) = (old + dropped, new + put);
                 (dropped, put) = (0, 0);
@@ -114,25 +154,21 @@ fn beside(old: &str, at: &Range<usize>, new: &str) -> Option<usize> {
     let (a, b) = (words(old), words(new));
     let (from, to) = (starts(&a, 0), starts(&b, 0));
     let now = lines(&pairing(&a, &b)?, a.len());
-    let kept = |n: usize| now[n].filter(|(_, same)| *same).map(|(there, _)| there);
-    let (mut first, mut next) = (None, 0);
+    let mut some = a.len()..0;
     let (mut rest, mut stayed) = (0, 0);
     for (n, word) in a.iter().enumerate() {
         if from[n] < at.end && from[n] + word.len() > at.start {
-            let there = kept(n)?;
-            match first {
-                None => first = Some(to[there] + at.start - from[n]),
-                Some(_) if there != next => return None,
-                Some(_) => {}
-            }
-            next = there + 1;
+            some = some.start.min(n)..n + 1;
         } else {
             let letters = word.chars().filter(|c| c.is_alphanumeric()).count();
             rest += letters;
-            stayed += kept(n).map_or(0, |_| letters);
+            stayed += now[n].filter(|(_, same)| *same).map_or(0, |_| letters);
         }
     }
-    first.filter(|_| rest == 0 || stayed * 2 > rest)
+    if some.is_empty() || !stand(&a, &b, &now, some.clone()) || (rest > 0 && stayed * 2 <= rest) {
+        return None;
+    }
+    now[some.start].map(|(there, _)| to[there] + at.start - from[some.start])
 }
 
 /// Where each part starts, with `gap` bytes between two.
@@ -146,19 +182,18 @@ fn starts(parts: &[&str], gap: usize) -> Vec<usize> {
     parts.iter().map(next).collect()
 }
 
-/// Everywhere that `text` says `words`, also where two share some.
-fn every(text: &str, words: &str) -> Vec<usize> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(found) = text[from..].find(words) {
-        let at = from + found;
-        out.push(at);
-        match text[at..].chars().next() {
-            Some(c) => from = at + c.len_utf8(),
-            None => break,
-        }
+struct Twice;
+
+/// Where `text` says `words`, when it does so no more than once.
+fn once(text: &str, words: &str) -> Result<Option<usize>, Twice> {
+    let Some(at) = text.find(words) else {
+        return Ok(None);
+    };
+    let next = at + text[at..].chars().next().map_or(1, char::len_utf8);
+    match text.get(next..).is_some_and(|rest| rest.contains(words)) {
+        true => Err(Twice),
+        false => Ok(Some(at)),
     }
-    out
 }
 
 /// What stands around `at` in `text`, up to [`AROUND`] characters each way.
