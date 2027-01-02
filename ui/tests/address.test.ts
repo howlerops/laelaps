@@ -47,3 +47,10 @@ test("the hub's return from GitHub names its parameters, nothing else", () => {
   expect(addressTarget("https://hub.example.com/elsewhere#/auth/github?code=x&state=y")).toBe(null);
   expect(addressTarget("https://hub.example.com/#/auth/githubx?code=x")).toBe(null);
 });
+
+test("the app's own address brings GitHub's answer, and nothing else", () => {
+  expect(addressTarget("dev.howlerops.laelaps://auth/github?code=oac_1&state=s1")).toEqual({ kind: "github", params: "code=oac_1&state=s1" });
+  for (const other of [`dev.howlerops.laelaps://signin#token=${TOKEN}`, "dev.howlerops.laelaps://device?user_code=ABCD-EFGH", "dev.howlerops.laelaps://auth/github/x?code=1", "dev.howlerops.spritemachine://auth/github?code=1"]) {
+    expect(addressTarget(other)).toBe(null);
+  }
+});

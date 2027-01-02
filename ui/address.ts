@@ -15,6 +15,8 @@ export type Target =
   | { kind: "repos" }
   | { kind: "github"; params: string };
 
+/** Where a GitHub sign-in that began in the Mac or phone app comes back to (the hub's `APP_CALLBACK`). */
+export const APP_GITHUB = "dev.howlerops.laelaps://auth/github";
 const ID = /^[A-Za-z0-9_.-]{1,128}$/;
 const TOKEN = /^sml_[0-9a-f]{64}$/;
 const USER_CODE = /^[A-Za-z0-9-]{1,16}$/;
@@ -29,6 +31,8 @@ export function signinToken(text: string): string | null {
 
 /** The screen `address` (the page's, `https://hub/...`) names, or null for none. */
 export function addressTarget(address: string | null): Target | null {
+  // A link any page can open, so nothing but GitHub's answer: that counts only where it was asked for.
+  if (address?.startsWith(`${APP_GITHUB}?`)) return { kind: "github", params: address.slice(APP_GITHUB.length + 1) };
   if (!address || !/^https?:\/\//.test(address)) return null;
   let url: URL;
   try {

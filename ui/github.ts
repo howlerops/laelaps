@@ -1,5 +1,6 @@
 // Sign in with GitHub (M2-003i; client-api.md §5.9, the hub's flow in crates/hub/src/auth/github.rs),
-// with PKCE S256, on the hub's own web page only (GitHub returns to that one address):
+// with PKCE S256, on the hub's own web page and in the Mac and phone apps (GitHub's answer comes back
+// to those two addresses only). In an app the browser does the signing in, and opens the app again:
 //
 //   start:   a fresh verifier and state are kept in the app's storage (one pending sign-in or
 //            link, single use, 10 minutes), then the page goes, in this tab, to the hub's authorize
@@ -15,7 +16,8 @@
 //
 // The verifier is never in a URL: only in storage and in that one POST body.
 
-import { host, platform, signal, Storage, UrlScheme } from "nsh";
+import { host, openUrl, platform, signal, Storage, UrlScheme } from "nsh";
+import { APP_GITHUB } from "./address";
 import { ApiError, pageOrigin, request, type Session } from "./hub";
 
 const PENDING_KEY = "laelaps.github.pending";
@@ -50,7 +52,7 @@ export function githubFailure(error: unknown): string {
   if (code === "access_denied") return "This GitHub account has no access here. If somebody invited you, ask which GitHub account they invited. If you signed in by email before, do that, then link GitHub in Settings.";
   if (code === "already_linked") return "That GitHub account is already linked to another member.";
   if (code === "state") return "That GitHub sign-in was not started here, or it expired. Try again.";
-  if (code === "open") return "GitHub sign-in works only on Laelaps's own web page.";
+  if (code === "open") return "GitHub sign-in could not be opened here.";
   if (code === "busy") return "Too many tries. Wait a minute, then try again.";
   if (code === "network") return "Can't reach Laelaps right now. Try again.";
   return "The GitHub sign-in did not complete. Try again.";
@@ -73,9 +75,14 @@ export async function challengeOf(verifier: string): Promise<string> {
   return base64url(new Uint8Array(digest));
 }
 
-/** Whether GitHub can be offered here: the web page the hub itself serves. */
+/** The apps that the system opens by their own address. */
+const inApp = () => platform.os === "macos" || platform.os === "ios" || platform.os === "android";
+
+/** Whether GitHub can be offered here: the web page the hub itself serves, or an app. */
 export function githubHere(base: string | null): boolean {
-  if (platform.os !== "web" || !base) return false;
+  if (!base) return false;
+  if (inApp()) return true;
+  if (platform.os !== "web") return false;
   try {
     return host.available() && pageOrigin(UrlScheme.url()) === base;
   } catch {
@@ -111,7 +118,7 @@ export async function startGithub(base: string, link = false, options: LinkOptio
   if (!githubHere(base)) throw new GithubError("open");
   const verifier = randomToken(32);
   const state = randomToken(16);
-  const redirect_uri = `${base}${CALLBACK_PATH}`;
+  const redirect_uri = inApp() ? APP_GITHUB : `${base}${CALLBACK_PATH}`;
   const params = { redirect_uri, code_challenge: await challengeOf(verifier), code_challenge_method: "S256", state };
   let url: string;
   if (link) {
@@ -123,7 +130,12 @@ export async function startGithub(base: string, link = false, options: LinkOptio
   }
   const pending: Pending = { verifier, state, redirect_uri, hub: base, link, at: Date.now(), ...(link && options.back && BACKS.includes(options.back) ? { back: options.back } : {}) };
   await Storage.setItem(PENDING_KEY, JSON.stringify(pending));
-  const went = (await host.call("nav.go", { url })) === true;
+  const went = inApp()
+    ? await openUrl(url).then(
+        (said) => said.opened,
+        () => false,
+      )
+    : (await host.call("nav.go", { url })) === true;
   if (!went) {
     await Storage.removeItem(PENDING_KEY);
     throw new GithubError("open");
