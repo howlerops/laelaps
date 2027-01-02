@@ -1,0 +1,89 @@
+name: iphone-release
+
+# APPS-007: the iPhone app on TestFlight: signed with the Apple developer account and handed to App Store
+# Connect, for the testers named there. Started by hand only. It never submits the app to the App Store, and
+# what Apple asks about a build (encryption, testing notes) is answered there by the account's holder.
+#
+# Its secrets live in the `iphone-release` environment, which only main may use (Settings, Environments),
+# so a workflow on another branch cannot read them:
+#   IOS_CERTIFICATE           the Apple Distribution certificate with its key (.p12, base64)
+#   IOS_CERTIFICATE_PASSWORD  its password
+#   IOS_PROFILE               the App Store profile of dev.howlerops.laelaps, with push (base64)
+#   APPLE_API_KEY             the App Store Connect API key (.p8, as it is)
+#   APPLE_API_KEY_ID, APPLE_API_ISSUER
+#   APPLE_APP_ID              the app's number in App Store Connect
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version people see, such as 1.0.0
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-release
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    environment: iphone-release
+    timeout-minutes: 120
+    env:
+      NSH_VERSION: v0.12.0
+      VERSION: ${{ inputs.version }}
+      BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The version is one
+        run: '[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a version: $VERSION"; exit 1; }'
+      - name: Toolchain (from rust-toolchain.toml)
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-ios
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - name: The certificate, in a keychain of this run
+        env:
+          CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+        run: |
+          chain="$RUNNER_TEMP/release.keychain-db"; word=$(uuidgen)
+          base64 -d <<< "$CERTIFICATE" > "$RUNNER_TEMP/c.p12"
+          security create-keychain -p "$word" "$chain"
+          security set-keychain-settings -lut 7200 "$chain"
+          security unlock-keychain -p "$word" "$chain"
+          security import "$RUNNER_TEMP/c.p12" -k "$chain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/c.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$word" "$chain" > /dev/null
+          security list-keychains -d user -s "$chain" login.keychain-db
+          id=$(security find-identity -v -p codesigning "$chain" | sed -n 's/.*"\(Apple Distribution: .*\)"/\1/p' | head -1)
+          [[ -n $id ]] || { echo "no Apple Distribution certificate"; exit 1; }
+          echo "SIGN=$id" >> "$GITHUB_ENV"
+      - name: The app
+        env:
+          PROFILE: ${{ secrets.IOS_PROFILE }}
+        working-directory: ui
+        run: |
+          base64 -d <<< "$PROFILE" > "$RUNNER_TEMP/Laelaps.mobileprovision"
+          nsh package App.tsx --target ios --id dev.howlerops.laelaps --app-version "$VERSION" --build "$BUILD" \
+            --sign "$SIGN" --profile "$RUNNER_TEMP/Laelaps.mobileprovision"
+      - name: To TestFlight
+        env:
+          KEY: ${{ secrets.APPLE_API_KEY }}
+          NSH_APP_STORE_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          NSH_APP_STORE_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER }}
+          NSH_APP_STORE_APP_ID: ${{ secrets.APPLE_APP_ID }}
+        working-directory: ui
+        run: |
+          key="$RUNNER_TEMP/key.p8"; (umask 077; printf '%s\n' "$KEY" > "$key")
+          nsh publish ios .nsh/out/Laelaps.ipa --private-key "$key" --testflight-only
+      - name: The certificate leaves with the run
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/key.p8" "$RUNNER_TEMP/Laelaps.mobileprovision"
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
