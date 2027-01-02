@@ -117,7 +117,9 @@ for (const size of ["wide", "phone"] as const) {
   test(`${size}: files go with the question they were picked for, three at most`, async () => {
     const files = [filed(1, "plan.pdf", "application/pdf"), filed(2, "shed.jpg", "image/jpeg"), filed(3, "memo.m4a", "audio/mp4"), filed(4, "IMG_1.HEIC", "image/heic"), filed(5, "a.txt", "text/plain"), filed(6, "b.csv", "text/csv")];
     let answer: Stub = { status: 409, body: { error: "old_runner", message: "Laelaps on macbook is too old for this" } };
-    const net = { ...network({ body: { thread_id: null, computer: mac, computers: [mac] } }, () => answer), [`GET ${HUB}/v1/ideas/id_1/files`]: { body: { files, deleted: [] } } };
+    // The page reads it again every few seconds, so it has to know the conversation once there is one.
+    let thread: string | null = null;
+    const net = { ...network(() => ({ body: { thread_id: thread, computer: mac, computers: [mac] } }), () => answer), [`GET ${HUB}/v1/ideas/id_1/files`]: { body: { files, deleted: [] } } };
     const app = await start(net, size);
     const pick = async (n: number) => {
       if (size === "phone") await app.press("id:back");
@@ -142,6 +144,7 @@ for (const size of ["wide", "phone"] as const) {
     await app.waitFor("text:Laelaps on macbook is too old for this. Update it there, then run laelaps rc again.");
     expect(app.shows("id:ask-file-idf_1")).toBe(true);
     answer = { status: 202, body: { thread_id: "th_1", task_id: "tk_1", computer: mac } };
+    thread = "th_1";
     await app.press("id:ask-send");
     await app.waitFor("id:ask-sent");
     expect(asks(app).map((r) => JSON.parse(r.body!))).toEqual([1, 2].map(() => ({ text: "What do they say?", files: ["idf_1", "idf_2"] })));

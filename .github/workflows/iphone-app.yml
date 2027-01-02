@@ -1,0 +1,68 @@
+name: iphone-app
+
+# APPS-006: the iPhone app builds, opens in a simulator and shows its first screen; the build for real
+# phones is made too, unsigned. Nothing here signs or releases anything.
+on:
+  pull_request:
+    branches: [main]
+    # What is the apps' alone. The screens are tested with the web page's (rust.yml).
+    paths:
+      - ui/nsh.json
+      - ui/applePush.ts
+      - 'ui/ext/**'
+      - .github/workflows/iphone-app.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 75
+    env:
+      NSH_VERSION: v0.12.0
+      ID: dev.howlerops.laelaps
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (from rust-toolchain.toml)
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - name: Cache nsh's builds of the app's Rust
+        uses: actions/cache/restore@v4
+        id: builds
+        with:
+          path: ~/.nsh/builds
+          key: nsh-ios-${{ env.NSH_VERSION }}-${{ hashFiles('ui/nsh.lock', 'ui/ext/**', 'crates/mod-sandbox/**') }}
+          restore-keys: nsh-ios-${{ env.NSH_VERSION }}-
+      - name: The app for a simulator
+        run: nsh package App.tsx --target ios-simulator --id "$ID"
+      - name: It opens and stays open
+        run: |
+          D=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone 17 Pro \([0-9A-F-]+\)' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$D"; xcrun simctl bootstatus "$D" > /dev/null
+          xcrun simctl install "$D" .nsh/out/Laelaps.app
+          xcrun simctl launch "$D" "$ID"; sleep 15
+          xcrun simctl io "$D" screenshot first.png
+          xcrun simctl spawn "$D" launchctl list | grep "UIKitApplication:$ID"
+      - name: The app for a phone, unsigned
+        run: |
+          nsh package App.tsx --target ios --id "$ID" --out .nsh/phone
+          plutil -p .nsh/phone/Laelaps.app/Info.plist | grep -A4 'UIBackgroundModes\|NSMicrophoneUsageDescription'
+          git diff --exit-code nsh.lock
+      - name: Keep nsh's builds
+        if: steps.builds.outputs.cache-hit != 'true' && !cancelled()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.nsh/builds
+          key: ${{ steps.builds.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: first-screen, path: ui/first.png, if-no-files-found: ignore }

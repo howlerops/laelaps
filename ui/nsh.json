@@ -82,6 +82,15 @@
         "windows"
       ]
     },
+    "nsh-extra": {
+      "version": "^0.12",
+      "features": [
+        "push"
+      ],
+      "targets": [
+        "ios"
+      ]
+    },
     "laelaps-device": {
       "path": "ext/laelaps-device",
       "targets": [
@@ -93,6 +102,7 @@
   "resolve": {
     "alias": {
       "laelaps-device": "./config/device-off.ts",
+      "nsh-extra": "./config/push-off.ts",
       "sm-mods": "./config/mods-off.ts"
     }
   },

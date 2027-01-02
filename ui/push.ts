@@ -3,11 +3,13 @@
 // the page's host module, ui/web-host.js (nsh.json `web.host`), reached with `host.call("push.*")`.
 // This half talks to the hub: it fetches the VAPID key, registers the browser's subscription and
 // removes it again. Where nothing hosts the app (the terminal, desktop) or the host says push is not
-// supported here, the app shows no notifications control at all.
+// supported here, the app shows no notifications control at all. In the iPhone app Apple's push service
+// takes the browser's place (ui/applePush.ts).
 import { host, signal } from "nsh";
+import { applePush, onApple } from "./applePush";
 import { ApiError, hub, request, session } from "./hub";
 
-export type Subscription = { endpoint: string; keys: { p256dh: string; auth: string } };
+export type Subscription = { endpoint: string; /** A browser's; an iPhone has none. */ keys?: { p256dh: string; auth: string } };
 export type PushState = { supported: boolean; permission?: string; subscription?: Subscription | null };
 
 export const push = signal<PushState>({ supported: false });
@@ -23,6 +25,7 @@ let registering: Promise<unknown> = Promise.resolve();
 let refreshedFor: string | null = null;
 
 function hosted(): boolean {
+  if (onApple()) return true;
   try {
     return host.available();
   } catch {
@@ -31,7 +34,7 @@ function hosted(): boolean {
 }
 
 async function call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-  return (await host.call(name, { hub: hub(), ...args })) as T;
+  return (onApple() ? await applePush(name) : await host.call(name, { hub: hub(), ...args })) as T;
 }
 
 async function register(subscription: Subscription): Promise<void> {
@@ -43,6 +46,7 @@ async function register(subscription: Subscription): Promise<void> {
 }
 
 async function key(): Promise<string> {
+  if (onApple()) return "";
   if (!vapidKey) {
     // The spec names the field `key`; the hub answers `public_key`.
     const served = await request<{ public_key?: string; key?: string }>("GET", "/v1/push/vapid-public-key");
@@ -89,7 +93,7 @@ export async function enablePush(): Promise<void> {
     if (state.permission !== "granted" || !state.subscription) {
       pushNote.set(
         state.permission === "denied"
-          ? "Notifications are blocked for this site in the browser's settings."
+          ? onApple() ? "Allow notifications in Settings, under Laelaps." : "Notifications are blocked for this site in the browser's settings."
           : "Notifications stay off.",
       );
       return;

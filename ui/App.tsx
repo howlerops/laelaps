@@ -35,6 +35,7 @@ import { contextOn } from "./context";
 import { ideasOn, loadAskPlace, loadIdeas } from "./ideas";
 import { clearOutbox, startOutbox } from "./outbox";
 import { hideMain, isMac, keepUpToDate, macBar, MAIN, disconnectMac, showMain, startMac } from "./macApp";
+import { onApple, onApplePress } from "./applePush";
 import { sayNews } from "./notices";
 import { disablePush, refreshPush } from "./push";
 import { STATUS, threadStatus } from "./status";
@@ -189,6 +190,7 @@ function SignedIn() {
   void readAsks();
   const asksTimer = setInterval(() => void readAsks(), ASKS_MS);
   cleanup(() => clearInterval(asksTimer));
+  if (onApple()) cleanup(onApplePress((id) => go({ name: "thread", id })));
   if (isMac) cleanup(sayNews(listed, loaded, titleOf, openSaid));
   const palette = signal(false);
   cleanup(startProfileSync(lifecycle));

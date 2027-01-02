@@ -14,6 +14,7 @@ import { settings, setSidePanel, sidePanel } from "../config/ui";
 import { githubFailure, githubHere, githubNote, signInOptions, startGithub } from "../github";
 import { hub, imageLine, type ImagesRead, listImages, makeDefaultImage, newerImage, session, withDefault } from "../hub";
 import { disablePush, enablePush, push, pushNote } from "../push";
+import { onApple } from "../applePush";
 import { isMac } from "../macApp";
 import { go } from "../store";
 import { openCustomizing, profileLine, ResetDialog } from "./Customize";
@@ -161,7 +162,7 @@ export function Settings(props: { onSignOut: () => void }) {
             ) : !push().supported ? (
               <Row title="Notifications" detail="Not available here." />
             ) : push().permission === "denied" ? (
-              <Row title="Notifications" detail="Blocked in the browser's settings." />
+              <Row title="Notifications" detail={onApple() ? "Turned off in Settings, under Laelaps." : "Blocked in the browser's settings."} />
             ) : (
               <Row title={on() ? "Notifications on" : "Notifications off"} detail="A notification when something is waiting for you.">
                 <Switch
