@@ -1,0 +1,2 @@
+✓ built App.tsx (576.0 KB js, 856.3 KB bytecode, 3.1s)
+warn the app's own runner did not build, so it has the prebuilt one, with every native feature: building the release runner for the iOS simulator failed

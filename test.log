@@ -1,0 +1,17 @@
+→ iOS runtimes (`--target ios`, `catalyst`, `nsh package --target ios`) is not installed yet: adding it (`nsh component add ios`)
+✓ installed `ios` (1.1s)
+✓ booted iPhone 17 Pro Max (2m 54s)
+✗ trial/shots.test.tsx › the hub's address (41ms)
+    open("../App.tsx"): `width` is unsupported on --target ios: the app fills the device's screen, at the size the device has
+✗ trial/shots.test.tsx › sign in (38ms)
+    open("../App.tsx"): `width` is unsupported on --target ios: the app fills the device's screen, at the size the device has
+✗ trial/shots.test.tsx › home, full (28ms)
+    open("../App.tsx"): `width` is unsupported on --target ios: the app fills the device's screen, at the size the device has
+✗ trial/shots.test.tsx › home, focused (27ms)
+    open("../App.tsx"): `width` is unsupported on --target ios: the app fills the device's screen, at the size the device has
+✗ trial/shots.test.tsx › an idea (31ms)
+    open("../App.tsx"): `width` is unsupported on --target ios: the app fills the device's screen, at the size the device has
+✗ trial/shots.test.tsx › a task at work (274ms)
+    open("../App.tsx"): `width` is unsupported on --target ios: the app fills the device's screen, at the size the device has
+✓ trial/shots.test.tsx › nothing threw (13ms)
+error 7 tests: 1 passed, 6 failed (4m 2s)
