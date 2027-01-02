@@ -57,7 +57,7 @@ jobs:
         if: always()
         run: |
           cd shots && find . -size +9M -delete; git init -q -b shots . && git add -A
-          git -c user.name=trial -c user.email=trial@laelaps.invalid commit -qm "pictures: ${{ matrix.target }} ${{ matrix.nsh }}"
+          git -c user.name=trial -c user.email=trial@laelaps.invalid commit -qm "pictures: ${{ matrix.target }} ${{ matrix.nsh }}" || true
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" shots:claude/apps-shots-${{ matrix.target }}-${{ matrix.nsh }}
       - name: Package (Mac)
         timeout-minutes: 12
@@ -109,5 +109,5 @@ jobs:
         if: always()
         run: |
           cd shots && find . -size +9M -delete; git init -q -b shots . && git add -A
-          git -c user.name=trial -c user.email=trial@laelaps.invalid commit -qm "pictures: ${{ matrix.target }} ${{ matrix.nsh }}"
+          git -c user.name=trial -c user.email=trial@laelaps.invalid commit -qm "pictures: ${{ matrix.target }} ${{ matrix.nsh }}" || true
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" shots:claude/apps-shots-${{ matrix.target }}-${{ matrix.nsh }}
