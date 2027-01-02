@@ -10927,6 +10927,39 @@ items:
       - 'bash ui/e2e/run.sh with SM_UI_TESTS=together'
     evidence: 'CI of the pull request'
 
+  - id: IDEA-046
+    title: 'Comments on the page of an idea, sent to an agent together, and changes that wait for a yes'
+    milestone: M7
+    phase: P4
+    lane: rust
+    owner: worker
+    status: done
+    blocked_on: null
+    deps: [IDEA-005, IDEA-044]
+    paths:
+      - 'crates/shared-text/src/place.rs'
+      - 'crates/hub/migrations/0086_idea_comments.sql'
+      - 'crates/hub/src/ideas/comments.rs'
+      - 'crates/hub/src/ideas/agent.rs'
+      - 'crates/hub/src/ideas/ask.rs'
+      - 'crates/runner/src/harness/mod.rs'
+      - 'ui/places.ts'
+      - 'ui/comments.ts'
+      - 'ui/screens/Comments.tsx'
+    acceptance:
+      - 'Words that somebody picks on the page can be commented on, also on a phone, and the comment finds them again after the page changed around them'
+      - 'A suggested change, from a person or an agent, changes nothing until somebody accepts it; two who accept at once change the page once; on words that are gone it is refused'
+      - 'Several comments go to the agent as one question, only on the press of the person whose agent it is, and their answers stand under the comments'
+      - 'Everybody who may write can do all of it with anybody''s; who may only look reads; another org gets 404'
+      - 'What is deleted is wiped'
+    verify:
+      - 'cargo test -p shared-text --test places'
+      - 'cargo test -p hub --lib ideas::'
+      - 'bash scripts/hub-test.sh ideas'
+      - 'cd ui && nsh test tests/places.test.ts && nsh test tests/comments.test.tsx'
+      - 'bash ui/e2e/run.sh with SM_UI_TESTS=comments'
+    evidence: 'CI of the pull request'
+
   - id: M4-014b
     title: 'A task whose agent does not start in time ends with an error that says so, and the task header never shows its raw id'
     milestone: M4

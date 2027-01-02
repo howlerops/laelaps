@@ -4,7 +4,7 @@
 // it all; the later ones look at what it left.
 import { expect, open, test } from "nsh/test";
 import { env } from "./env.gen";
-import { computer, owner, pairMachine, session, storage, unique } from "./hubapi";
+import { api, computer, owner, pairMachine, session, storage, unique } from "./hubapi";
 
 const APP = "../App.tsx";
 type App = Awaited<ReturnType<typeof open>>;
@@ -186,6 +186,28 @@ const story = async (machine: Machine) => {
     await pressWhenThere(app, `id:restore-${files[0].id}`);
     await app.waitFor(`id:file-${files[0].id}`, { timeout: 30000 });
   }
+
+  // Somebody comments on the page. Teumi hears of it once it is sent, all of it at once; what it would
+  // change waits for a yes (IDEA-046).
+  const { body: bo } = await owner("POST", "/v1/auth/sessions", { role: "member", display_name: "Bo" });
+  const comment = async (said: unknown) => {
+    const reply = await api("POST", `/v1/ideas/${idea.id}/comments`, { token: bo.session.token, key: unique("idk"), body: said });
+    expect(reply.status).toBe(201);
+    return reply.body;
+  };
+  const before = await read(`/v1/ideas/${idea.id}`);
+  const wish = await comment({ quote: "It keeps your words.", before: "", after: "", words: "Say it louder." });
+  const question = await comment({ words: "Who pays?" });
+  await says(app, "Send 2 comments to Teumi");
+  await app.press("id:comments-send");
+  await says(app, "Went through 2.", 60000);
+  const { comments } = await until("its answers", () => read(`/v1/ideas/${idea.id}/comments`), (all) => all.comments.length === 4);
+  expect(comments.slice(2).map((c: any) => [c.on, c.by.agent, c.change, c.words])).toEqual([[wish.id, "teumi", "It keeps your words!", ""], [question.id, "teumi", null, "You do."]]);
+  expect((await read(`/v1/ideas/${idea.id}`)).version).toBe(before.version);
+  await pressWhenThere(app, `id:change-accept-${comments[2].id}`);
+  await says(app, "accepted Teumi's change");
+  expect((await read(`/v1/ideas/${idea.id}`)).body).toBe(before.body.replace("your words.", "your words!"));
+  await until("the wish is done", () => read(`/v1/ideas/${idea.id}/comments`), (all) => all.comments[0].state === "done");
 
   // And it can all be deleted, and brought back as it was.
   const whole = await read(`/v1/ideas/${idea.id}`);

@@ -20,7 +20,12 @@ pub const LOOK: &str = "look";
 pub fn needs_the_page(tool: &str) -> bool {
     matches!(
         tool,
-        "idea_read" | "idea_save_page" | "idea_bring_back" | "idea_detour"
+        "idea_read"
+            | "idea_save_page"
+            | "idea_bring_back"
+            | "idea_detour"
+            | "idea_suggest"
+            | "idea_comment"
     )
 }
 

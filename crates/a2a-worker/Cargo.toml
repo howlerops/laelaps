@@ -7,8 +7,8 @@ publish = false
 description = "The sm-hub-a2a Cloudflare Worker (wasm32): the A2A routes the hub forwards by service binding (M2-004a)."
 
 # worker-build runs wasm-opt, and its default `-O` makes the bundle about 6% bigger once it is gzip'd,
-# which is what the 1 MiB budget is on. These passes only take code away
-# (docs/spikes/hub-size.md, "What wasm-opt does to gzip"; the same list in every Worker crate).
+# which is what the 1 MiB budget is on. These passes only take code away, and the last one puts functions
+# that look alike side by side (docs/spikes/hub-size.md, "What wasm-opt does to gzip"; the same list in every Worker crate).
 [package.metadata.wasm-pack.profile.custom]
 wasm-opt = [
     "--dae-optimizing",
@@ -21,6 +21,7 @@ wasm-opt = [
     "--vacuum",
     "--duplicate-function-elimination",
     "--remove-unused-module-elements",
+    "--reorder-functions-by-name",
 ]
 
 # cdylib for worker-build (wasm32); rlib so the workspace builds natively.

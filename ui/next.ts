@@ -21,8 +21,11 @@ const REST: Step = { id: "draft-page", label: "Write the rest for me", hand: { s
 const ASIDE: Step = { id: "draft-detours", label: "Suggest side thoughts", hand: { say: "Suggest side thoughts", draft: "detours" } };
 const BUILD: Step = { id: "build-it", label: "Build it", hand: { build: true } };
 
+/** Comments on the page, from Teumi (IDEA-046). */
+export const LOOK_OVER: Hand = { say: "Look it over", draft: "comments" };
+
 /** What a press asks for, by the words it stands as in the conversation; "" when nobody pressed it. */
-export const pressOf = (words: string): Hand | null => [SHOW, MORE, START, REST, ASIDE].map((step) => step.hand).find((hand): hand is Hand => "say" in hand && hand.say === words) ?? null;
+export const pressOf = (words: string): Hand | null => [...[SHOW, MORE, START, REST, ASIDE].map((step) => step.hand), LOOK_OVER].find((hand): hand is Hand => "say" in hand && hand.say === words) ?? null;
 
 export function nextOf(held: Held): Next {
   const body = held.body.trim();

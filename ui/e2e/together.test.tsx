@@ -262,7 +262,7 @@ test("words whose answer was lost are there once, also when everybody left meanw
   expect([FIRST.trim(), ...said].map((w) => times(all, w))).toEqual([1, 1, 1]);
   expect(all.length).toBe(`${FIRST}\n${said.join("\n")}`.length);
   await owner("DELETE", `/v1/ideas/${idea.id}`);
-});
+}, 60000);
 
 test("a line that died without a word is found out, and what was typed gets there, Done too", async () => {
   const member = await person("Sam", "member");

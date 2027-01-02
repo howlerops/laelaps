@@ -1570,7 +1570,12 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `POST /v1/ideas/{id}/files/{file_id}/restore` | the file, back; `409 no_room` if the idea has 200 others |
 | `POST /v1/ideas/{id}/files/{file_id}/read` | 202, the file: its recording is being turned into a talk, or is tried again (TALK-003); `409 no_reader` where nothing does that |
 | `GET /v1/ideas/{id}/ask` | `{thread_id, computer, computers, over, earlier, cloud}`: the caller's conversation about it (IDEA-005); `earlier`, newest first, has the ones before it as `{thread_id, title, created_at_ms}` |
-| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?, start?}` or `{split: talk_id}`, or `{talk: talk_id}` | 202 `{thread_id, task_id, computer, text?}`: the question is with the agent |
+| `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, login_from?, replaces?, fresh?, start?, draft?, comments?, quote?}` or `{split: talk_id}`, or `{talk: talk_id}` | 202 `{thread_id, task_id, computer, text?}`: the question is with the agent |
+| `GET /v1/ideas/{id}/comments` | `{comments}`, the oldest first, with answers and suggested changes (IDEA-046); the newest 1,000 |
+| `POST /v1/ideas/{id}/comments` `{words, quote?, before?, after?, change?, on?}` | 201, the comment; needs an `Idempotency-Key`. `409 comment_not_added` where 500 are open, or the one it answers was deleted |
+| `POST /v1/ideas/{id}/comments/{comment_id}/state` `{state}` | the comment: `done` for one, `declined` for a suggested change, `open` for either again; `409 accepted` for a change that is on the page |
+| `POST /v1/ideas/{id}/comments/{comment_id}/accept` | `{comment, idea}`: the suggested change is the page's next version; `409 words_changed` or `not_open` |
+| `DELETE /v1/ideas/{id}/comments/{comment_id}` | `{id, deleted: true}`: its words are deleted for good, and those of its answers |
 | `GET /v1/ideas/{id}/thoughts` | `{thoughts}`, the newest talk's first, in the order they were said (IDEA-006) |
 | `POST /v1/ideas/{id}/thoughts` `{talk, from, to}` | 201, the thought: the caller keeps sentences `from` to `to`, counted from 1; `409 thought_there` where another one has some of them (IDEA-020) |
 | `DELETE /v1/ideas/{id}/thoughts/{thought_id}` | `{id, deleted: true}` |
@@ -1587,8 +1592,8 @@ has the same rights over every idea of the org. Another org's idea is `404`.
 | `GET /v1/ideas/{id}/builds` | `{builds}` whose task started, newest first, each with the pull requests that task opened (APP-001) |
 | `POST /v1/ideas/{id}/builds` `{sketch?}` | 201, a brief: this version of the page and of a sketch, under a number of its own, with the words and files its task starts from; `409 nothing_to_build` for an empty page |
 
-An idea: `{id, title, body, version, version_id, by: {id, name}, created_by, created_at_ms,
-updated_at_ms}`; `version` is the number of its newest version and `by` who wrote that one. A
+An idea: `{id, title, body, version, version_id, by: {id, name}, comments, created_by, created_at_ms,
+updated_at_ms}`; `comments` counts those and the suggested changes that are open, and `version` is the number of its newest version and `by` who wrote that one. A
 version: `{id, idea_id, number, base, title, body, by, created_at_ms, deleted}`; `deleted` is `null`,
 or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` are then empty).
 
@@ -1597,6 +1602,35 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
   words are kept as a version whose `number` is `null`:
   `409 {error: "conflict", message, kept, idea}`, where `kept` is that version (without `body`) and
   `idea` the idea as it reads now. The person can then save over `idea.version`.
+- **Comments** (IDEA-046): `{id, on, quote, before, after, words, change, state, settled, asked, by,
+  created_at_ms}`. Everybody who may write (`member`) may add, answer, settle, accept and delete any of them; a
+  `viewer` reads them.
+  - `quote` is the words of the page that it is on, as they are written there, `""` for the whole page, and
+    `before` and `after` the 120 characters around them, or fewer where the page begins or ends there. The page
+    goes on changing: a comment is found again by these words, and where they are there more than once by what
+    stands around them. Words that read the same, with nothing left of what stood around them, are others: then
+    it is on words that are gone (`ui/places.ts` marks the likeliest place). Left out, the hub fills `before`
+    and `after` in where the page says `quote` once.
+  - With `change` it suggests other words in place of `quote`, `""` to take them out. It changes nothing until
+    somebody accepts it. Accepting writes the page's next version, by whoever accepted it, with
+    `by.accepted: {id, name, agent?}` for whose change it was, and marks the suggestion in the same statement:
+    accepted by two at once, it is on the page once. The hub keeps which version said `quote` there and follows
+    those words through what became of it since (`crates/shared-text/src/place.rs`). Where somebody changed or
+    deleted them, or that can't be told, it is `409 words_changed`, and never put in by a guess. Words that the
+    page says twice with the same around them are refused when they are suggested (`409 words_twice`).
+  - `on` is the comment that it answers; an answer to an answer is one to that comment. A person's answer opens
+    a comment that was done again. Accepting the last change under a comment settles that comment too.
+  - `state` is `open`, `done`, `accepted` or `declined`; `settled: {by, at_ms}` says who settled it.
+  - No agent starts on a comment by itself. `comments` of `POST …/ask`, up to 50 ids, sends those with their
+    answers to the caller's own agent as one question, on the caller's own plan; `asked: {by, at_ms}` says who
+    did last. `draft` `comments` has the agent leave comments of its own, and `change` a change to the words
+    in `quote`, which go along as what people wrote and not as part of the question.
+  - An agent in the idea's task has `idea_suggest` `{quote, change, words?, on?}` and `idea_comment` `{words,
+    quote?, on?}`. What it leaves is marked as its work (`by.agent`) for that person. A `quote` of its has to
+    be on the page exactly once, and at most 40 that the agents of one person left are open at once. No tool accepts a change, declines one or deletes a comment.
+  - What is deleted is wiped, here and with the idea itself. The page's own versions keep the words that were
+    accepted, and a conversation what it quoted. Deleting a wording (`DELETE …/versions/{version_id}`)
+    leaves what comments quote of it: delete those too.
 - **Writing at once** (IDEA-044). While people have an idea's page open, a room has its text: what each
   types goes in beside what the others type, and everybody sees it. The room is a Durable Object of the page
   Worker (`crates/page-worker`), one per idea. The hub forwards these two routes to it; without the binding
@@ -1824,6 +1858,7 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
 - A list answers at most 200 rows. `next` is the cursor of the rest (`?before=<next>`), or `null`.
 - Audited as `idea.create`, `idea.save`, `idea.save_refused`, `idea.version_delete`, `idea.talk_add`,
   `idea.talk_delete`, `idea.thoughts_add`, `idea.thought_delete`, `idea.thoughts_clear`, `idea.ask`,
+  `idea.comment`, `idea.comment_state`, `idea.comment_delete`,
   `idea.sketch_save`, `idea.sketch_link_on`, `idea.sketch_link_version`, `idea.sketch_link_off`, `idea.sketch_delete`,
   `idea.file_add`, `idea.file_delete`, `idea.file_restore`, `idea.file_purge`, `idea.delete`,
   `idea.restore` and `idea.purge`, without the words and without a link's address; the cron's own step
