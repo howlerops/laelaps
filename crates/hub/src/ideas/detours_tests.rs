@@ -462,7 +462,13 @@ fn what_the_tools_say_fits_what_a_model_is_given() {
     let all = agent::definitions();
     for tool in all.as_array().expect("tools") {
         let name = tool["name"].as_str().expect("name");
-        if ["idea_detour", "idea_bring_back"].contains(&name) {
+        let kept = [
+            "idea_detour",
+            "idea_bring_back",
+            "idea_suggest",
+            "idea_comment",
+        ];
+        if kept.contains(&name) {
             let said = tool["description"].as_str().expect("a description");
             assert!(
                 said.len() <= 400 && !said.contains('\n'),

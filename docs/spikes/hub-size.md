@@ -397,3 +397,16 @@ refused wherever the workspace parses a URL, in the runner too; its `xn--` form 
 | Worker | before | after | headroom under 1 MiB |
 | --- | ---: | ---: | ---: |
 | A2A (`sm-hub-a2a`) | 1,048,596 | 1,006,007 | 42,569 |
+
+## Functions that look alike, side by side (2027-01-02)
+
+Comments on an idea's page (IDEA-046) brought the A2A Worker to 1,053,337 bytes, 4,761 over the budget. gzip
+finds a repetition only in the last 32 KB, and the compiler's order spreads the copies of one generic
+function over 3 MB. `wasm-opt --reorder-functions-by-name`, after the other passes and while the names are
+still there, puts them next to each other. No code changes, and no function is more or less. Sorting them by
+how often they are called (`--reorder-functions`) does the opposite: 56 KB more.
+
+| A2A Worker, `index_bg.wasm` after `strip-names` | gzip -9 |
+| --- | ---: |
+| the passes until now | 1,042,969 |
+| with `--reorder-functions-by-name` | 992,897 |

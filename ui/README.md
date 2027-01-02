@@ -54,10 +54,11 @@ job of `.github/workflows/rust.yml`.
 | Path | What |
 | --- | --- |
 | `App.tsx` | the entry: routes, the shell, sign-in |
-| `screens/` | Home, Session, Approval, Machine, Device (Add a computer), Members, Settings, Customize, Mods, SignIn, TaskBox (the home's box) and NewTask, two views of one form (`draft`, with `signins`), Starting, Files (picked photos and files), Setup (the first visit, Your computer), Workspaces (the task copies, a copy), Context (what is kept per repo, its cards and form), Terminal (signing in, a copy's programs), Ideas, Idea, Sketches (the web pages on an idea), Ask (the conversation beside an idea), IdeaFiles, Trash (Recently deleted), Wordings (the earlier ones, what changed, undo) |
+| `screens/` | Home, Session, Approval, Machine, Device (Add a computer), Members, Settings, Customize, Mods, SignIn, TaskBox (the home's box) and NewTask, two views of one form (`draft`, with `signins`), Starting, Files (picked photos and files), Setup (the first visit, Your computer), Workspaces (the task copies, a copy), Context (what is kept per repo, its cards and form), Terminal (signing in, a copy's programs), Ideas, Idea, Sketches (the web pages on an idea), Ask (the conversation beside an idea), Comments (on an idea's page, and suggested changes), IdeaFiles, Trash (Recently deleted), Wordings (the earlier ones, what changed, undo) |
 | `components/` | the standard's components: Button, Field, List, Overlay, Shell, Status, Transcript, Type, Work (a task's steps and files) |
 | `hub.ts` | the hub client (client-api.md): requests, the session, the shapes the screens read |
 | `ideas.ts` | the ideas: their requests, and the words a person has not saved yet, kept on the device |
+| `comments.ts`, `places.ts` | comments and suggested changes on an idea's page, and how the words they are on are found again |
 | `ideaFiles.ts`, `trash.ts` | the files of an idea; what was deleted and can be brought back |
 | `undo.ts`, `wordDiff.ts` | going back to an earlier wording; what changed between two, in sentences |
 | `store.ts` | shared state: the route, machines and threads |

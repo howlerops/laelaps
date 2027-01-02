@@ -7,7 +7,7 @@ import { Button as BaseButton, Input } from "nsh/base";
 import { Button, isWide, ListRow, Meta, Note, PaneBody, PaneHeader } from "../components";
 import { bindKey, sends } from "../config/ui";
 import { titleFrom } from "../detours";
-import { ago, createIdea, ideaFailure, ideas, ideasError, ideasOn, keepFirst, keepNext, keepQuestion, keptNext, loadIdeas, loadMoreIdeas, moreIdeas, newKey, START_MAX, typedQuestion, whoOf } from "../ideas";
+import { ago, createIdea, type Idea, ideaFailure, ideas, ideasError, ideasOn, keepFirst, keepNext, keepQuestion, keptNext, loadIdeas, loadMoreIdeas, moreIdeas, newKey, START_MAX, typedQuestion, whoOf } from "../ideas";
 import { go, page } from "../store";
 import { deletedIdeas, deleteIdeaForGood, type Gone, restoreIdea } from "../trash";
 import { Trash } from "./Trash";
@@ -140,6 +140,9 @@ export function NewIdea(props: { focus?: boolean }) {
 }
 
 /** Ideas as rows, the newest change first; the first `most` of them. */
+/** " · 2 comments" while some are open. */
+const open = (idea: Idea) => (idea.comments ? ` · ${idea.comments === 1 ? "1 comment" : `${idea.comments} comments`}` : "");
+
 export function IdeaRows(props: { most?: number }) {
   return (
     <>
@@ -149,8 +152,8 @@ export function IdeaRows(props: { most?: number }) {
             action="open-idea"
             task
             testID={`idea-${idea().id}`}
-            accessibilityLabel={`${idea().title}. Changed by ${whoOf(idea().by)}, ${ago(idea().updated_at_ms)}`}
-            row={{ title: idea().title, subtitle: `Changed by ${whoOf(idea().by)}`, age: ago(idea().updated_at_ms) }}
+            accessibilityLabel={`${idea().title}. Changed by ${whoOf(idea().by)}${open(idea())}, ${ago(idea().updated_at_ms)}`}
+            row={{ title: idea().title, subtitle: `Changed by ${whoOf(idea().by)}${open(idea())}`, age: ago(idea().updated_at_ms) }}
             fields={["title", "subtitle", "age"]}
             onPress={() => go({ name: "idea", id: idea().id })}
           />

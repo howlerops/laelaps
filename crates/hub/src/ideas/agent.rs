@@ -13,7 +13,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{TITLE_MAX_CHARS, Writer, ask, detours, failed, sketches, speech, talks, thoughts};
+use super::{
+    TITLE_MAX_CHARS, Writer, ask, comments, detours, failed, sketches, speech, talks, thoughts,
+};
 use crate::auth::{Principal, token::hash_token};
 use crate::db::{Db, DbError, Role, text};
 use crate::threads::ApiError;
@@ -78,7 +80,7 @@ pub fn definitions() -> Value {
         {
             "name": "idea_read",
             "title": "Read the idea",
-            "description": "Reads the page of the idea this task is about, as it is now, with its version number, its talks and its detours. A long page comes in parts: the answer ends with how to read on. People may change the page while you work, so read it again before you rely on an older copy.",
+            "description": "Reads the page of the idea this task is about, as it is now, with its version number, its talks, its detours and the comments that are open on it. A long page comes in parts: the answer ends with how to read on. People may change the page while you work, so read it again before you rely on an older copy.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -213,6 +215,39 @@ pub fn definitions() -> Value {
             },
             "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
         },
+        {
+            "name": "idea_suggest",
+            "title": "Suggest a change to the page",
+            "description": SUGGEST,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "quote": {"type": "string", "minLength": 1, "description": "The words of the page to change, copied from idea_read with every mark and line end. They must be on the page once: take in more around them when they aren't."},
+                    "change": {"type": "string", "description": "What they become, in Markdown, with all that stays of them. Empty takes them out. To add something, quote the line it goes after and send that line with the new words."},
+                    "words": {"type": "string", "description": "Why, in a short sentence."},
+                    "on": {"type": "string", "description": "The id of the comment that asked for it, if one did."},
+                },
+                "required": ["quote", "change"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+        },
+        {
+            "name": "idea_comment",
+            "title": "Comment on the page",
+            "description": COMMENT,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "words": {"type": "string", "minLength": 1, "description": "The comment, in plain words, a sentence or two."},
+                    "quote": {"type": "string", "description": "The words of the page it is about, copied from idea_read, once on the page. Left out, it is about the whole page."},
+                    "on": {"type": "string", "description": "To answer a comment: its id. Then leave quote out."},
+                },
+                "required": ["words"],
+                "additionalProperties": false,
+            },
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+        },
     ])
 }
 
@@ -226,6 +261,14 @@ const BRING_BACK: &str = "Puts words of a detour on the page it went off from, a
 all of it, one part or one line as they say, or what matters when they leave that to you. Read the \
 detour first with idea_read, and keep their words. To work it into the page instead, use \
 idea_save_page.";
+
+/// The two tools for what people see beside the page (IDEA-046), as short for the same reason.
+const SUGGEST: &str = "Offers other words for a part of the page. Nothing changes until somebody accepts it \
+there. Use it when they ask for suggestions, or sent you comments that ask for other words: one call for \
+each place, as small as makes sense. When they ask you to change the page itself, use idea_save_page.";
+const COMMENT: &str = "Leaves a comment on words of the page, or answers one with on. Use it when they ask \
+for comments or sent you some: to ask what only they know, or say what is missing. Never to say that you \
+did something, and not for what belongs in your answer here.";
 
 /// What the tool list says of a sketch. Teumi's model gets the first line of a tool's description
 /// and no more than 400 characters of it (its `tool_search`), so the line holds what a page cannot
@@ -364,6 +407,35 @@ pub async fn call(db: &impl Db, grant: &Grant, call: Call<'_>) -> Result<Option<
                 named(str_of(&page, "title")),
                 page["version"]
             )))
+        }
+        "idea_suggest" | "idea_comment" => {
+            let known: &[&str] = match name {
+                "idea_suggest" => &["quote", "change", "words", "on"],
+                _ => &["words", "quote", "on"],
+            };
+            let args = arguments(args, known)?;
+            if name == "idea_suggest" && !args.contains_key("change") {
+                return Err(ApiError::invalid_request(
+                    "change is what the words become; empty takes them out",
+                ));
+            }
+            let made = writer(db, grant, call.now_ms)
+                .comment_as(&grant.idea_id, call.agent(), &grant.thread_id, &args)
+                .await?;
+            let id = str_of(&made, "id");
+            Ok(Some(match name {
+                // The same words again, which somebody answered meanwhile.
+                "idea_suggest" if made["state"] != "open" => format!(
+                    "You offered this before as {id}, and somebody {} it. It is not on offer again: leave it, \
+                     or offer something else.",
+                    str_of(&made, "state")
+                ),
+                "idea_suggest" => format!(
+                    "Offered: it is {id}, and waits on the page until somebody accepts or declines it. The \
+                     page itself is as it was."
+                ),
+                _ => format!("It is on the page as {id}, where everybody reads it."),
+            }))
         }
         "idea_read_sketch" => {
             let args = arguments(args, &["sketch", "version", "part"])?;
@@ -647,18 +719,21 @@ async fn read(db: &impl Db, grant: &Grant, args: &Map<String, Value>) -> Result<
     let page = pieces(page);
     let mut parts: Vec<String> = page.iter().map(|piece| quoted(piece)).collect();
     // Of another page only its words: the other tools do not reach the rest of it.
-    let (more, split) = if ours {
+    let (more, whole) = if ours {
         let all = talks::list(db, &grant.person, &id).await?;
         let drawn = sketches::list(db, &grant.person, &id, "").await?;
         let off = detours::list(db, &grant.person, &id).await?;
         let split = thoughts::list(db, &grant.person, &id).await?;
+        let on_page = comments::list(db, &grant.person, &id).await?;
         let more = talk_lines(&all) + &sketch_lines(&drawn) + &detour_lines(&off);
-        (more, thought_lines(&split))
+        let whole = [comments::comment_lines(&on_page), thought_lines(&split)];
+        (more, whole)
     } else {
         Default::default()
     };
-    // The thoughts whole: a quote in two parts would lose an end.
-    let more = pieces(&more).into_iter().chain([split.trim_start()]);
+    // The comments and the thoughts whole: a quote in two parts would lose an end.
+    let whole = whole.iter().map(|lines| lines.trim_start());
+    let more = pieces(&more).into_iter().chain(whole);
     for piece in more.filter(|piece| !piece.is_empty()) {
         match parts.last_mut() {
             Some(last) if last.len() + piece.len() < PART_BYTES + 1024 => {

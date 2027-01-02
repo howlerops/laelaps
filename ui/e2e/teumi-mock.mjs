@@ -104,6 +104,14 @@ async function prompt({ sessionId, prompt: blocks }) {
     const base = Number(/^Version (\d+)/.exec(read.text)?.[1]);
     const second = await step("idea_save_sketch", { sketch, base, title: "The bell", html: page("Ring again") }, true);
     say(`Two versions: ${!first.refused && !second.refused}. Read back: ${read.text.includes(page("Ring"))}.`);
+  } else if (/^go through/i.test(question)) {
+    // Words that a comment is on get louder; a comment on the whole page gets an answer.
+    const sent = [...added.matchAll(/^- (idc_\w+) on (?:"([^"]*)"|the whole page)/gm)];
+    for (const [, on, quote] of sent) {
+      if (quote) await step("idea_suggest", { on, quote, change: quote.replace(/\.$/, "!") }, false);
+      else await step("idea_comment", { on, words: "You do." }, false);
+    }
+    say(`Went through ${sent.length}.`);
   } else if (/^save over version/i.test(question)) {
     const base = Number(/\d+/.exec(question)[0]);
     await step("idea_read", {}, false);

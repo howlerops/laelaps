@@ -44,7 +44,7 @@ export const sendQuestion = (): boolean => {
 
 /** Handed over from the page: words or a file to ask about, words to send as they are, what somebody said out loud, or a talk to split. The conversation takes it up as
  * soon as it is there. */
-export type Hand = { about: string } | { file: Given } | { say: string; start?: true; draft?: Fill; files?: string[] } | { split: string } | { talk: string };
+export type Hand = { about: string } | { file: Given } | { say: string; start?: true; draft?: Fill; files?: string[]; comments?: string[]; quote?: string } | { split: string } | { talk: string };
 export type Handed = Hand & { idea: string };
 export const handed = signal<Handed | null>(null);
 /** It is sent as it is. The rest goes into the box, for a person to go on with. */
@@ -506,7 +506,7 @@ export function Ask(props: { idea: Idea; near: Detours; next: Next | null; onCha
         note.set("Connect your computer first, then press that again.");
         if ("talk" in now) unsent.set(now.talk);
       } else if ("talk" in now) void put({ talk: now.talk }, SAID);
-      else if ("say" in now) void put({ text: now.say, ...(now.start ? { start: true as const } : {}), ...(now.draft ? { draft: now.draft } : {}), ...(now.files?.length ? { files: now.files } : {}) }, now.say);
+      else if ("say" in now) void put({ text: now.say, ...(now.start ? { start: true as const } : {}), ...(now.draft ? { draft: now.draft } : {}), ...(now.files?.length ? { files: now.files } : {}), ...(now.comments?.length ? { comments: now.comments } : {}), ...(now.quote ? { quote: now.quote } : {}) }, now.say);
       else void put({ split: now.split }, SPLIT_WORDS);
     });
   });
