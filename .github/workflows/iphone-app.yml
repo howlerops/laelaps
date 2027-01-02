@@ -3,8 +3,6 @@ name: iphone-app
 # APPS-006: the iPhone app builds, opens in a simulator and shows its first screen; the build for real
 # phones is made too, unsigned. Nothing here signs or releases anything.
 on:
-  push:
-    branches: [claude/iphone-app]
   pull_request:
     branches: [main]
     # What is the apps' alone. The screens are tested with the web page's (rust.yml).
