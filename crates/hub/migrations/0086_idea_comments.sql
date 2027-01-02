@@ -5,6 +5,8 @@
 -- quote:        the words of the page it is about, as the page is written; '' for the whole page, or an
 --               answer. before_quote and after_quote are what stood around them: the words are found again
 --               by these, and not by a place, so the page can go on changing.
+-- version:      the number of the version of the page that has the words there; NULL where none that was
+--               saved by then does. A change is accepted where that version's words went since.
 -- change:       for a suggested change, what the words would become ('' takes them out).
 -- state:        a comment is open or done, a suggested change open, accepted or declined. An answer that
 --               suggests nothing stays open.
@@ -18,6 +20,7 @@ CREATE TABLE idea_comments (
   quote         TEXT    NOT NULL DEFAULT '',
   before_quote  TEXT    NOT NULL DEFAULT '',
   after_quote   TEXT    NOT NULL DEFAULT '',
+  version       INTEGER,
   words         TEXT    NOT NULL,
   change        TEXT,
   user_id       TEXT    NOT NULL REFERENCES users(id),
@@ -47,7 +50,7 @@ CREATE TRIGGER idea_comments_only_wiped BEFORE UPDATE ON idea_comments
 WHEN OLD.deleted_at_ms IS NOT NULL
   OR NEW.id IS NOT OLD.id OR NEW.idea_id IS NOT OLD.idea_id OR NEW.on_id IS NOT OLD.on_id
   OR NEW.user_id IS NOT OLD.user_id OR NEW.agent IS NOT OLD.agent
-  OR NEW.created_at_ms IS NOT OLD.created_at_ms
+  OR NEW.created_at_ms IS NOT OLD.created_at_ms OR NEW.version IS NOT OLD.version
   OR (NEW.deleted_at_ms IS NULL AND (NEW.words IS NOT OLD.words OR NEW.quote IS NOT OLD.quote
       OR NEW.before_quote IS NOT OLD.before_quote OR NEW.after_quote IS NOT OLD.after_quote
       OR NEW.change IS NOT OLD.change))

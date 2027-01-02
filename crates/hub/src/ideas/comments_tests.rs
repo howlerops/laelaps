@@ -173,11 +173,8 @@ fn a_change_goes_to_its_words_wherever_they_are_by_now() {
     );
     assert_eq!(state_of(&w, &gone), "open", "it still waits");
 
-    let twice = offer(&w, "e", "a");
-    assert_eq!(
-        accept(&w, &w.ann, &twice).unwrap_err().code,
-        "words_changed"
-    );
+    let twice = say(&w, &w.ben, json!({ "quote": "e", "change": "a" }));
+    assert_eq!(twice.unwrap_err().code, "words_twice");
 }
 
 #[test]
@@ -186,9 +183,46 @@ fn words_that_only_read_the_same_are_not_changed() {
     write(&w, "- Price: yes\n- Ship: yes\n");
     let price = json!({ "quote": "yes", "before": "- Price: ", "after": "\n- Ship: yes\n", "change": "no" });
     let id = id_of(say(&w, &w.ben, price));
+    let ship = json!({ "quote": "yes", "before": "- Price: yes\n- Ship: ", "after": "\n", "change": "no" });
+    let other = id_of(say(&w, &w.ben, ship));
     write(&w, "- Price: maybe\n- Ship: yes\n");
     assert_eq!(accept(&w, &w.ann, &id).unwrap_err().code, "words_changed");
     assert_eq!(w.now()["body"], "- Price: maybe\n- Ship: yes\n");
+    // The line went, and came back at another place, where nobody can say that it is the one.
+    write(&w, "- Price: yes\n");
+    assert_eq!(
+        accept(&w, &w.ann, &other).unwrap_err().code,
+        "words_changed"
+    );
+    write(&w, "- Ship: yes\n- Price: yes\n- Ship: yes\n");
+    accept(&w, &w.ann, &other).expect("its own line is back");
+    assert_eq!(w.now()["body"], "- Ship: yes\n- Price: yes\n- Ship: no\n");
+}
+
+#[test]
+fn one_line_takes_two_changes_and_words_that_nobody_saved_yet_wait_for_it() {
+    let w = world();
+    let [bread, early] = [
+        offer(&w, "**bread**", "rolls"),
+        offer(&w, "early", "before seven"),
+    ];
+    accept(&w, &w.ann, &bread).expect("accept");
+    accept(&w, &w.ann, &early).expect("accept");
+    let body = w.now()["body"].as_str().expect("body").to_owned();
+    assert!(
+        body.contains("For bakers. They sell rolls before seven."),
+        "{body}"
+    );
+
+    // Picked while the page was being written: the words are on it once that is saved.
+    let soon =
+        json!({ "quote": "cakes", "before": "\nAnd ", "after": " too.\n", "change": "pies" });
+    let soon = id_of(say(&w, &w.ben, soon));
+    assert_eq!(accept(&w, &w.ann, &soon).unwrap_err().code, "words_changed");
+    write(&w, &format!("{body}\nAnd cakes too.\n"));
+    accept(&w, &w.ann, &soon).expect("accept");
+    let now = w.now()["body"].as_str().expect("body").to_owned();
+    assert!(now.ends_with("And pies too.\n"), "{now}");
 }
 
 #[test]

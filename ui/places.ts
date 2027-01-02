@@ -1,6 +1,7 @@
-// Words of a page that somebody points at (IDEA-046): found again in a text that goes on changing, as
-// crates/shared-text/src/place.rs does it on the hub (tests/places.json there holds both to the same
-// answers), and the way between what a page shows and the Markdown it is written in.
+// Words of a page that somebody points at (IDEA-046): the likeliest place for them in a text that goes on
+// changing, to mark it, and the way between what a page shows and the Markdown it is written in.
+// Nothing is changed by this: the hub, which has every version, follows the words that a change is for
+// (crates/shared-text/src/place.rs).
 
 import { TextView, type TextViewDocument } from "nsh/base";
 

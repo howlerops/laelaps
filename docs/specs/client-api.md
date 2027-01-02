@@ -1609,13 +1609,15 @@ or `{by: {id, name}, at_ms}` once someone deleted its words (`title` and `body` 
     `before` and `after` up to 120 characters around them. The page goes on changing: a comment is found
     again by these words, and where they are there more than once by what stands around them. Words that
     read the same, with nothing left of what stood around them, are others: then it is on words that are gone
-    (`crates/shared-text/src/place.rs`, `ui/places.ts`). Left out, the hub fills `before` and `after` in where
+    (`ui/places.ts` marks the likeliest place). Left out, the hub fills `before` and `after` in where
     the page says `quote` once.
   - With `change` it suggests other words in place of `quote`, `""` to take them out. It changes nothing until
     somebody accepts it. Accepting writes the page's next version, by whoever accepted it, with
     `by.accepted: {id, name, agent?}` for whose change it was, and marks the suggestion in the same statement:
-    accepted by two at once, it is on the page once. Where the page doesn't say `quote` any more, or says it
-    twice alike, it is `409 words_changed`, and never put in by a guess.
+    accepted by two at once, it is on the page once. The hub keeps which version said `quote` there and follows
+    those words through what became of it since (`crates/shared-text/src/place.rs`). Where somebody changed or
+    deleted them, or that can't be told, it is `409 words_changed`, and never put in by a guess. Words that the
+    page says twice with the same around them are refused when they are suggested (`409 words_twice`).
   - `on` is the comment that it answers; an answer to an answer is one to that comment. A person's answer opens
     a comment that was done again. Accepting the last change under a comment settles that comment too.
   - `state` is `open`, `done`, `accepted` or `declined`; `settled: {by, at_ms}` says who settled it.

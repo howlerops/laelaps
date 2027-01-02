@@ -10,6 +10,7 @@ import { acceptChange, addComment, canGo, type Comment, commentFailure, isMine, 
 import { ago, type Idea, nameOf, newKey, whoOf } from "../ideas";
 import { inParts, marked, partOf, place, type Spot, spotOf, toChange, WHOLE } from "../places";
 import { LOOK_OVER } from "../next";
+import { ApiError } from "../hub";
 import { mayWrite } from "../store";
 import { wordDiff } from "../wordDiff";
 import type { Hand } from "./Ask";
@@ -398,6 +399,8 @@ function One(props: Parts & { thread: Thread; /** At the foot of the page, while
 function acting(props: Parts) {
   const busy = signal(false);
   const note = signal("");
+  /** The hub looks closer than the marks here do: the page that it found a change doesn't fit on, by change. */
+  const unfit = signal<Record<string, string>>({});
   const go = async (what: () => Promise<unknown>) => {
     if (busy()) return;
     busy.set(true);
@@ -413,10 +416,15 @@ function acting(props: Parts) {
   return {
     busy,
     note,
+    unfit,
     settle: (c: Comment, state: "open" | "done" | "declined") => go(() => settleComment(props.idea, c.id, state)),
     accept: (c: Comment) =>
       go(async () => {
-        const { idea } = await acceptChange(props.idea, c.id);
+        const text = untracked(props.text);
+        const { idea } = await acceptChange(props.idea, c.id).catch((error) => {
+          if (error instanceof ApiError && error.code === "words_changed") unfit.set({ ...untracked(unfit), [c.id]: text });
+          throw error;
+        });
         props.onPage(idea);
         toast("It's on the page");
       }),
@@ -426,7 +434,7 @@ function acting(props: Parts) {
 /** What one person, or Teumi for one, said: the change it suggests, its words, and who and when. */
 function Said(props: ReturnType<typeof acting> & { here: string; c: Comment; text: () => string; hand: (hand: Hand) => void }) {
   const waits = () => suggests(props.c) && props.c.state === "open";
-  const fits = () => stands(props.text(), props.c);
+  const fits = () => stands(props.text(), props.c) && props.unfit()[props.c.id] !== props.text();
   const diff = () => wordDiff(unmarked(props.c.quote), unmarked(props.c.change ?? ""));
   return (
     <View testID={`${props.here}said-${props.c.id}`} class="gap-1">
@@ -470,6 +478,9 @@ function Said(props: ReturnType<typeof acting> & { here: string; c: Comment; tex
   );
 }
 
+/** What was written on while `said` was on its way. */
+const rest = (now: string, said: string) => (now.trim() === said ? "" : now.trimStart().startsWith(said) ? now.trimStart().slice(said.length).trimStart() : now);
+
 /** Adds something once, however often it is tried with the same words. */
 function adding(idea: string, onSaid: () => void) {
   const busy = signal(false);
@@ -502,7 +513,10 @@ function Answer(props: { here: string; idea: string; to: string; onSaid: () => v
   const { to, idea } = untracked(() => ({ to: props.to, idea: props.idea }));
   const words = () => answers()[to]?.words ?? "";
   const { busy, note, add } = adding(untracked(() => props.idea), () => props.onSaid());
-  const go = () => void (words().trim() && add({ on: to, words: words().trim() }, () => keepAnswer(to)));
+  const go = () => {
+    const said = words().trim();
+    if (said && !busy()) void add({ on: to, words: said }, () => keepAnswer(to, rest(words(), said) ? { idea, words: rest(words(), said) } : undefined));
+  };
   const box = sendWith(go);
   return (
     <View class="gap-2" {...box}>
@@ -536,9 +550,13 @@ function Write(props: { idea: string; writing: Writing; onClose: () => void; onS
   effect(() => keep(kept("comment"), words()));
   effect(() => keep(kept("change"), change() === on.quote ? "" : change()));
   const { busy, note, add } = adding(untracked(() => props.idea), () => props.onSaid());
-  const sent = () => (keep(kept("comment"), ""), keep(kept("change"), ""));
+  let going = "";
+  const sent = () => {
+    keep(kept("comment"), rest(words(), going));
+    keep(kept("change"), "");
+  };
   const ready = () => (kind === "change" ? change() !== on.quote : !!words().trim());
-  const go = () => void (ready() && add({ ...on, words: words().trim(), ...(kind === "change" ? { change: change() } : {}) }, sent));
+  const go = () => void (ready() && !busy() && add({ ...on, words: (going = words().trim()), ...(kind === "change" ? { change: change() } : {}) }, sent));
   const box = sendWith(go);
   const close = () => {
     words.set("");

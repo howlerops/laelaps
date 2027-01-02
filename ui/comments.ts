@@ -37,6 +37,7 @@ export const deleteComment = (id: string, comment: string) => request("DELETE", 
 export function commentFailure(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === "words_changed") return "Somebody changed these words on the page since. Have Teumi fit it in, or decline it.";
+    if (error.code === "words_twice") return "The page says these words in more than one place. Pick a few more around them.";
     if (error.code === "not_open") return "Somebody declined this meanwhile.";
     if (error.code === "accepted") return "This is on the page already. Undo it there.";
     if (error.code === "conflict") return "Somebody is saving the page right now. Try again in a moment.";

@@ -65,6 +65,7 @@ const hub = (first: Said[] = [], body = PAGE, role = "owner") => {
     },
     [`POST ${ID}/comments/*/accept`]: (r: Req) => {
       const c = of(r);
+      if (refuse) return refuse;
       if (!page.body.includes(c.quote)) return { status: 409, body: { error: "words_changed", message: "no" } };
       Object.assign(page, { body: page.body.replace(c.quote, c.change!), version: page.version + 1, by: { ...ADA, accepted: c.by } });
       Object.assign(c, { state: "accepted", settled: { by: ADA, at_ms: Date.now() } });
@@ -245,6 +246,29 @@ test("a change to words that are gone is not put on the page by guess", async ()
   // Somebody else's words go along as what they are, and not as what I ask.
   expect(at.asked[0]).toMatchObject({ comments: ["idc_1"] });
   expect(at.asked[0]!.text).not.toContain("Twelve");
+});
+
+test("a change that the hub puts nowhere goes to Teumi instead", async () => {
+  const at = hub([{ quote: "Ten a month", before: "- ", after: "\n- Or free\n", change: "Twelve a month", by: BO }]);
+  const app = await start(at);
+  at.refuses({ status: 409, body: { error: "words_changed", message: "no" } });
+  await press(app, "id:change-accept-idc_1");
+  await app.waitFor("id:change-refit-idc_1");
+  expect(app.shows("id:change-accept-idc_1")).toBe(false);
+  expect(at.page.body).toBe(PAGE);
+});
+
+test("what is written on while an answer is on its way stays", async () => {
+  const at = hub([{ words: "Who pays?", by: BO }]);
+  const post = at.network[`POST ${ID}/comments` as never] as (r: Req) => object;
+  Object.assign(at.network, { [`POST ${ID}/comments`]: (r: Req) => ({ ...post(r), delay: 1500 }) });
+  const app = await start(at);
+  await press(app, "id:comment-answer-idc_1");
+  await app.type("id:answer-text-idc_1", "We do.");
+  await app.press("id:answer-send-idc_1");
+  await app.type("id:answer-text-idc_1", " All of us.");
+  await app.waitUntil(() => at.all.length === 2 && app.value("id:answer-text-idc_1") === "All of us.");
+  expect(at.all[1]!.words).toBe("We do.");
 });
 
 test("what somebody wrote stays in the box when it didn't go", async () => {

@@ -1,11 +1,11 @@
-// The places that comments are on (ui/places.ts): found again as the hub does it, and the way from what a
+// The places that comments are on (ui/places.ts): found again where they most likely are, and the way from what a
 // page shows to the words it is written in, and back.
 import { expect, test } from "nsh/test";
 import { TextView } from "nsh/base";
-import cases from "../../crates/shared-text/tests/places.json";
+import cases from "./places.json";
 import { copied, inParts, marked, partOf, place, shownAs, spotAt, spotOf, toChange } from "../places";
 
-test("words are found again as the hub finds them", () => {
+test("words are found again where they most likely are", () => {
   for (const c of cases as { why: string; text: string; quote: string; before: string; after: string; at?: number[] | null; many?: boolean }[]) {
     expect([c.why, place(c.text, c)]).toEqual([c.why, c.many ? "many" : (c.at ?? "gone")]);
   }

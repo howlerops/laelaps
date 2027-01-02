@@ -1,7 +1,7 @@
 //! IDEA-046: comments on the page of an idea, and changes that somebody suggests (client-api.md §5.21).
 //!
 //! - A comment is on words of the page, or on all of it. The words are kept as they were and found again
-//!   by what they say (`shared_text::place`), so the page can go on changing under it.
+//!   by what became of it since (`shared_text::follow`), so the page can go on changing under it.
 //! - A suggested change is a comment that says what its words would become. It waits until somebody accepts
 //!   or declines it. Accepting writes the next version of the page, by whoever accepted it, in the one
 //!   statement that also marks it: two people who press at once change the page once.
@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
-use shared_text::{AROUND, Place, around, last, place};
+use shared_text::{AROUND, Place, around, follow, last, place};
 
 use super::agent::{named, quoted, str_of};
 use super::{By, Writer, derived, failed, get, no_key, words};
@@ -94,7 +94,7 @@ pub async fn list(db: &impl Db, caller: &Principal, id: &str) -> Result<Value, A
     // `404` for an idea of another org.
     get(db, caller, id).await?;
     let sql = format!(
-        "SELECT {COLUMNS} AND c.idea_id = ? ORDER BY c.state = 'open' DESC, c.seq DESC LIMIT {LISTED_MAX}"
+        "SELECT {COLUMNS} AND c.idea_id = ? ORDER BY c.state = 'open' AND (c.on_id IS NULL OR c.change IS NOT NULL) DESC, c.seq DESC LIMIT {LISTED_MAX}"
     );
     let mut rows = db.query(&sql, &[id.into()]).await.map_err(failed)?;
     rows.sort_by_key(|row| int(row, "seq").unwrap_or_default());
@@ -188,11 +188,8 @@ fn only_one(page: &str, quote: &str) -> Option<std::ops::Range<usize>> {
 }
 
 /// `409` where the page doesn't say any more what a suggested change would change.
-fn words_changed(found: &Place) -> ApiError {
-    let why = match found {
-        Place::Many => "the page says these words in more than one place now",
-        _ => "somebody changed these words on the page since",
-    };
+fn words_changed() -> ApiError {
+    let why = "somebody changed these words on the page since";
     ApiError::new(409, "words_changed", why)
 }
 
@@ -229,7 +226,26 @@ impl<D: Db> Writer<'_, D> {
         said: Said,
     ) -> Result<Value, ApiError> {
         self.caller.require(Role::Member)?;
-        get(self.db, self.caller, id).await?;
+        let idea = get(self.db, self.caller, id).await?;
+        // The version that says these words where they are meant: they are followed from there. None does
+        // while the page is being written and isn't saved yet.
+        let found = place(
+            str_of(&idea, "body"),
+            &said.quote,
+            &said.before,
+            &said.after,
+        );
+        if said.change.is_some() && found == Place::Many {
+            return Err(ApiError::new(
+                409,
+                "words_twice",
+                "the page says these words in more than one place that looks the same; quote more of it",
+            ));
+        }
+        let version = match found {
+            Place::At(_) => idea["version"].as_i64(),
+            _ => None,
+        };
         // An answer to an answer is one to the comment that both are on.
         let on = match &said.on {
             Some(on) => {
@@ -242,8 +258,8 @@ impl<D: Db> Writer<'_, D> {
             None => None,
         };
         let sql = "INSERT INTO idea_comments (id, idea_id, on_id, quote, before_quote, after_quote, \
-             words, change, user_id, agent, created_at_ms) \
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 \
+             words, change, user_id, agent, created_at_ms, version) \
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?13 \
              WHERE (SELECT COUNT(*) FROM idea_comments WHERE idea_id = ?2 AND state = 'open' \
              AND deleted_at_ms IS NULL AND on_id IS ?3) < ?12 \
              AND (?3 IS NULL OR EXISTS (SELECT 1 FROM idea_comments \
@@ -261,6 +277,7 @@ impl<D: Db> Writer<'_, D> {
             Param::opt(agent),
             self.now_ms.into(),
             OPEN_MAX.into(),
+            version.map_or(Param::Null, Param::from),
         ];
         let added = self.db.execute(sql, &params).await.map_err(failed)? > 0;
         let made = match one(self.db, id, comment_id).await {
@@ -373,11 +390,8 @@ impl<D: Db> Writer<'_, D> {
                 }
             }
             let page = str_of(&idea, "body");
-            let (before, after) = (str_of(&comment, "before"), str_of(&comment, "after"));
-            let at = match place(page, str_of(&comment, "quote"), before, after) {
-                Place::At(at) => at,
-                found => return Err(words_changed(&found)),
-            };
+            let at = self.now_at(id, &comment, page).await?;
+            let at = at.ok_or_else(words_changed)?;
             let next = format!("{}{change}{}", &page[..at.start], &page[at.end..]);
             let next = json!({ "title": idea["title"], "body": next });
             let (title, next) = words(next.as_object().ok_or_else(no_such_comment)?)?;
@@ -396,6 +410,33 @@ impl<D: Db> Writer<'_, D> {
             "conflict",
             "somebody is saving this page right now; try again",
         ))
+    }
+
+    /// Where the words of `comment` are on `page` now.
+    async fn now_at(
+        &self,
+        id: &str,
+        comment: &Value,
+        page: &str,
+    ) -> Result<Option<std::ops::Range<usize>>, ApiError> {
+        let found = |text: &str| {
+            let (before, after) = (str_of(comment, "before"), str_of(comment, "after"));
+            match place(text, str_of(comment, "quote"), before, after) {
+                Place::At(at) => Some(at),
+                _ => None,
+            }
+        };
+        let sql = "SELECT v.body FROM idea_comments c \
+             JOIN idea_versions v ON v.idea_id = c.idea_id AND v.number = c.version \
+             WHERE c.id = ? AND c.idea_id = ? AND v.deleted_at_ms IS NULL";
+        let params = [str_of(comment, "id").into(), id.into()];
+        let was = self.db.query(sql, &params).await.map_err(failed)?;
+        let Some(was) = was.first() else {
+            // Nobody saved that page, or its words are deleted: only what still stands exactly so will do.
+            return Ok(found(page));
+        };
+        let was = text(was, "body").map_err(failed)?;
+        Ok(found(&was).and_then(|at| follow(&was, &at, page)))
     }
 
     /// `DELETE /v1/ideas/{id}/comments/{comment_id}`: its words are gone for good, and those of its answers.
@@ -548,21 +589,26 @@ fn lines_of(comment: &Value, answers: &[&Value]) -> String {
         who(comment),
         says(comment)
     );
-    for (n, answer) in answers.iter().enumerate() {
-        if out.len() > LINES_BYTES {
-            out.push_str(&format!(
-                "  - {} newer answers are left out here\n",
-                answers.len() - n
-            ));
+    // Where they don't all fit, the newest do: that is what nobody answered yet.
+    let (mut lines, mut size) = (Vec::new(), out.len());
+    for answer in answers.iter().rev() {
+        if size > LINES_BYTES {
             break;
         }
-        out.push_str(&format!(
+        let line = format!(
             "  - {} answer, {} {}\n",
             str_of(answer, "id"),
             who(answer),
             says(answer)
-        ));
+        );
+        size += line.len();
+        lines.push(line);
     }
+    if lines.len() < answers.len() {
+        let left = answers.len() - lines.len();
+        out.push_str(&format!("  - {left} older answers are left out here\n"));
+    }
+    out.extend(lines.into_iter().rev());
     out
 }
 

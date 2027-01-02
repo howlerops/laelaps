@@ -9,39 +9,57 @@ const MOST_STEPS: usize = 1500;
 /// the rest to whoever writes there now.
 pub fn diff(old: &str, new: &str) -> Change {
     let (a, b) = (words(old), words(new));
-    let head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let most = a.len().min(b.len()) - head;
-    let tail = a
-        .iter()
-        .rev()
-        .zip(b.iter().rev())
-        .take(most)
-        .take_while(|(x, y)| x == y)
-        .count();
     let len = |words: &[&str]| words.iter().map(|w| units(w)).sum::<usize>();
     let mut change = Change::new();
-    change.keep(len(&a[..head]));
-    let (from, to) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
-    match steps(from, to) {
+    match pairing(&a, &b) {
         Some(steps) => {
             for step in steps {
                 match step {
-                    Step::Keep(i) => change.keep(units(from[i])),
-                    Step::Drop(i) => change.drop(units(from[i])),
-                    Step::Put(i) => change.put(to[i]),
+                    Step::Keep(i) => change.keep(units(a[i])),
+                    Step::Drop(i) => change.drop(units(a[i])),
+                    Step::Put(i) => change.put(b[i]),
                 };
             }
         }
         None => {
-            change.put(&to.concat()).drop(len(from));
+            let (head, tail) = ends(&a, &b);
+            change.keep(len(&a[..head]));
+            change.put(&b[head..b.len() - tail].concat());
+            change.drop(len(&a[head..a.len() - tail]));
+            change.keep(len(&a[a.len() - tail..]));
         }
     }
-    change.keep(len(&a[a.len() - tail..]));
     change
 }
 
+/// How many parts two texts begin with alike, and how many of the others they end with alike.
+fn ends(a: &[&str], b: &[&str]) -> (usize, usize) {
+    let head = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let most = a.len().min(b.len()) - head;
+    let back = a.iter().rev().zip(b.iter().rev()).take(most);
+    (head, back.take_while(|(x, y)| x == y).count())
+}
+
+/// The way from `a` to `b`, part by part; none when they have too little in common.
+pub(crate) fn pairing(a: &[&str], b: &[&str]) -> Option<Vec<Step>> {
+    let (head, tail) = ends(a, b);
+    let middle = steps(&a[head..a.len() - tail], &b[head..b.len() - tail])?;
+    let moved = middle.into_iter().map(|step| match step {
+        Step::Keep(i) => Step::Keep(head + i),
+        Step::Drop(i) => Step::Drop(head + i),
+        Step::Put(i) => Step::Put(head + i),
+    });
+    let first = (0..head).map(Step::Keep);
+    Some(
+        first
+            .chain(moved)
+            .chain((a.len() - tail..a.len()).map(Step::Keep))
+            .collect(),
+    )
+}
+
 /// Words, runs of spaces, line ends and signs, one by one.
-fn words(text: &str) -> Vec<&str> {
+pub(crate) fn words(text: &str) -> Vec<&str> {
     let kind = |c: char| match c {
         '\n' => 0,
         c if c.is_whitespace() => 1,
@@ -65,7 +83,7 @@ fn words(text: &str) -> Vec<&str> {
     out
 }
 
-enum Step {
+pub(crate) enum Step {
     Keep(usize),
     Drop(usize),
     Put(usize),
