@@ -477,6 +477,93 @@ fn options_say_which_sign_ins_are_on_and_why_github_is_off() {
     assert_eq!(github::options(Some("  "), Ok(()))["email"], json!(false));
 }
 
+// ---- the Mac and phone apps --------------------------------------------------------------------
+
+#[test]
+fn a_sign_in_from_the_app_returns_to_the_app_and_is_worth_nothing_without_its_verifier() {
+    let db = Fake::new();
+    seed_org(&db);
+    let config = config(Some(OWNER_EMAIL));
+    seed_member(&db, "usr_a", "owner", Some(7), Some("ada"), None, 0);
+    let gh = FakeGithub::account(7, "ada");
+    let app = github::APP_CALLBACK;
+    let url = block_on(github::authorize(
+        &db,
+        &config,
+        &start_query(app),
+        Some(IP),
+        NOW,
+    ))
+    .expect("start");
+    // GitHub itself still returns to the hub: the app's address is the hub's to know.
+    assert_eq!(
+        get(&query_of(&url), "redirect_uri"),
+        Some(callback_url().as_str())
+    );
+    let back = come_back(&db, &config, &gh, &url, NOW + 1_000).expect("callback");
+    let params = github::parse_query(
+        back.strip_prefix(&format!("{app}?"))
+            .unwrap_or_else(|| panic!("not the app: {back}")),
+    );
+    assert_eq!(get(&params, "state"), Some(APP_STATE));
+    let code = get(&params, "code").expect("a code").to_owned();
+    let trade = |verifier: &str, redirect_uri: &str| {
+        block_on(github::redeem(
+            &db,
+            &json!({ "code": code, "code_verifier": verifier, "redirect_uri": redirect_uri }),
+            None,
+            NOW + 2_000,
+            "req_test",
+        ))
+    };
+    let (status, body) = trade(APP_VERIFIER, app).expect("a session");
+    assert_eq!(status, 201);
+    session_of(&db, &body);
+
+    // Another app that took the address gets a code it cannot use.
+    let url = block_on(github::authorize(
+        &db,
+        &config,
+        &start_query(app),
+        Some(IP),
+        NOW,
+    ))
+    .expect("start");
+    let back = come_back(&db, &config, &gh, &url, NOW + 1_000).expect("callback");
+    let stolen = get(&query_of(&back), "code").expect("a code").to_owned();
+    for (verifier, redirect_uri) in [(&"x".repeat(43)[..], app), (APP_VERIFIER, &callback_url())] {
+        let error = block_on(github::redeem(
+            &db,
+            &json!({ "code": stolen, "code_verifier": verifier, "redirect_uri": redirect_uri }),
+            None,
+            NOW + 2_000,
+            "req_test",
+        ))
+        .unwrap_err();
+        assert_eq!(error.code, "invalid_grant");
+    }
+}
+
+#[test]
+fn only_the_apps_whole_address_is_allowed() {
+    let db = Fake::new();
+    for uri in [
+        "dev.howlerops.laelaps://auth/github/x",
+        "dev.howlerops.laelaps://auth/github?x=1",
+        "dev.howlerops.laelaps.evil://auth/github",
+        "https://evil.example/auth/github/callback",
+    ] {
+        let refused = block_on(github::authorize(
+            &db,
+            &config(None),
+            &start_query(uri),
+            Some(IP),
+            NOW,
+        ));
+        assert_eq!(refused.unwrap_err().status, 400, "{uri}");
+    }
+}
+
 // ---- the start --------------------------------------------------------------------------------
 
 #[test]

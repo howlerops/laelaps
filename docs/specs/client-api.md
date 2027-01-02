@@ -435,8 +435,9 @@ page), with `github_url`, the public origin, for the second.
 > flow with the app's Client ID and client secret, PKCE S256 on both legs. Served by the A2A
 > Worker and forwarded by the hub path by path. Config on the A2A Worker: `GITHUB_APP_CLIENT_ID`,
 > `GITHUB_APP_CLIENT_SECRET` (docs/ops/github-app.md); without them every route below answers
-> **503 `not_configured`**. Only the hub's own web page can use it: the one allowed
-> `redirect_uri` is `<HUB_PUBLIC_URL>/auth/github/callback`.
+> **503 `not_configured`**. Only the hub's own web page and the Laelaps apps can use it: the
+> allowed `redirect_uri` is `<HUB_PUBLIC_URL>/auth/github/callback` from the web page, and
+> `dev.howlerops.laelaps://auth/github` from the Mac and phone apps, where the browser then returns.
 
 1. **`GET /v1/auth/github/authorize`** `?redirect_uri&code_challenge&code_challenge_method=S256&state`
    (no auth; the browser navigates here) → **302** to `https://github.com/login/oauth/authorize`

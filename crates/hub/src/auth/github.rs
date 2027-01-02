@@ -45,7 +45,7 @@
 //! Hardening kept from M2-003e: the starts are limited per IP (`devices::limits`), every start
 //! purges expired requests and codes, the `state` and the hub's code are random, single use,
 //! short lived and stored only as SHA-256, the `redirect_uri` is checked against an allowlist
-//! (only the hub's own web page) before anything is stored or redirected to, and tokens, codes,
+//! (the hub's own web page, or the Laelaps app's own address) before anything is stored or redirected to, and tokens, codes,
 //! verifiers and the client secret never reach a log, an audit row or an answer.
 //!
 //! This file is platform neutral: GitHub is behind [`SigninHttp`], so the whole flow runs in the
@@ -503,9 +503,10 @@ fn read_start<'a>(
 ) -> Result<Start<'a>, ApiError> {
     let bad = |message: &str| ApiError::invalid_request(message.to_owned());
     let redirect_uri = get("redirect_uri").ok_or_else(|| bad("redirect_uri is required"))?;
-    if redirect_uri != config.callback_url() {
+    if redirect_uri != config.callback_url() && redirect_uri != APP_CALLBACK {
         return Err(bad(
-            "redirect_uri is not allowed: GitHub sign-in returns only to the hub's own page",
+            "redirect_uri is not allowed: GitHub sign-in returns only to the hub's own page or \
+             the Laelaps app",
         ));
     }
     if get("code_challenge_method") != Some("S256") {
@@ -694,19 +695,31 @@ async fn consume(db: &impl Db, state: &str, now_ms: i64) -> Result<Option<Pendin
     read().map(Some).map_err(db_failure)
 }
 
+/// Where a sign-in started in the Mac or phone app returns to. Another app on the device could claim
+/// the same scheme, so the code alone is worth nothing: its trade needs the verifier, which never
+/// left the app that started it (RFC 8252 §8.1).
+pub const APP_CALLBACK: &str = "dev.howlerops.laelaps://auth/github";
+
 /// Where the browser goes at the end: the hub's web page, the result in the fragment (never sent
-/// to a server or logged).
-fn app_location(config: &GithubConfig, params: &[(&str, &str)]) -> String {
+/// to a server or logged), or the app that started it.
+fn app_location(config: &GithubConfig, pending: &Pending, params: &[(&str, &str)]) -> String {
     let query = params
         .iter()
         .map(|(key, value)| format!("{key}={}", pct_encode(value)))
         .collect::<Vec<_>>()
         .join("&");
+    if pending.redirect_uri == APP_CALLBACK {
+        return format!("{APP_CALLBACK}?{query}");
+    }
     format!("{}/#/auth/github?{query}", config.hub_origin)
 }
 
 fn error_location(config: &GithubConfig, pending: &Pending, error: &str) -> String {
-    app_location(config, &[("error", error), ("state", &pending.app_state)])
+    app_location(
+        config,
+        pending,
+        &[("error", error), ("state", &pending.app_state)],
+    )
 }
 
 /// `GET /auth/github/callback?code&state` (GitHub's redirect): the app location to `302` to.
@@ -807,7 +820,7 @@ pub async fn callback(
     if link {
         params.push(("intent", "link"));
     }
-    Ok(app_location(config, &params))
+    Ok(app_location(config, &pending, &params))
 }
 
 /// The member who has the GitHub account `github_id`: the one who signs in with it
