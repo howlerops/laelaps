@@ -74,10 +74,18 @@
         "linux",
         "windows"
       ]
+    },
+    "laelaps-device": {
+      "path": "ext/laelaps-device",
+      "targets": [
+        "macos",
+        "ios"
+      ]
     }
   },
   "resolve": {
     "alias": {
+      "laelaps-device": "./config/device-off.ts",
       "sm-mods": "./config/mods-off.ts"
     }
   },

@@ -2,6 +2,12 @@
   "version": 2,
   "packages": [
     {
+      "name": "laelaps-device",
+      "version": "0.1.0",
+      "path": "ext/laelaps-device",
+      "module": "laelaps-device"
+    },
+    {
       "name": "sm-mods",
       "version": "0.1.0",
       "path": "ext/sm-mods",
