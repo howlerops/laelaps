@@ -1,0 +1,74 @@
+# Trial branch only (claude/apps-trial): today's screens as a Mac app, an iPhone app and an Android app.
+# No secrets, nothing signed, nothing deployed.
+name: apps-trial
+on:
+  push:
+    branches: [claude/apps-trial]
+permissions:
+  contents: read
+concurrency:
+  group: apps-trial
+  cancel-in-progress: true
+jobs:
+  trial:
+    name: ${{ matrix.target }} nsh ${{ matrix.nsh }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [macos, ios, android]
+        nsh: [v0.9.0, v0.12.0]
+    runs-on: ${{ matrix.target == 'android' && 'ubuntu-latest' || 'macos-26' }}
+    timeout-minutes: 60
+    env:
+      NSH_VERSION: ${{ matrix.nsh }}
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - name: What is here
+        run: |
+          uname -a
+          if [ "$(uname)" = Darwin ]; then sw_vers; xcodebuild -version; xcrun simctl list runtimes; fi
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: KVM
+        if: matrix.target == 'android'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          "$ANDROID_HOME"/cmdline-tools/latest/bin/sdkmanager --list_installed | tail -40
+      - name: Type check
+        run: nsh --version; mkdir -p shots; nsh check 2>&1 | tail -40
+        continue-on-error: true
+      - name: Pictures of today's screens
+        continue-on-error: true
+        run: nsh test trial/shots.test.tsx --target ${{ matrix.target }} --headless -v 2>&1 | tee shots/test.log | tail -150
+      - name: Package (Mac)
+        if: matrix.target == 'macos' && !cancelled()
+        run: |
+          nsh package App.tsx --target macos 2>&1 | tee shots/package.log
+          find .nsh/out -maxdepth 4; du -sh .nsh/out/*; cat .nsh/out/*.app/Contents/Info.plist
+          open .nsh/out/Laelaps.app; sleep 12; pgrep -fl Laelaps; screencapture -x shots/packaged.png
+      - name: Package (iPhone)
+        if: matrix.target == 'ios' && !cancelled()
+        run: |
+          nsh package App.tsx --target ios-simulator --run 2>&1 | tee shots/package.log
+          sleep 15; xcrun simctl io booted screenshot shots/packaged.png || true
+          nsh package App.tsx --target ios --out .nsh/device 2>&1 | tee -a shots/package.log || true
+          find .nsh/out .nsh/device -maxdepth 2; du -sh .nsh/out/* .nsh/device/*; plutil -p .nsh/device/*.app/Info.plist
+      - name: Package (Android)
+        if: matrix.target == 'android' && !cancelled()
+        run: |
+          nsh package App.tsx --target android 2>&1 | tee shots/package.log
+          ls -la .nsh/out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.target }}-${{ matrix.nsh }}
+          path: ui/shots
+          retention-days: 7
