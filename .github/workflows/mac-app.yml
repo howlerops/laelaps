@@ -3,11 +3,17 @@ name: mac-app
 # APPS-003: the Mac app builds, opens and shows its window. Nothing here signs for other people or
 # releases anything.
 on:
-  push:
-    branches: [claude/mac-app]
   pull_request:
     branches: [main]
-    paths: ['ui/**', 'crates/runner/**', 'scripts/mac-app.sh', '.github/workflows/mac-app.yml']
+    # What is the Mac app's alone. Its screens are tested with the web page's (rust.yml).
+    paths:
+      - ui/nsh.json
+      - ui/macApp.ts
+      - ui/thisMac.ts
+      - 'ui/ext/**'
+      - crates/runner/src/app_host.rs
+      - scripts/mac-app.sh
+      - .github/workflows/mac-app.yml
 
 permissions:
   contents: read
