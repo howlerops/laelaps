@@ -5,6 +5,5 @@ type Press = { id: string; threadId?: string; payload: unknown };
 export const Push = {
   available: async (): Promise<boolean> => false,
   register: (): Promise<{ token: string }> => Promise.reject(new Error("no push here")),
-  token: async (): Promise<{ token: string } | null> => null,
   on: (_event: "token" | "press", _listener: (event: Press & { token: string }) => void): (() => void) => () => {},
 };

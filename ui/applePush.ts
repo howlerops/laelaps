@@ -7,6 +7,9 @@ import { Push } from "nsh-extra";
 
 /** Off by the person's own choice, though the system allows them. */
 const OFF = "laelaps.push.off";
+/** This phone's address at the hub, kept: the system tells it again only once it has a connection, and
+ * signing out has to take it back at the hub before that too. */
+const ADDRESS = "laelaps.push.address";
 /** The iPhone app, which no page hosts. */
 export function onApple(): boolean {
   if (platform.os !== "ios") return false;
@@ -24,7 +27,15 @@ const permission = async () => {
   return now === "granted" || now === "denied" ? now : "default";
 };
 /** Offline the answer comes once there is a connection: nobody waits for that. */
-const registered = () => Promise.race([Push.register().then((got) => addressOf(got.token)), new Promise<null>((done) => setTimeout(() => done(null), 15_000))]);
+const registered = () =>
+  Promise.race([
+    Push.register().then(async (got) => {
+      const address = addressOf(got.token);
+      await Storage.setItem(ADDRESS, address.endpoint);
+      return address;
+    }),
+    new Promise<null>((done) => setTimeout(() => done(null), 15_000)),
+  ]);
 
 export async function applePush(name: string): Promise<unknown> {
   if (name === "push.state" || name === "push.enable") {
@@ -39,8 +50,9 @@ export async function applePush(name: string): Promise<unknown> {
   }
   if (name === "push.disable") {
     await Storage.setItem(OFF, "yes");
-    const token = await Push.token();
-    return { endpoint: token ? addressOf(token.token).endpoint : null };
+    const endpoint = await Storage.getItem(ADDRESS);
+    await Storage.removeItem(ADDRESS);
+    return { endpoint };
   }
   return null;
 }
