@@ -1,6 +1,7 @@
 //! The `sm` runner library: host modes (local, sandbox), tunnel client, TUI, pairing, server mode.
 //! The `sm` binary is `src/main.rs`.
 
+pub mod app_host;
 pub mod checkpoint;
 pub mod claude_code;
 pub mod embed;

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
+use runner::app_host;
 use runner::login::flow::normalize_hub;
 use runner::login::{
     Confirm, CredentialStore, login, logout, real_sleeper, status, terminal_prompter,
@@ -53,6 +54,16 @@ pub(crate) fn main() -> Result<()> {
         [flag, ..] if flag == "--host" => bail!("{HOST_USAGE}"),
         _ => None,
     };
+    // The Mac app's server finds agents, and they their tools, where the person's terminal does.
+    if matches!(args.as_slice(), [rc, flags @ ..] if rc == "rc" && flags.iter().any(|flag| flag == "--app"))
+    {
+        let shell = std::env::var_os("SHELL");
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = app_host::path_env(&path, shell.as_deref());
+        // SAFETY: no other thread uses the environment: the shell's reader only reads its pipe, and
+        // the runtime is built below.
+        unsafe { std::env::set_var("PATH", path) };
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -314,9 +325,14 @@ async fn run_rc(args: &[String]) -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_default();
     let state_dir = state_dir()?;
+    let cwd = if rc.app {
+        app_host::work_dir(&state_dir, &home, rc.dir.as_deref())?
+    } else {
+        std::env::current_dir().context("current directory")?
+    };
     // The trust question needs a terminal to ask at; a machine run without one refuses an
     // untrusted directory.
-    let terminal = std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let terminal = !rc.app && std::io::IsTerminal::is_terminal(&std::io::stdin());
     let prompt = qr::Prompt::default();
     let asker = terminal.then(|| trust::terminal_asker(prompt.clone()));
     // On a terminal the spacebar shows the QR of the latest session. The raw mode lasts until this
@@ -348,7 +364,7 @@ async fn run_rc(args: &[String]) -> Result<()> {
         allow_remote_terminal: trust::remote_terminal_allowed(&state_dir, rc.allow_remote_terminal),
         allow_connect: trust::connect_allowed(&state_dir, rc.allow_connect),
         state_dir,
-        cwd: std::env::current_dir().context("current directory")?,
+        cwd,
         home,
         path_env: std::env::var_os("PATH").unwrap_or_default(),
         spawn: rc.spawn,
@@ -359,17 +375,24 @@ async fn run_rc(args: &[String]) -> Result<()> {
         idle_timeout: rc.idle_timeout,
         timing: Timing::default(),
         // The terminal gets the hub's web address for the phone, as a QR code and a URL.
-        signin: Some(std::sync::Arc::new(|block: &str| {
-            use std::io::Write;
-            let mut out = std::io::stdout().lock();
-            let _ = out.write_all(block.as_bytes());
-            let _ = out.flush();
-        })),
+        signin: (!rc.app).then(|| -> server::Sink {
+            std::sync::Arc::new(|block: &str| {
+                use std::io::Write;
+                let mut out = std::io::stdout().lock();
+                let _ = out.write_all(block.as_bytes());
+                let _ = out.flush();
+            })
+        }),
         asker,
         launch: None,
     };
-    server::run_announcing(options, session_started, async {
-        let _ = tokio::signal::ctrl_c().await;
+    let app = rc.app;
+    server::run_announcing(options, session_started, async move {
+        if app {
+            app_host::app_gone(std::io::stdin()).await;
+        } else {
+            let _ = tokio::signal::ctrl_c().await;
+        }
     })
     .await
 }

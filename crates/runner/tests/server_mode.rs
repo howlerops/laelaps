@@ -1722,7 +1722,14 @@ fn rc_flags_parse_with_defaults() {
         Some(SpawnMode::SameDir)
     );
 
+    assert!(!defaults.app);
+    let app = RcArgs::parse(&args(&["--app", "--dir", "/Users/ada/code"])).unwrap();
+    assert!(app.app);
+    assert_eq!(app.dir, Some(PathBuf::from("/Users/ada/code")));
+
     for bad in [
+        // At a terminal the folder is the one it stands in.
+        vec!["--dir", "/Users/ada/code"],
         vec!["--spawn", "moon"],
         vec!["--capacity", "0"],
         vec!["--permission-mode", "yolo"],
