@@ -20,6 +20,9 @@ jobs:
       NSH_VERSION: ${{ matrix.nsh }}
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - if: matrix.nsh == 'v0.9.0'
+        run: git checkout origin/main -- ui/ext crates/mod-sandbox Cargo.lock
       - name: nsh
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
