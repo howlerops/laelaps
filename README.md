@@ -87,7 +87,7 @@ cargo build --release -p runner --bin sm   # the binary is target/release/sm
 ## Development
 
 Toolchain: stable Rust from `rust-toolchain.toml`, which adds the musl, wasm32 and wasip2
-targets. You also need Node 22, wrangler 4.154.0, worker-build 0.8.7 and nsh 0.9.0 for the app.
+targets. You also need Node 22, wrangler 4.154.0, worker-build 0.8.7 and nsh 0.12.0 for the app.
 On Linux, `bash scripts/setup-dev.sh` installs them. See [docs/dev.md](docs/dev.md).
 
 ```sh
