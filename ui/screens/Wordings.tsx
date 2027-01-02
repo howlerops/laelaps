@@ -3,7 +3,7 @@
 
 import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import { Button, Icon, isWide, Meta, Note, PaneBody, RowButton } from "../components";
-import { ago, getVersion, type Idea, ideaFailure, listVersions, nameOf, type Version, whoOf } from "../ideas";
+import { ago, getVersion, type Idea, ideaFailure, listVersions, nameOf, type Person, type Version, whoOf } from "../ideas";
 import { type Back, goBack, undoLast, wordingBefore } from "../undo";
 import { type Stretch, wordDiff } from "../wordDiff";
 import { Reading } from "./Idea";
@@ -93,7 +93,7 @@ export function Changes(props: { old: Pick<Version, "title" | "body">; next: Pic
   );
 }
 
-function Changed(props: { stretch: Stretch; class: string }) {
+export function Changed(props: { stretch: Stretch; class: string }) {
   const same = () => ("same" in props.stretch ? props.stretch.same : 0);
   const parts = () => ("parts" in props.stretch ? props.stretch.parts : []);
   /** For who hears it rather than sees it. */
@@ -193,7 +193,14 @@ export function Wording(props: {
   );
 }
 
-/** Under the page while its newest words are Teumi's, and after an undo: what changed, and a way back. */
+/** "changed this page", or whose suggested change it was. */
+const changedHow = (by: Person) => {
+  if (!by.accepted) return "changed this page";
+  const whose = nameOf(by.accepted);
+  return by.accepted.id === by.id && !by.accepted.agent ? "put a suggested change on the page" : `accepted ${whose === "You" ? "your" : `${whose}'s`} change`;
+};
+
+/** Under the page while its newest words are Teumi's or a suggestion's, and after an undo: what changed, and a way back. */
 export function LastChange(props: { idea: Idea; onOpen: (version: string) => void; onChanges: (version: string) => void; onBack: (idea: Idea) => void }) {
   /** The version an undo made, while it is what the page says. */
   const made = signal(0);
@@ -223,10 +230,10 @@ export function LastChange(props: { idea: Idea; onOpen: (version: string) => voi
     busy.set(false);
   };
   return (
-    <If when={undone() || !!said() || (!!props.idea.by.agent && props.idea.version > 1)}>
+    <If when={undone() || !!said() || (!!(props.idea.by.agent || props.idea.by.accepted) && props.idea.version > 1)}>
       <View testID="last-change" class="gap-1">
         <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-          <Meta testID="last-change-line" class="max-wide:w-full">{undone() ? "Undone. The page says what it said before." : `${nameOf(props.idea.by)} changed this page ${ago(props.idea.updated_at_ms)}.`}</Meta>
+          <Meta testID="last-change-line" class="max-wide:w-full">{undone() ? "Undone. The page says what it said before." : `${nameOf(props.idea.by)} ${changedHow(props.idea.by)} ${ago(props.idea.updated_at_ms)}.`}</Meta>
           {/* On a phone both under the line, their words in line with it. */}
           <View class="flex-row items-center gap-x-2 max-wide:-ml-4">
             <If when={!undone()}>

@@ -14,9 +14,9 @@ use futures_util::StreamExt;
 use serde_json::{Map, Value};
 
 use super::{
-    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, builds, cloud, detours, enabled, files, live,
-    moments, readings, readings_net, sketch_passes, sketches, talks, thoughts, too_large, trash,
-    uploads,
+    BODY_MAX_BYTES, SWITCH_VAR, Saved, Writer, ask, builds, cloud, comments, detours, enabled,
+    files, live, moments, readings, readings_net, sketch_passes, sketches, talks, thoughts,
+    too_large, trash, uploads,
 };
 use crate::a2a::forward::{DEV_FIXTURES_HEADER, FILE_KEY_HEADER};
 use crate::a2a::routes::ThreadDo;
@@ -246,8 +246,11 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             request_id: &request_id,
             now_ms,
         };
-        // What people are typing on the page is part of it for the agent that starts on it now.
-        if let ("POST", ["", id, "ask" | "builds"]) = (method.as_str(), parts.as_slice()) {
+        // What people are typing on the page is part of it for the agent that starts on it now, and for
+        // a change that somebody accepts.
+        if let ("POST", ["", id, "ask" | "builds"] | ["", id, "comments", _, "accept"]) =
+            (method.as_str(), parts.as_slice())
+        {
             live::ask_room(&env, id, live::FLUSH).await;
         }
         let answer = match (method.as_str(), parts.as_slice()) {
@@ -313,6 +316,23 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
                 ok = StatusCode::CREATED;
                 let what = body_if_any(req, READ_LIMIT, too_large).await?;
                 writer.build(id, &what.unwrap_or_default()).await
+            }
+            ("GET", ["", id, "comments"]) => comments::list(&db, &caller, id).await,
+            ("POST", ["", id, "comments"]) => {
+                ok = StatusCode::CREATED;
+                let key = header_of(&headers, "idempotency-key");
+                let said = body(req, READ_LIMIT, too_large).await?;
+                writer.comment(id, key.as_deref(), &said).await
+            }
+            ("POST", ["", id, "comments", comment_id, "state"]) => {
+                let what = body(req, READ_LIMIT, too_large).await?;
+                writer.settle_comment(id, comment_id, &what).await
+            }
+            ("POST", ["", id, "comments", comment_id, "accept"]) => {
+                writer.accept(id, comment_id).await
+            }
+            ("DELETE", ["", id, "comments", comment_id]) => {
+                writer.delete_comment(id, comment_id).await
             }
             ("GET", ["", id, "detours"]) => detours::list(&db, &caller, id).await,
             ("POST", ["", id, "detours"]) => {
@@ -470,8 +490,10 @@ async fn run(State(env): State<AppState>, req: Request) -> Response {
             )),
         };
         // Whoever writes on the page sees at once what was saved past them, or that the idea is gone.
-        if let ("POST" | "DELETE", ["", id] | ["", id, "versions", ..]) =
-            (method.as_str(), parts.as_slice())
+        if let (
+            "POST" | "DELETE",
+            ["", id] | ["", id, "versions", ..] | ["", id, "comments", _, "accept"],
+        ) = (method.as_str(), parts.as_slice())
             && !id.is_empty()
             && answer.is_ok()
         {

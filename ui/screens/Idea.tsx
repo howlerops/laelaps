@@ -2,7 +2,7 @@
 // that were pasted in. Nothing a person types is lost: what is not saved yet is kept on the device,
 // and when someone else saved first, both wordings stay and the person picks.
 
-import { cleanup, computed, effect, openUrl, safeArea, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, openUrl, safeArea, signal, Text, type JSX, untracked, View } from "nsh";
 import { Input, Menu, MenuItem, TextView } from "nsh/base";
 import { Button, ButtonRow, Dialog, Field, Icon, isWide, Meta, Note, Offer, PaneBody, PaneHeader, RowButton, SectionLabel, toast } from "../components";
 import { bindKey, focused, roomForPanel } from "../config/ui";
@@ -52,8 +52,10 @@ import { type Build, listBuilds } from "../builds";
 import { go, isAdmin, mayWrite } from "../store";
 import { uploadsOf } from "../ideaFiles";
 import { type Next, nextOf, type Step } from "../next";
+import { deleteComment } from "../comments";
 import { AddTo } from "./AddTo";
 import { Ask, type Hand, handed, sendQuestion } from "./Ask";
+import { commentsOf, pageComments, sendComment } from "./Comments";
 import { asideBox, BringBack, Detours, WentOff } from "./Detours";
 import { IdeaFiles } from "./IdeaFiles";
 import { HearNote, HearThought, talkWords } from "./Moments";
@@ -80,6 +82,28 @@ type At = { name: "page" } | { name: "paste" } | { name: "talk"; id: string } | 
 /** What a dialog asks before it deletes for good. */
 type Asking = { title: string; text: string; run: () => Promise<unknown>; then: () => void };
 
+/** How a page looks. */
+export const LOOK = {
+  class: `${PROSE} gap-3`,
+  classes: {
+    paragraph: PROSE,
+    heading: `${PROSE} font-semibold`,
+    heading1: "text-title font-semibold leading-[1.3] text-foreground",
+    heading2: "text-title font-semibold leading-[1.3] text-foreground",
+    code: "rounded-sm bg-card px-1 font-mono text-row",
+    codeBlock: "rounded-md bg-card",
+    codeBlockCode: "p-3 font-mono text-row",
+    listItem: PROSE,
+    link: "text-link underline",
+  },
+};
+/** A link on a page: another idea opens here, anything else in the browser. */
+export const openLink = (url: string) => {
+  const idea = ideaOfLink(url);
+  if (idea) go({ name: "idea", id: idea });
+  else if (/^https?:\/\//.test(url)) void openUrl(url).catch(() => {});
+};
+
 /** Words as a page: headings, lists, links. */
 export function Reading(props: { text: string; testID?: string }) {
   return (
@@ -89,23 +113,9 @@ export function Reading(props: { text: string; testID?: string }) {
         // A line a person ended in the box ends here too.
         options={{ preserveLineBreaks: true }}
         selectable
-        onLinkPress={(e: { url: string }) => {
-          const idea = ideaOfLink(e.url);
-          if (idea) go({ name: "idea", id: idea });
-          else if (/^https?:\/\//.test(e.url)) void openUrl(e.url).catch(() => {});
-        }}
-        class={`${PROSE} gap-3`}
-        classes={{
-          paragraph: PROSE,
-          heading: `${PROSE} font-semibold`,
-          heading1: "text-title font-semibold leading-[1.3] text-foreground",
-          heading2: "text-title font-semibold leading-[1.3] text-foreground",
-          code: "rounded-sm bg-card px-1 font-mono text-row",
-          codeBlock: "rounded-md bg-card",
-          codeBlockCode: "p-3 font-mono text-row",
-          listItem: PROSE,
-          link: "text-link underline",
-        }}
+        onLinkPress={(e: { url: string }) => openLink(e.url)}
+        class={LOOK.class}
+        classes={LOOK.classes}
       />
     </View>
   );
@@ -148,7 +158,9 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   const sketches = signal<Sketch[]>([]);
   const builds = signal<Build[]>([]);
   const detours = signal<DetoursOf>(NONE);
+  const { comments, known: commentsKnown, read: readComments } = commentsOf(props.id);
   const readTalks = async () => {
+    void readComments().catch(() => {});
     const [found, split, drawn, off, built] = await Promise.all([
       listTalks(props.id),
       listThoughts(props.id),
@@ -426,7 +438,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
     if (newest) change({ base: newest.version });
     theirs.set(null);
   };
-  effect(() => bindKey("session.send", () => void (sendQuestion() || (at().name === "paste" ? add() : writing() ? done() : draft() ? save() : undefined)), { when: "always" }));
+  effect(() => bindKey("session.send", () => void (sendQuestion() || sendComment() || (at().name === "paste" ? add() : writing() ? done() : draft() ? save() : undefined)), { when: "always" }));
 
   // ---- talks ------------------------------------------------------------------------------------
   const pasted = signal<TalkDraft>({ title: talkTitle(), body: "", key: newKey() });
@@ -536,6 +548,23 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
       run: () => deleteSketch(props.id, sketch.id),
       then: () => void readTalks().catch(() => {}),
     });
+  /** The comments on the page, and what is being said there. */
+  const remarks = pageComments({
+    idea: props.id,
+    text: () => reads()?.body ?? "",
+    comments,
+    known: commentsKnown,
+    onChanged: readComments,
+    onPage: (now) => undone(now),
+    hand,
+    onDelete: (c) =>
+      asking.set({
+        title: c.change === null ? "Delete this comment?" : "Delete this suggestion?",
+        text: "It goes for everyone, with its answers. This can't be undone. The page stays as it is.",
+        run: () => deleteComment(props.id, c.id),
+        then: () => void readComments().catch(() => {}),
+      }),
+  });
   const askClear = (talk: Pick<Talk, "id" | "title">) =>
     asking.set({
       title: "Take these thoughts away?",
@@ -546,7 +575,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
   const askWording = (id: string) =>
     asking.set({
       title: "Delete this wording?",
-      text: "Its words are deleted for everyone. This can't be undone. The other wordings stay.",
+      text: "Its words are deleted for everyone. This can't be undone. The other wordings stay, and so does what comments quote of it.",
       run: () => deleteVersion(props.id, id),
       then: () => {
         open({ name: "wordings" });
@@ -736,7 +765,7 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
               </If>
               <Here live={live} />
               <If when={mode() === "together"}>
-                <Together live={live} note={note()} onDone={() => void done()} onDraft={() => hand({ say: "Draft the page for me", start: true })} />
+                <Together live={live} comments={comments()} note={note()} onDone={() => void done()} onDraft={() => hand({ say: "Draft the page for me", start: true })} />
               </If>
               <If when={mode() === "second"}>
                 <Second mine={draft()!} theirs={theirs()!} busy={busy()} onMine={keepMine} note={note()} onTheirs={() => void keepTheirs()} onWrite={writeOn} />
@@ -746,12 +775,13 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
               </If>
               <If when={mode() === "read"}>
                 <LastChange idea={idea()!} onOpen={(id) => open({ name: "wording", id })} onChanges={(id) => open({ name: "wording", id, changes: true })} onBack={undone} />
-                <Page idea={reads()!} note={note() || waits()} onWrite={write} onShow={sketches().length === 0 && looked() && !phoneNext()?.steps.some((s) => s.id === "show-me") ? () => hand({ say: "Show me" }) : undefined} />
+                <Page idea={reads()!} words={remarks.words} note={note() || waits()} onWrite={write} onComment={mayWrite() ? remarks.begin : undefined} onShow={sketches().length === 0 && looked() && !phoneNext()?.steps.some((s) => s.id === "show-me") ? () => hand({ say: "Show me" }) : undefined} />
                 {/* Beside the page the conversation says this itself. */}
                 <If when={!!phoneNext()}>
                   <PhoneNext next={phoneNext()!} onPick={hand} />
                 </If>
               </If>
+              {remarks.list()}
               <Sketches idea={props.id} sketches={sketches()} onShow={() => hand({ say: "Show me another" })} onChanged={() => void readTalks().catch(() => {})} onDelete={askSketch} />
               <Builds idea={props.id} builds={builds()} />
               <Thoughts idea={props.id} thoughts={thoughts()} onAsk={(t) => hand({ about: t.words.replace(/\s+/g, " ") })} onOff={(t) => void goOffOn(t)} onOpen={(t) => open({ name: "talk", id: t.talk_id })} onDelete={askThought} />
@@ -763,8 +793,9 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
           <If when={!!idea() && view() === "ask"}>
             <Ask idea={idea()!} near={detours()} next={next()} onChanged={changed} />
           </If>
+          <If when={!!idea() && view() === "page" && mode() === "read"}>{remarks.bar()}</If>
           {/* With no room beside the page, the conversation is a screen of its own, one press away. */}
-          <If when={!!idea() && view() === "page" && !roomForPanel() && mode() === "read"}>
+          <If when={!!idea() && view() === "page" && !roomForPanel() && mode() === "read" && !remarks.busy()}>
             <View class="flex-row items-center gap-2 px-3 pt-2" style={{ paddingBottom: 10 + (isWide() ? 0 : safeArea().bottom) }}>
               <RowButton
                 action="ask-teumi"
@@ -794,11 +825,11 @@ export function Idea(props: { id: string; fresh?: boolean; ask?: boolean }) {
 }
 
 /** The page as it reads. */
-function Page(props: { idea: IdeaRow; note: string; onWrite: () => void; /** While there is no sketch, and nothing else here offers one. */ onShow?: () => void }) {
+function Page(props: { idea: IdeaRow; words: () => JSX.Element; note: string; onWrite: () => void; /** Who may write. */ onComment?: () => void; /** While there is no sketch, and nothing else here offers one. */ onShow?: () => void }) {
   return (
     <View class="gap-4">
       <If when={!!props.idea.body?.trim()}>
-        <Reading testID="idea-text" text={props.idea.body ?? ""} />
+        {props.words()}
       </If>
       <If when={!props.idea.body?.trim()}>
         <Note testID="idea-blank">Nothing is written yet. It fills in as you talk with Teumi.</Note>
@@ -808,6 +839,9 @@ function Page(props: { idea: IdeaRow; note: string; onWrite: () => void; /** Whi
       </If>
       <View class="-ml-3 flex-row flex-wrap items-center gap-2 max-wide:-ml-4">
         <Button testID="idea-write" action="edit-page" variant="ghost" size={isWide() ? "sm" : "md"} label={props.idea.body?.trim() ? "Edit the page" : "Write it myself"} onPress={props.onWrite} />
+        <If when={!!props.onComment && !!props.idea.body?.trim()}>
+          <Button testID="idea-comment" action="comment-page" variant="ghost" size={isWide() ? "sm" : "md"} label="Comment" onPress={() => props.onComment?.()} />
+        </If>
         <If when={!!props.onShow && !!props.idea.body?.trim()}>
           <Button testID="idea-show-me" action="show-me" size={isWide() ? "sm" : "md"} label="Show me a sketch" onPress={() => props.onShow?.()} />
         </If>

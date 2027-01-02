@@ -131,7 +131,9 @@ pub const HARNESSES: &[Harness] = &[
         acp: &[Entry {
             program: "teumi",
             // Its rules otherwise ask before every tool of an MCP server. The first three only read
-            // the idea its own task is about, and the hub answers them for no other (IDEA-003).
+            // the idea its own task is about, and the hub answers them for no other (IDEA-003). The
+            // next two change nothing on its page: a suggestion waits there for a person's yes, and a
+            // comment is one more line that the idea's own people read (IDEA-046).
             args: &[
                 "acp",
                 "--allow",
@@ -140,6 +142,10 @@ pub const HARNESSES: &[Harness] = &[
                 "mcp__fleet__idea_read_talk",
                 "--allow",
                 "mcp__fleet__idea_read_sketch",
+                "--allow",
+                "mcp__fleet__idea_suggest",
+                "--allow",
+                "mcp__fleet__idea_comment",
                 "--allow",
                 CONTEXT_SEARCH_TOOL,
             ],

@@ -18,6 +18,8 @@
 //! - An agent shows it as clickable web pages, on an address of their own ([`sketches`]).
 //! - Building one starts a task from a numbered brief of it ([`builds`]).
 //! - Several people write on a page at once in its room ([`live`]), which saves here like anybody.
+//! - People comment on the words of a page, and a suggested change waits for somebody's yes
+//!   ([`comments`]).
 //! - A side thought is an idea of its own that belongs to the one it went off from ([`detours`]).
 //! - An idea belongs to an org: `viewer` reads, `member` and up write, each with the same rights
 //!   over every idea. Another org's idea is `404`.
@@ -44,6 +46,9 @@ mod builds_tests;
 pub mod cloud;
 #[cfg(test)]
 mod cloud_tests;
+pub mod comments;
+#[cfg(test)]
+mod comments_tests;
 pub mod detours;
 #[cfg(test)]
 mod detours_tests;
@@ -90,11 +95,15 @@ const FROM_NEWEST: i64 = 1 << 53;
 /// A version's columns but its body, which the lists leave out.
 const COLUMNS: &str = "v.seq, v.id, v.idea_id, v.number, v.base, v.title, v.user_id, v.agent, v.others, \
      u.display_name AS by_name, v.created_at_ms, v.deleted_by, v.deleted_at_ms, \
-     d.display_name AS deleted_by_name, i.created_by, i.created_at_ms AS idea_created_at_ms";
+     d.display_name AS deleted_by_name, i.created_by, i.created_at_ms AS idea_created_at_ms, \
+     s.user_id AS offered_by, o.display_name AS offered_by_name, s.agent AS offered_agent, \
+     (SELECT COUNT(*) FROM idea_comments c WHERE c.idea_id = i.id AND c.state = 'open' \
+      AND c.deleted_at_ms IS NULL AND (c.on_id IS NULL OR c.change IS NOT NULL)) AS comments";
 /// Nothing of a deleted idea is ever read.
 const TABLES: &str = "idea_versions v \
      JOIN ideas i ON i.id = v.idea_id AND i.deleted_at_ms IS NULL \
-     JOIN users u ON u.id = v.user_id LEFT JOIN users d ON d.id = v.deleted_by";
+     JOIN users u ON u.id = v.user_id LEFT JOIN users d ON d.id = v.deleted_by \
+     LEFT JOIN idea_comments s ON s.id = v.suggestion_id LEFT JOIN users o ON o.id = s.user_id";
 /// Only the version each idea reads as: the newest numbered one that nobody deleted.
 const NEWEST: &str = "v.number = (SELECT MAX(number) FROM idea_versions \
      WHERE idea_id = i.id AND deleted_at_ms IS NULL)";
@@ -135,6 +144,10 @@ fn words_json(row: &Row) -> Result<Map<String, Value>, DbError> {
     {
         by["with"] = others;
     }
+    // They accepted a change that somebody suggested.
+    if let Some(offered_by) = opt_text(row, "offered_by")? {
+        by["accepted"] = comments::person(row, "offered", Some(offered_by))?;
+    }
     out.insert("by".into(), by);
     Ok(out)
 }
@@ -151,6 +164,7 @@ fn idea_json(row: &Row) -> Result<Value, DbError> {
         int(row, "idea_created_at_ms")?.into(),
     );
     out.insert("updated_at_ms".into(), int(row, "created_at_ms")?.into());
+    out.insert("comments".into(), int(row, "comments")?.into());
     Ok(Value::Object(out))
 }
 
@@ -339,6 +353,8 @@ struct By<'a> {
     agent: Option<&'a str>,
     /// The people who wrote it with them: a JSON list of `{id, name}`.
     others: Option<&'a str>,
+    /// The suggested change that it is ([`comments`]).
+    suggestion: Option<&'a str>,
 }
 
 /// One person's writing: who, with which request, when.
@@ -359,8 +375,8 @@ impl<D: Db> Writer<'_, D> {
         .await
     }
 
-    /// Adds the next version if `base` is the newest one left (0: none yet) and nobody deleted the
-    /// idea; answers its id, or `None`. One statement, so of two saves at once one gets the number.
+    /// Adds the next version if `base` is the newest one left (0: none yet), nobody deleted the
+    /// idea, and the suggested change that it is, if it is one, is still open; answers its id, or `None`. One statement, so of two saves at once one gets the number.
     async fn add(
         &self,
         id: &str,
@@ -374,13 +390,15 @@ impl<D: Db> Writer<'_, D> {
             .db
             .execute(
                 "INSERT INTO idea_versions \
-                 (id, idea_id, number, base, title, body, user_id, created_at_ms, agent, others) \
-                 SELECT ?1, ?2, \
+                 (id, idea_id, number, base, title, body, user_id, created_at_ms, agent, others, \
+                 suggestion_id) SELECT ?1, ?2, \
                  (SELECT COALESCE(MAX(number), 0) + 1 FROM idea_versions WHERE idea_id = ?2), \
-                 ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE ?3 = \
+                 ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE ?3 = \
                  (SELECT COALESCE(MAX(number), 0) FROM idea_versions \
                  WHERE idea_id = ?2 AND deleted_at_ms IS NULL) \
                  AND EXISTS (SELECT 1 FROM ideas WHERE id = ?2 AND deleted_at_ms IS NULL) \
+                 AND (?10 IS NULL OR EXISTS (SELECT 1 FROM idea_comments WHERE id = ?10 \
+                 AND state = 'open' AND deleted_at_ms IS NULL)) \
                  ON CONFLICT DO NOTHING",
                 &[
                     version_id.as_str().into(),
@@ -392,6 +410,7 @@ impl<D: Db> Writer<'_, D> {
                     self.now_ms.into(),
                     Param::opt(by.agent),
                     Param::opt(by.others),
+                    Param::opt(by.suggestion),
                 ],
             )
             .await
@@ -447,7 +466,7 @@ impl<D: Db> Writer<'_, D> {
                 &page,
                 By {
                     agent,
-                    others: None,
+                    ..By::default()
                 },
             )
             .await?
@@ -503,8 +522,8 @@ impl<D: Db> Writer<'_, D> {
                 &title,
                 &page,
                 By {
-                    agent: None,
                     others,
+                    ..By::default()
                 },
             )
             .await?
@@ -546,6 +565,9 @@ impl<D: Db> Writer<'_, D> {
         let mut detail = json!({ "version": saved["version"] });
         if let Some(agent) = by.agent {
             detail["agent"] = agent.into();
+        }
+        if let Some(suggestion) = by.suggestion {
+            detail["suggestion"] = suggestion.into();
         }
         if let Some(Ok(others)) = by.others.map(serde_json::from_str::<Value>) {
             detail["with"] = others
@@ -590,7 +612,7 @@ impl<D: Db> Writer<'_, D> {
         // what somebody wrote since.
         let by = By {
             agent: Some(agent),
-            others: None,
+            ..By::default()
         };
         let saved = match read == Some(base) {
             true => match self.next(id, base, &title, &page, by).await? {

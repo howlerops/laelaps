@@ -12,7 +12,9 @@
 use serde_json::Value;
 
 mod merge;
+mod place;
 pub use merge::{diff, three_way};
+pub use place::{AROUND, Place, around, last, place};
 
 /// A part of a change.
 #[derive(Debug, Clone, PartialEq, Eq)]

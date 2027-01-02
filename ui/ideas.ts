@@ -7,7 +7,7 @@ import { age } from "./status";
 
 /** Who wrote something; `agent` when an agent did, for that person. */
 /** `with`: who else wrote it, at the same time (IDEA-044). */
-export type Person = { id: string; name: string; agent?: string; with?: { id: string; name: string }[] };
+export type Person = { id: string; name: string; agent?: string; with?: { id: string; name: string }[]; /** Whose suggested change they accepted (IDEA-046). */ accepted?: Person };
 /** An idea as it reads now; the lists leave out `body`. */
 export type Idea = {
   id: string;
@@ -16,6 +16,8 @@ export type Idea = {
   version: number;
   version_id: string;
   by: Person;
+  /** Comments and suggested changes that are open on it (IDEA-046). */
+  comments?: number;
   created_at_ms: number;
   updated_at_ms: number;
 };
@@ -237,9 +239,9 @@ export const CLOUD = "cloud";
 export const askState = (id: string) => request<AskState>("GET", at(id, "/ask"));
 /** What is asked: a question, with files for Teumi to open, or the thoughts of a talk. `start`: the
  * words the idea was started with, which Teumi makes its title and its page from (IDEA-040). */
-export type Question = { text: string; files?: string[]; start?: true; draft?: Fill } | { split: string } | { talk: string };
+export type Question = { text: string; files?: string[]; start?: true; draft?: Fill; /** Comments to go through, and words of the page that are meant (IDEA-046). */ comments?: string[]; quote?: string } | { split: string } | { talk: string };
 /** What Teumi does for a part of an idea that has nothing in it, or not what matters of it (IDEA-041). */
-export type Fill = "page" | "detours" | "interview" | "files";
+export type Fill = "page" | "detours" | "interview" | "files" | "comments" | "change";
 export const askIdea = (id: string, question: Question, key: string, fresh = false, where?: AskAt) =>
   request<{ thread_id: string; task_id: string; computer: Computer; text?: string }>("POST", at(id, "/ask"), { body: { ...question, ...where, ...(fresh ? { fresh } : {}) }, key });
 

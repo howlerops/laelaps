@@ -1201,7 +1201,7 @@ pub(super) fn links() -> Result<files::Links, ApiError> {
     files::Links::new(&key, "https://hub.test".to_owned(), T0)
 }
 
-fn ask(
+pub(super) fn ask(
     w: &World,
     tasks: &Tasks,
     by: &Principal,

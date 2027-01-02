@@ -2,12 +2,14 @@
 // What anybody types is on everybody's screen at once, and a wording is kept whenever the writing pauses.
 // The text is plain, as in the old box: # makes a heading and - a list.
 
-import { cleanup, effect, keymap, type PressEvent, Text, untracked, View } from "nsh";
+import { cleanup, effect, keymap, type PressEvent, signal, Text, untracked, View } from "nsh";
 import { Editor, type EditorDecoration, type EditorRef, type EditorSelection } from "nsh/base";
 import { Button, Field, isWide, Meta } from "../components";
 import { session } from "../hub";
 import { Box, positions } from "../box";
+import { type Comment, suggests } from "../comments";
 import { type LivePage, peopleHere, whereabouts } from "../live";
+import { place } from "../places";
 
 /** Who else has the page open, and where they are writing. Nothing while nobody else is. */
 export function Here(props: { live: LivePage }) {
@@ -41,8 +43,18 @@ function marks(live: LivePage): EditorDecoration[] {
   });
 }
 
+/** The words that open comments are on. */
+function remarked(text: string, comments: Comment[]): EditorDecoration[] {
+  return comments.flatMap((c) => {
+    const at = c.state === "open" && (!c.on || suggests(c)) ? place(text, c) : "gone";
+    if (typeof at === "string") return [];
+    const [start, end] = positions(text, [...at]);
+    return [{ range: { start, end }, class: "bg-attention-bg" }];
+  });
+}
+
 /** The box that everybody writes in. */
-export function Together(props: { live: LivePage; note: string; onDone: () => void; /** Teumi writes a first draft. */ onDraft?: () => void }) {
+export function Together(props: { live: LivePage; comments: Comment[]; note: string; onDone: () => void; /** Teumi writes a first draft. */ onDraft?: () => void }) {
   const live = props.live;
   const page = live.page;
   let editor: EditorRef | undefined;
@@ -107,6 +119,13 @@ export function Together(props: { live: LivePage; note: string; onDone: () => vo
     // The others see where you are again: leaving the box took that away.
     selected({ selections: await editor.selections() });
   };
+  // Looked for when the typing pauses: a long page with many comments is not searched with every letter.
+  const remarks = signal<EditorDecoration[]>([]);
+  effect(() => {
+    const [text, comments] = [live.text(), props.comments];
+    const soon = setTimeout(() => remarks.set(remarked(text, comments)), 300);
+    cleanup(() => clearTimeout(soon));
+  });
   const said = () => {
     if (props.note) return props.note;
     if (live.tooLong()) return "That was too long for one page, so it was taken back. Put some of it in notes, with Add.";
@@ -147,7 +166,7 @@ export function Together(props: { live: LivePage; note: string; onDone: () => vo
             minRows={12}
             fontSize={isWide() ? 14 : 16}
             lineHeight={isWide() ? 22 : 26}
-            decorations={marks(live)}
+            decorations={[...remarks(), ...marks(live)]}
             placeholder="Write it the way you'd say it. Start a line with # for a heading, or - for a list."
             accessibilityLabel="Page"
           />

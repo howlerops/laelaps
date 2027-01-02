@@ -1,0 +1,17 @@
+[
+  { "why": "once", "text": "We sell bread. We bake it here.", "quote": "bread", "before": "We sell ", "after": ". We bake", "at": [8, 13] },
+  { "why": "moved on by what was written before it", "text": "New first line.\nWe sell bread.", "quote": "bread", "before": "We sell ", "after": ".", "at": [24, 29] },
+  { "why": "the one with the same words around it", "text": "- yes, for bread\n- yes, for cake\n- yes, for tea", "quote": "yes", "before": "- yes, for bread\n- ", "after": ", for cake\n- yes", "at": [19, 22] },
+  { "why": "there once, and nothing around it is the same", "text": "They buy bread daily", "quote": "bread", "before": "We sell ", "after": ". We bake", "at": null },
+  { "why": "another one that reads the same, while the one that was meant is reworded", "text": "- Price: maybe\n- Ship: yes\n", "quote": "yes", "before": "- Price: ", "after": "\n- Ship: yes\n", "at": null },
+  { "why": "the same label under another heading", "text": "Item A\n- Status: closed\n\nItem B\n- Status: open\n", "quote": "open", "before": "Item A\n- Status: ", "after": "\n\nItem B\n- Status: open\n", "at": null },
+  { "why": "one side is still the same", "text": "They buy bread. We bake it", "quote": "bread", "before": "We sell ", "after": ". We bake", "at": [9, 14] },
+  { "why": "long enough to be known by itself", "text": "So: every loaf is baked before five in the morning, always", "quote": "every loaf is baked before five in the morning", "before": "Note that ", "after": ".", "at": [4, 50] },
+  { "why": "the end of the text is still its end", "text": "- Bread soup\n- Salad\n- Bread\n", "quote": "Bread", "before": "- Soup\n- ", "after": "\n", "at": [23, 28] },
+  { "why": "twice, and nothing says which", "text": "bread bread", "quote": "bread", "before": "", "after": "", "many": true },
+  { "why": "it overlaps itself", "text": "aaa b", "quote": "aa", "before": "a", "after": " b", "at": [1, 3] },
+  { "why": "gone", "text": "We sell cake.", "quote": "bread", "before": "We sell ", "after": ".", "at": null },
+  { "why": "no words", "text": "We sell cake.", "quote": "", "before": "We sell ", "after": ".", "at": null },
+  { "why": "characters of two units", "text": "😀 one 😀 two", "quote": "😀", "before": "one ", "after": " two", "at": [7, 9] },
+  { "why": "letters with marks, over two lines", "text": "Café\n\n# Für wen\n\nFür alle.\n", "quote": "# Für wen\n\nFür", "before": "Café\n\n", "after": " alle.\n", "at": [6, 20] }
+]

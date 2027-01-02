@@ -281,7 +281,7 @@ impl<D: Db> Writer<'_, D> {
                     &page,
                     By {
                         agent,
-                        others: None,
+                        ..By::default()
                     },
                 )
                 .await?

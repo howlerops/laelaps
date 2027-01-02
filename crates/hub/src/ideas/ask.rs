@@ -15,7 +15,7 @@ use super::agent::{
     ANOTHER, SKETCH_GUIDE, detour_lines, named, quoted, sketch_lines, str_of, talk_lines,
 };
 use super::cloud::{self, CLOUD, Cloud, Clouds, Wants};
-use super::{Writer, derived, detours, failed, files, get, no_key, sketches, talks};
+use super::{Writer, comments, derived, detours, failed, files, get, no_key, sketches, talks};
 use crate::a2a::Threads;
 use crate::auth::Principal;
 use crate::db::{Db, Param, Role, Row, int, opt_text, text};
@@ -71,7 +71,7 @@ pub const ASKING: &str = "How to ask them something: one question at a time, at 
     below.\n";
 /// What pressing "Draft it for me", or its like, under an empty part of an idea asks for (IDEA-041),
 /// by the name the app sends in `draft`.
-const DRAFTS: [(&str, &str); 4] = [
+const DRAFTS: [(&str, &str); 6] = [
     (
         "page",
         "\nThey pressed Write the rest for me: the page has a start, and they want you to go on from it. \
@@ -112,7 +112,25 @@ const DRAFTS: [(&str, &str); 4] = [
          say in a line or two what you added, or that you added nothing and why. When a file says something \
          else than the page, leave that point as it is, and end by asking them which holds.\n",
     ),
+    (
+        "comments",
+        "\nThey pressed Look it over. Read the page with idea_read and leave what would help them most on \
+         it, five things at most, each on the words it is about: a question only they can answer, something \
+         that is missing or doesn't fit, with idea_comment; better words, with idea_suggest. Don't change the \
+         page, don't repeat what is open on it already, and leave out praise and matters of taste. Then say \
+         here in a line or two what matters most of it. When there is too little on the page to comment on, \
+         leave nothing, say so, and ask the one question whose answer would help the most.\n",
+    ),
+    (
+        "change",
+        "\nThey pressed Draft it for me on a change to some words of the page, which stand below. Find them with \
+         idea_read, and offer better ones once with idea_suggest: say the same more clearly, in their voice, \
+         and make nothing up. Put in why, in a short sentence. Don't change the page. Then say here in one \
+         line that it waits on the page for their yes.\n",
+    ),
 ];
+/// Most characters of the page that go along as the ones a press was on.
+const QUOTE_MAX_CHARS: usize = 4000;
 /// What the page calls them (IDEA-042). With every question: a conversation can be older than the words.
 const WORDS: &str = "With them, call a detour a side thought, and a talk notes or a recording.\n";
 /// Where the agent's tools are. With every question, too: an agent starts them beside its first answer,
@@ -400,7 +418,7 @@ fn no_computer(message: &str) -> ApiError {
 }
 
 impl<D: Db> Writer<'_, D> {
-    /// `POST /v1/ideas/{id}/ask` `{text, files?, machine_id?, fresh?, start?}`, `{split: talk_id}` for its
+    /// `POST /v1/ideas/{id}/ask` `{text, files?, comments?, quote?, machine_id?, fresh?, start?}`, `{split: talk_id}` for its
     /// thoughts, or `{talk: talk_id}` for what was said out loud, which is then the question: sends a question to the person's task about this idea, and starts that task when there
     /// is none, or `fresh` asks for a new one. Sent again with the same key, a question is asked once.
     ///
@@ -454,6 +472,24 @@ impl<D: Db> Writer<'_, D> {
                 .and_then(|files| files.iter().map(Value::as_str).collect())
                 .ok_or_else(|| ApiError::invalid_request("files are ids of files on the idea"))?,
         };
+        let open = comments::count_line(self.db, id).await?;
+        let (along_comments, go_through) = match body.get("comments") {
+            None | Some(Value::Null) => Default::default(),
+            Some(ids) => {
+                let ids: Option<Vec<&str>> = ids
+                    .as_array()
+                    .filter(|ids| (1..=comments::SENT_MAX).contains(&ids.len()))
+                    .and_then(|ids| ids.iter().map(Value::as_str).collect());
+                let ids = ids.ok_or_else(|| {
+                    ApiError::invalid_request(format!(
+                        "comments are 1 to {} ids of comments on the idea",
+                        comments::SENT_MAX
+                    ))
+                })?;
+                let on_page = comments::list(self.db, self.caller, id).await?;
+                comments::sent(&on_page, &ids)?
+            }
+        };
         let given = match given.as_slice() {
             [] => Vec::new(),
             given => files::prompt_parts(self.db, &links()?, id, given).await?,
@@ -469,8 +505,18 @@ impl<D: Db> Writer<'_, D> {
                     .find(|(name, _)| part == name)
                     .map(|(_, guide)| *guide)
                     .ok_or_else(|| {
-                        ApiError::invalid_request("draft is page, detours, interview or files")
+                        ApiError::invalid_request(
+                            "draft is page, detours, interview, files, comments or change",
+                        )
                     })?,
+            ),
+        };
+        // Words of the page that a press was on: somebody else may have written them.
+        let meant = match body.get("quote").and_then(Value::as_str).map(str::trim) {
+            None | Some("") => String::new(),
+            Some(words) => format!(
+                "The words of the page that they mean:\n{}\n",
+                quoted(&words.chars().take(QUOTE_MAX_CHARS).collect::<String>())
             ),
         };
         let person = (self.caller.org_id.as_str(), self.caller.user_id.as_str());
@@ -503,6 +549,7 @@ impl<D: Db> Writer<'_, D> {
             along.push_str(&sketch_lines(&drawn));
             along.push_str(&detour_lines(&off));
             along.push_str(&file_lines(&filed, &given));
+            along.push_str(&open);
             // A conversation can be older than its last "Show me", or have lost its beginning.
             if first || shows(question) {
                 along.push_str(SKETCH_GUIDE);
@@ -517,6 +564,8 @@ impl<D: Db> Writer<'_, D> {
                 along.push_str(START);
             }
             along.push_str(draft.unwrap_or_default());
+            along.push_str(&meant);
+            along.push_str(&go_through);
             if let Some(talk) = &split {
                 along.push_str(&split_task(str_of(talk, "id"), str_of(talk, "title")));
             }
@@ -574,7 +623,14 @@ impl<D: Db> Writer<'_, D> {
             if let Some(now) = delivered(sent)? {
                 let page = page.filter(|_| now);
                 return self
-                    .asked(id, &last.thread_id, &task_id, computer, page, spoken)
+                    .asked(
+                        id,
+                        &last.thread_id,
+                        &task_id,
+                        computer,
+                        page,
+                        (spoken, &along_comments),
+                    )
                     .await;
             }
         }
@@ -637,8 +693,15 @@ impl<D: Db> Writer<'_, D> {
         match delivered(made)? {
             Some(now) => {
                 let page = page.filter(|_| now);
-                self.asked(id, &thread_id, &task_id, &computer, page, spoken)
-                    .await
+                self.asked(
+                    id,
+                    &thread_id,
+                    &task_id,
+                    &computer,
+                    page,
+                    (spoken, &along_comments),
+                )
+                .await
             }
             None => Err(ApiError::internal("ideas: the task did not start")),
         }
@@ -690,7 +753,7 @@ impl<D: Db> Writer<'_, D> {
     }
 
     /// Notes the version that went along, and answers where the question went, with its words when they
-    /// were said out loud: the app has not seen them.
+    /// were said out loud: the app has not seen them. `comments` went along, and say so from now on.
     async fn asked(
         &self,
         id: &str,
@@ -698,8 +761,9 @@ impl<D: Db> Writer<'_, D> {
         task_id: &str,
         computer: &Computer,
         page: Option<i64>,
-        spoken: Option<&str>,
+        (spoken, comments): (Option<&str>, &[String]),
     ) -> Result<Value, ApiError> {
+        self.sent_comments(id, comments).await?;
         if let Some(version) = page {
             told(self.db, thread_id, version).await?;
         }
@@ -901,6 +965,9 @@ fn context(
              - The idea_read tool gives the page as it is now, and idea_read_talk a talk about it.\n\
              - When they ask you to change the page, read it with idea_read first, then save the \
              whole page with idea_save_page. Otherwise leave it as it is, and answer here.\n\
+             - When they ask what you would change, or for suggestions or comments, leave the page as it \
+             is: idea_suggest offers other words for a part of it, which wait there for somebody's yes, and \
+             idea_comment leaves a comment or answers one.\n\
              - When they say \"show me\", or ask to see or try something, build it as a web page \
              with idea_save_sketch, there and then.\n\
              - A side thought can have a page of its own, a detour. When they want to go off on one, or say \

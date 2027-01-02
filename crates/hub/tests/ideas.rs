@@ -224,7 +224,7 @@ fn d1(sql: &str) -> String {
 fn d1_holds(words: &str) -> bool {
     d1(
         "SELECT title, body FROM idea_versions; SELECT title, body FROM idea_talks; \
-        SELECT detail_json FROM audit_log",
+        SELECT words, quote, change FROM idea_comments; SELECT detail_json FROM audit_log",
     )
     .contains(words)
 }
@@ -336,6 +336,85 @@ fn an_agent_reads_the_idea_its_task_is_about_and_no_other() {
     let ask = json!({ "org_id": "org_dev", "thread_id": thread });
     let direct = http("POST", "/internal/ideas/tools", true, None, Some(&ask));
     assert_eq!(direct.status, 404, "{}", direct.body);
+}
+
+#[test]
+fn a_suggested_change_is_on_the_page_once_whoever_presses() {
+    let _hub = in_turn();
+    if !dev_fixtures() {
+        return;
+    }
+    let _guard = serial();
+    let (mine, other) = (idea(), idea());
+    let comments = format!("/v1/ideas/{mine}/comments");
+    let say = |body: Value| {
+        let key = unique("idk", "comment");
+        let made = http("POST", &comments, true, Some(&key), Some(&body));
+        assert_eq!(made.status, 201, "{}", made.body);
+        made.json()["id"].as_str().expect("id").to_owned()
+    };
+    let secret = unique("slip", "said");
+    let about = say(json!({ "quote": "apps", "words": format!("Which? {secret}") }));
+    let change = say(json!({ "on": about, "quote": "makes apps", "change": "makes small apps" }));
+    assert_eq!(get(&format!("/v1/ideas/{mine}"))["comments"], 2);
+
+    let act = |id: &str, what: &str, body: Option<Value>| {
+        let path = format!("{comments}/{id}/{what}");
+        http("POST", &path, true, None, body.as_ref())
+    };
+    // Accepted many times at the same moment.
+    let replies: Vec<Reply> = std::thread::scope(|scope| {
+        let sent: Vec<_> = (0..6)
+            .map(|_| scope.spawn(|| act(&change, "accept", None)))
+            .collect();
+        sent.into_iter()
+            .map(|reply| reply.join().expect("accept"))
+            .collect()
+    });
+    for reply in &replies {
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        assert_eq!(reply.json()["comment"]["state"], "accepted");
+    }
+    let page = get(&format!("/v1/ideas/{mine}"));
+    assert_eq!(page["body"], "It makes small apps.");
+    assert_eq!(
+        (&page["version"], &page["comments"]),
+        (&json!(2), &json!(0))
+    );
+    assert_eq!(page["by"]["accepted"]["id"], "usr_dev", "{page}");
+    let declined = act(&change, "state", Some(json!({ "state": "declined" })));
+    assert_eq!(declined.status, 409, "{}", declined.body);
+
+    // An agent leaves one, which changes nothing by itself.
+    let (thread, token) = running_task("suggest");
+    d1(&format!(
+        "INSERT INTO idea_threads (thread_id, idea_id, user_id, created_at_ms) \
+         VALUES ('{thread}', '{mine}', 'usr_dev', 1)"
+    ));
+    let (words, error) = tool(
+        &token,
+        "idea_suggest",
+        json!({ "quote": "small apps", "change": "small, fast apps", "words": "Shorter builds." }),
+    );
+    assert!(!error, "{words}");
+    let (words, error) = tool(&token, "idea_comment", json!({ "words": "Who pays?" }));
+    assert!(!error, "{words}");
+    assert_eq!(get(&format!("/v1/ideas/{mine}"))["version"], 2);
+    let listed = get(&comments);
+    let listed = listed["comments"].as_array().expect("comments");
+    assert_eq!(listed.len(), 4, "{listed:?}");
+    assert_eq!(listed[2]["by"]["agent"], "claude", "{listed:?}");
+
+    // Another idea has none of them, and what is deleted is gone.
+    let elsewhere = format!("/v1/ideas/{other}/comments");
+    assert_eq!(get(&elsewhere), json!({ "comments": [] }));
+    let path = format!("{elsewhere}/{change}/accept");
+    assert_eq!(http("POST", &path, true, None, None).status, 404);
+    assert!(d1_holds(&secret));
+    let gone = http("DELETE", &format!("{comments}/{about}"), true, None, None);
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    assert!(!d1_holds(&secret), "the words are gone after");
+    assert_eq!(get(&comments)["comments"].as_array().map(Vec::len), Some(2));
 }
 
 struct Visit {
