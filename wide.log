@@ -1,0 +1,11 @@
+→ web runtime (`--target web`, `nsh package --target web`) is not installed yet: adding it (`nsh component add web`)
+✓ Installed `web` (143ms)
+✓ trial/shots.test.tsx › the hub's address (17.4s)
+✓ trial/shots.test.tsx › sign in (1.7s)
+✓ trial/shots.test.tsx › home, full (1.9s)
+✓ trial/shots.test.tsx › home, focused (1.9s)
+texts: ["Laelaps","Ctrl+K","❯","Have code written","✎","Ideas","3","Waiting for you","?","pricing page","Allow pnpm db:migrate","Working","Rename Modron to Teumi","More","A","Ada","Lab","Who brings what","Changed by you, 10m ago","Add","Ask Teumi","Not connected","Teumi needs your sign-in","You sign in once. Teumi then answers about every idea from the cloud, on your own plan, with your computer off.","Sign in to Claude","Use ChatGPT instead","❯","Ctrl+Enter to send","Ask","A page where a class picks who brings what to the spring picnic.","Who is it for","Parents on a phone, standing in a shop.","What it does","•","Shows what is still missing","•","Lets anyone take one thing with one press","•","Tells the organiser when the list is full","Edit the page","Comment","Show me a sketch"]
+✓ trial/shots.test.tsx › an idea (2.2s)
+✓ trial/shots.test.tsx › a task at work (2.2s)
+✓ trial/shots.test.tsx › nothing threw (0ms)
+✓ 7 tests: 7 passed, 0 failed (28.0s)
