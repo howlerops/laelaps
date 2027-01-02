@@ -74,6 +74,26 @@ jobs:
         run: |
           nsh package App.tsx --target android 2>&1 | tee shots/package.log
           ls -la .nsh/out
+      - name: Recording behind another app (iPhone)
+        if: matrix.target == 'ios' && matrix.nsh != 'v0.9.0' && !cancelled()
+        working-directory: ui/trial/record
+        run: |
+          nsh package App.tsx --target ios-simulator 2>&1 | tee ../../shots/record.log
+          D=$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -1); ID=dev.howlerops.laelaps.recordtrial
+          plutil -p .nsh/out/RecordTrial.app/Info.plist | tee -a ../../shots/record.log
+          xcrun simctl install "$D" .nsh/out/RecordTrial.app; xcrun simctl privacy "$D" grant microphone $ID
+          xcrun simctl launch "$D" $ID; sleep 10; xcrun simctl io "$D" screenshot ../../shots/record.png
+          xcrun simctl launch "$D" com.apple.Preferences; sleep 42
+          DATA=$(xcrun simctl get_app_container "$D" $ID data); find "$DATA" -name 'trial.log' -exec cat {} \; | tee -a ../../shots/record.log
+          F=$(find "$DATA" -name '*.aac' | head -1); ls -la "$F"; afinfo "$F" | tee -a ../../shots/record.log
+      - name: Recording (Mac)
+        if: matrix.target == 'macos' && matrix.nsh != 'v0.9.0' && !cancelled()
+        working-directory: ui/trial/record
+        run: |
+          nsh package App.tsx --target macos --sign - 2>&1 | tee ../../shots/record.log
+          plutil -p .nsh/out/RecordTrial.app/Contents/Info.plist; codesign -d --entitlements - .nsh/out/RecordTrial.app 2>&1 | tee -a ../../shots/record.log
+          open .nsh/out/RecordTrial.app; sleep 15; screencapture -x ../../shots/record.png
+          find "$HOME/Library/Application Support" -path '*recordtrial*' | head; find "$HOME/Library/Application Support" -path '*recordtrial*' -name trial.log -exec cat {} \; | tee -a ../../shots/record.log
       - name: Put the pictures on a branch of their own
         if: always()
         run: |

@@ -45,6 +45,8 @@ const network = {
 const size = { width: 1280, height: 820 };
 const inn = { "sm.hub": HUB, "sm.session": SESSION };
 type App = Awaited<ReturnType<typeof open>>;
+/** With a window's size where there is one; a phone's is its own. */
+const start = (options: Record<string, unknown>): Promise<App> => open("../App.tsx", { ...options, ...size }).catch(() => open("../App.tsx", options));
 const shot = async (app: App, name: string) => {
   await app.wait(700);
   await app.screenshot(`shots/${name}.png`).catch((e: unknown) => console.warn(`no picture ${name}: ${e}`));
@@ -55,34 +57,34 @@ const press = async (app: App, id: string) => {
 };
 
 test("the hub's address", async () => {
-  const app = await open("../App.tsx", { ...size });
+  const app = await start({});
   await app.waitFor("id:hub", { timeout: 15_000 });
   await shot(app, "1-hub");
 }, 120_000);
 test("sign in", async () => {
-  const app = await open("../App.tsx", { storage: { "sm.hub": HUB }, network, ...size });
+  const app = await start({ storage: { "sm.hub": HUB }, network });
   await app.waitFor("id:email", { timeout: 15_000 });
   await shot(app, "2-signin");
 }, 120_000);
 test("home, full", async () => {
-  const app = await open("../App.tsx", { storage: inn, network, ...size });
+  const app = await start({ storage: inn, network });
   await app.waitFor("id:session-th_1", { timeout: 15_000 });
   await shot(app, "3-home-full");
 }, 120_000);
 test("home, focused", async () => {
-  const app = await open("../App.tsx", { storage: { ...inn, "laelaps.view": "focused" }, network, ...size });
+  const app = await start({ storage: { ...inn, "laelaps.view": "focused" }, network });
   await app.waitFor("id:idea-id_1", { timeout: 15_000 });
   await shot(app, "4-home-focused");
 }, 120_000);
 test("an idea", async () => {
-  const app = await open("../App.tsx", { storage: { ...inn, "laelaps.view": "focused" }, network, ...size });
+  const app = await start({ storage: { ...inn, "laelaps.view": "focused" }, network });
   await press(app, "id:idea-id_1");
   await app.waitFor("id:idea-page-id_1", { timeout: 15_000 });
   await shot(app, "5-idea");
   console.log(`texts: ${JSON.stringify(app.texts()).slice(0, 1500)}`);
 }, 120_000);
 test("a task at work", async () => {
-  const app = await open("../App.tsx", { storage: { ...inn, "laelaps.task.u.th_1": JSON.stringify(bigEdit("working")) }, network, ...size });
+  const app = await start({ storage: { ...inn, "laelaps.task.u.th_1": JSON.stringify(bigEdit("working")) }, network });
   await press(app, "id:session-th_1");
   await app.waitFor("text:Reconnecting…", { timeout: 15_000 }).catch(() => {});
   await shot(app, "6-task");

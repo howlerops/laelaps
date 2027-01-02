@@ -1,0 +1,6 @@
+{
+  "name": "RecordTrial",
+  "id": "dev.howlerops.laelaps.recordtrial",
+  "capabilities": { "fs": { "read": ["${dataDir}"], "write": ["${dataDir}"] } },
+  "dependencies": { "laelaps-device": { "path": "../../ext/laelaps-device", "targets": ["macos", "ios"] } }
+}
