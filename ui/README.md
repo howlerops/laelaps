@@ -1,6 +1,6 @@
 # The nsh app
 
-These are our own screens: one TSX app built with [nsh](https://nsh.dev) 0.9.0. It runs as:
+These are our own screens: one TSX app built with [nsh](https://nsh.dev) 0.12.0. It runs as:
 
 - the hub's web page at `/`;
 - a terminal app through `laelaps ui`, for example in a Herdr pane;
