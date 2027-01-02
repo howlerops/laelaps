@@ -2,6 +2,7 @@
 
 use worker::Env;
 
+use super::apns::ApnsKey;
 use super::webpush::Vapid;
 use crate::threads::auth::dev_fixtures_enabled;
 
@@ -33,4 +34,15 @@ pub fn load_vapid(env: &Env) -> Option<Vapid> {
         .map(|secret| secret.to_string())
         .filter(|secret| !secret.trim().is_empty())?;
     Vapid::from_private(&private, &subject).ok()
+}
+
+/// The Apple developer account's push key, or `None` while its three secrets are not set (then the
+/// iPhone app gets no pushes): `APNS_KEY` (the `.p8` file's text), `APNS_KEY_ID`, `APNS_TEAM_ID`.
+pub fn load_apns(env: &Env) -> Option<ApnsKey> {
+    let secret = |name: &str| env.secret(name).ok().map(|secret| secret.to_string());
+    ApnsKey::new(
+        &secret("APNS_KEY")?,
+        &secret("APNS_KEY_ID")?,
+        &secret("APNS_TEAM_ID")?,
+    )
 }

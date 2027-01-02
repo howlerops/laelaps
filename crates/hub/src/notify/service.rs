@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use serde_json::{Value, json};
 
+use super::apns::is_device;
 use super::job::{Kind, Notification, NotifyJob};
 use super::prefs::Prefs;
 use super::provider::{Delivery, ProviderKind, Providers, PushProvider};
@@ -72,7 +73,8 @@ pub fn validate_endpoint(endpoint: &str, dev_fixtures: bool) -> Result<(), Strin
     Ok(())
 }
 
-/// `POST /v1/push/subscriptions` (member): `{endpoint, keys: {p256dh, auth}}`. `201` for a new
+/// `POST /v1/push/subscriptions` (member): `{endpoint, keys: {p256dh, auth}}`, or an iPhone's
+/// `{endpoint: "apns://production/<token>"}`. `201` for a new
 /// endpoint, `200` when the endpoint was already registered (its owner, device and keys are
 /// updated). The subscription belongs to the caller's user and device.
 pub async fn subscribe(
@@ -87,16 +89,22 @@ pub async fn subscribe(
         .get("endpoint")
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::invalid_request("endpoint is required"))?;
-    let keys = body.get("keys");
-    let key = |name: &str| {
-        keys.and_then(|keys| keys.get(name))
-            .and_then(Value::as_str)
-            .ok_or_else(|| ApiError::invalid_request(format!("keys.{name} is required")))
+    // An iPhone's address needs no keys: Apple carries its pushes, and reads them.
+    let (provider, p256dh, auth) = if is_device(endpoint) {
+        (ProviderKind::Apns, None, None)
+    } else {
+        let keys = body.get("keys");
+        let key = |name: &str| {
+            keys.and_then(|keys| keys.get(name))
+                .and_then(Value::as_str)
+                .ok_or_else(|| ApiError::invalid_request(format!("keys.{name} is required")))
+        };
+        let (p256dh, auth) = (key("p256dh")?, key("auth")?);
+        validate_endpoint(endpoint, dev_fixtures).map_err(ApiError::invalid_request)?;
+        validate_keys(p256dh, auth)
+            .map_err(|error| ApiError::invalid_request(format!("keys: {error}")))?;
+        (ProviderKind::WebPush, Some(p256dh), Some(auth))
     };
-    let (p256dh, auth) = (key("p256dh")?, key("auth")?);
-    validate_endpoint(endpoint, dev_fixtures).map_err(ApiError::invalid_request)?;
-    validate_keys(p256dh, auth)
-        .map_err(|error| ApiError::invalid_request(format!("keys: {error}")))?;
 
     let id = new_id("psub")?;
     let (id, created) = store::upsert_subscription(
@@ -106,10 +114,10 @@ pub async fn subscribe(
             org_id: &principal.org_id,
             user_id: &principal.user_id,
             device_id: &principal.device_id,
-            provider: ProviderKind::WebPush,
+            provider,
             endpoint,
-            p256dh: Some(p256dh),
-            auth: Some(auth),
+            p256dh,
+            auth,
         },
     )
     .await
@@ -123,13 +131,13 @@ pub async fn subscribe(
             "push_subscription",
             &id,
             request_id,
-            json!({ "provider": "webpush", "created": created }),
+            json!({ "provider": provider.as_str(), "created": created }),
         ),
     )
     .await?;
     Ok((
         if created { 201 } else { 200 },
-        json!({ "id": id, "provider": "webpush", "device_id": principal.device_id }),
+        json!({ "id": id, "provider": provider.as_str(), "device_id": principal.device_id }),
     ))
 }
 

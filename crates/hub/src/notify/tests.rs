@@ -15,10 +15,11 @@ use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
 use serde_json::{Value, json};
 
+use super::apns::{Apns, ApnsKey};
 use super::job::{Kind, MAX_ATTEMPTS, Notification, NotifyJob, jobs_for};
 use super::provider::{
-    Apns, Delivery, Fcm, HttpSender, ProviderKind, Providers, PushProvider, PushRequest,
-    Subscription, WebPush,
+    Delivery, Fcm, HttpSender, ProviderKind, Providers, PushProvider, PushRequest, Subscription,
+    WebPush,
 };
 use super::service::{
     Requeue, Settle, collapse_batch, get_prefs, process_job, put_prefs, settle_message, subscribe,
@@ -606,7 +607,7 @@ fn run(db: &Fake, web: &Recording, job: &NotifyJob, now_ms: u64) -> super::servi
             sent: RefCell::new(Vec::new()),
             answer: RefCell::new(web.answer.borrow().clone()),
         },
-        apns: Apns,
+        apns: Fcm,
         fcm: Fcm,
     };
     let report = block_on(process_job(db, &providers, job, now_ms)).expect("process");
@@ -757,7 +758,7 @@ fn a_partly_failed_job_is_followed_up_for_its_failed_subscriptions_only() {
             failing: "u_bob",
             sent: RefCell::new(Vec::new()),
         },
-        apns: Apns,
+        apns: Fcm,
         fcm: Fcm,
     };
     let report = block_on(process_job(&db, &providers, &job, NOON)).expect("process");
@@ -774,7 +775,7 @@ fn a_partly_failed_job_is_followed_up_for_its_failed_subscriptions_only() {
             failing: "none",
             sent: RefCell::new(Vec::new()),
         },
-        apns: Apns,
+        apns: Fcm,
         fcm: Fcm,
     };
     let report = block_on(process_job(&db, &providers, &follow_up, NOON)).expect("process");
@@ -806,13 +807,13 @@ impl Requeue for FakeQueue {
     }
 }
 
-fn fail_for(user: &'static str) -> Providers<FailFor, Apns, Fcm> {
+fn fail_for(user: &'static str) -> Providers<FailFor, Fcm, Fcm> {
     Providers {
         web: FailFor {
             failing: user,
             sent: RefCell::new(Vec::new()),
         },
-        apns: Apns,
+        apns: Fcm,
         fcm: Fcm,
     }
 }
@@ -952,7 +953,7 @@ fn a_machine_back_goes_to_every_subscription_with_the_generic_title_and_machine_
 }
 
 #[test]
-fn apns_and_fcm_are_stubs_that_say_not_configured() {
+fn without_a_push_key_or_a_provider_nothing_is_sent() {
     let sub = Subscription {
         id: "s".into(),
         user_id: "u".into(),
@@ -962,12 +963,21 @@ fn apns_and_fcm_are_stubs_that_say_not_configured() {
         auth: None,
     };
     let note = Notification::new(job_for("th_1", Kind::TaskDone));
-    assert_eq!(block_on(Apns.send(&sub, &note, 0)), Delivery::NotConfigured);
+    let service = FakeService {
+        status: RefCell::new(Ok(200)),
+        seen: RefCell::default(),
+    };
+    let apns = Apns {
+        http: &service,
+        key: None,
+    };
+    assert_eq!(block_on(apns.send(&sub, &note, 0)), Delivery::NotConfigured);
+    assert!(service.seen.borrow().is_empty());
     assert_eq!(block_on(Fcm.send(&sub, &note, 0)), Delivery::NotConfigured);
     // Through the dispatcher, by the subscription's kind.
     let providers = Providers {
         web: Recording::new(Delivery::Delivered),
-        apns: Apns,
+        apns: Fcm,
         fcm: Fcm,
     };
     assert_eq!(
@@ -1007,6 +1017,128 @@ fn header<'a>(request: &'a PushRequest, name: &str) -> &'a str {
         .find(|(n, _)| n.eq_ignore_ascii_case(name))
         .map(|(_, v)| v.as_str())
         .unwrap_or_else(|| panic!("no {name} header"))
+}
+
+/// A key as Apple's `.p8` file holds it: PKCS #8 in PEM. Made here, so no key lies in the repo.
+fn p8() -> String {
+    let mut der = vec![
+        0x30, 0x41, 0x02, 0x01, 0x00, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02,
+        0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x04, 0x27, 0x30, 0x25,
+        0x02, 0x01, 0x01, 0x04, 0x20,
+    ];
+    der.extend([7; 32]);
+    let text = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, der);
+    let (kind, rest) = ("PRIVATE KEY", text.split_at(64));
+    format!(
+        "-----BEGIN {kind}-----\n{}\n{}\n-----END {kind}-----\n",
+        rest.0, rest.1
+    )
+}
+
+#[test]
+fn an_iphone_gets_the_generic_title_signed_with_the_push_key() {
+    let service = FakeService {
+        status: RefCell::new(Ok(200)),
+        seen: RefCell::default(),
+    };
+    let apns = Apns {
+        http: &service,
+        key: ApnsKey::new(&p8(), "KEY1234567", " TEAM123456\n"),
+    };
+    let token = "0123456789abcdef".repeat(4);
+    let sub = Subscription {
+        id: "s".into(),
+        user_id: "u".into(),
+        provider: ProviderKind::Apns,
+        endpoint: format!("apns://production/{token}"),
+        p256dh: None,
+        auth: None,
+    };
+    let note = Notification::new(job_for("th_1", Kind::ApprovalNeeded));
+    let now = 1_800_000_123;
+    assert_eq!(block_on(apns.send(&sub, &note, now)), Delivery::Delivered);
+    let later = now + 20 * 60;
+    block_on(apns.send(&sub, &note, later));
+    {
+        let seen = service.seen.borrow();
+        let sent = &seen[0];
+        assert_eq!(
+            sent.url,
+            format!("https://api.push.apple.com/3/device/{token}")
+        );
+        assert_eq!(header(sent, "apns-topic"), "dev.howlerops.laelaps");
+        assert_eq!(header(sent, "apns-priority"), "10");
+        assert_eq!(header(sent, "apns-push-type"), "alert");
+        let body: Value = serde_json::from_slice(&sent.body).unwrap();
+        assert_eq!(body["aps"]["alert"], json!({ "title": body["title"] }));
+        assert_eq!(body["aps"]["thread-id"], "th_1");
+        assert_eq!(body["thread_id"], "th_1");
+
+        // The sign-in: readable with the key's public half, and the same within half an hour.
+        let said = header(sent, "authorization");
+        assert_eq!(said, header(&seen[1], "authorization"));
+        let parts: Vec<&str> = said.strip_prefix("bearer ").unwrap().split('.').collect();
+        let read =
+            |part: &str| -> Value { serde_json::from_slice(&b64_decode(part).unwrap()).unwrap() };
+        assert_eq!(
+            read(parts[0]),
+            json!({ "alg": "ES256", "kid": "KEY1234567" })
+        );
+        let claims = read(parts[1]);
+        assert_eq!(claims["iss"], "TEAM123456");
+        let since = claims["iat"].as_u64().unwrap();
+        assert!(since <= now && later - since < 60 * 60);
+        let key = p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap();
+        let signature = Signature::from_slice(&b64_decode(parts[2]).unwrap()).unwrap();
+        let text = format!("{}.{}", parts[0], parts[1]);
+        key.verifying_key()
+            .verify(text.as_bytes(), &signature)
+            .expect("signed");
+    }
+    // An app that was deleted.
+    *service.status.borrow_mut() = Ok(410);
+    assert_eq!(block_on(apns.send(&sub, &note, now)), Delivery::Gone);
+}
+
+#[test]
+fn what_is_no_push_key_is_none() {
+    for (key, id, team) in [
+        ("", "KEY1234567", "TEAM123456"),
+        ("not a key", "KEY1234567", "TEAM123456"),
+        (&p8()[..], "", "TEAM123456"),
+        (&p8()[..], "KEY1234567", "a team"),
+    ] {
+        assert!(ApnsKey::new(key, id, team).is_none());
+    }
+    assert!(!format!("{:?}", ApnsKey::new(&p8(), "K", "T")).contains('7'));
+}
+
+#[test]
+fn an_iphone_is_kept_by_its_address_without_keys() {
+    let db = world();
+    let bob = principal("bob", "org_a", Role::Member);
+    let keep = |endpoint: &str| {
+        block_on(subscribe(
+            &db,
+            &bob,
+            &json!({ "endpoint": endpoint }),
+            false,
+            "req_1",
+        ))
+    };
+    let token = "0123456789abcdef".repeat(4);
+    let (status, body) = keep(&format!("apns://production/{token}")).expect("kept");
+    assert_eq!((status, &body["provider"]), (201, &json!("apns")));
+    assert_eq!(keep(&format!("apns://production/{token}")).unwrap().0, 200);
+    for bad in [
+        format!("apns://elsewhere/{token}"),
+        format!("apns://production/{token}/../x"),
+        format!("apns://production/{}", "x".repeat(64)),
+        "apns://production/abc".to_owned(),
+    ] {
+        assert_eq!(keep(&bad).unwrap_err().status, 400, "{bad}");
+    }
+    assert_eq!(db.count("push_subscriptions"), 1);
 }
 
 #[test]
