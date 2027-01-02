@@ -1,5 +1,7 @@
 import { expect, test } from "nsh/test";
-import { addedTo, type Around, type Child, codeIn, reason, thisMac } from "../thisMac";
+import { macLine } from "../macApp";
+import { macHint, shortPath } from "../screens/ThisMac";
+import { addedTo, type Around, type Child, codeIn, type MacState, reason, thisMac } from "../thisMac";
 
 /** A program that says and ends what the test tells it to. */
 function program() {
@@ -142,4 +144,13 @@ test("stop ends the program and nothing starts after it", async () => {
   expect(at.started[0]!.child.killed).toBe(true);
   expect(it.state()).toEqual({ at: "off" });
   expect(at.waits.length).toBe(0);
+});
+
+test("every state says what it means or what to do", () => {
+  for (const state of [{ at: "off" }, { at: "adding" }, { at: "on" }, { at: "again", why: "" }, { at: "elsewhere" }, { at: "left", hub: "" }, { at: "left", hub: "https://x.test" }] as MacState[]) {
+    expect(macHint(state).length > 10).toBe(true);
+    expect(macLine(state).length > 10).toBe(true);
+  }
+  expect(shortPath("/Users/ada/code/shop")).toBe("~/code/shop");
+  expect(shortPath("/Volumes/Work")).toBe("/Volumes/Work");
 });
