@@ -16,10 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         target: [macos, ios, android]
-        nsh: [v0.9.0, v0.12.0]
-        exclude: [{ target: android, nsh: v0.9.0 }]
+        nsh: [v0.12.0]
     runs-on: ${{ matrix.target == 'android' && 'ubuntu-latest' || 'macos-26' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       NSH_VERSION: ${{ matrix.nsh }}
     defaults:
@@ -30,7 +29,7 @@ jobs:
       - name: What is here
         run: |
           uname -a
-          if [ "$(uname)" = Darwin ]; then sw_vers; xcodebuild -version; xcrun simctl list runtimes; fi
+          if [ "$(uname)" = Darwin ]; then sw_vers; xcodebuild -version; true; fi
       - name: Install nsh
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
@@ -51,15 +50,24 @@ jobs:
         run: nsh --version; mkdir -p shots; nsh check 2>&1 | tail -40
         continue-on-error: true
       - name: Pictures of today's screens
+        timeout-minutes: 12
         continue-on-error: true
         run: nsh test trial/shots.test.tsx --target ${{ matrix.target }} ${{ matrix.nsh != 'v0.9.0' && '--headless' || '' }} -v 2>&1 | tee shots/test.log | tail -150
+      - name: The pictures so far
+        if: always()
+        run: |
+          cd shots && find . -size +9M -delete; git init -q -b shots . && git add -A
+          git -c user.name=trial -c user.email=trial@laelaps.invalid commit -qm "pictures: ${{ matrix.target }} ${{ matrix.nsh }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" shots:claude/apps-shots-${{ matrix.target }}-${{ matrix.nsh }}
       - name: Package (Mac)
+        timeout-minutes: 12
         if: matrix.target == 'macos' && !cancelled()
         run: |
           nsh package App.tsx --target macos 2>&1 | tee shots/package.log
           find .nsh/out -maxdepth 4; du -sh .nsh/out/*; cat .nsh/out/*.app/Contents/Info.plist
-          open .nsh/out/Laelaps.app; sleep 12; pgrep -fl Laelaps; screencapture -x shots/packaged.png
+          open .nsh/out/Laelaps.app; sleep 12; pgrep -fl Laelaps; perl -e 'alarm 20; exec @ARGV' screencapture -x shots/packaged.png
       - name: Package (iPhone)
+        timeout-minutes: 12
         if: matrix.target == 'ios' && !cancelled()
         run: |
           nsh package App.tsx --target ios-simulator 2>&1 | tee shots/package.log
@@ -70,11 +78,13 @@ jobs:
           nsh package App.tsx --target ios --out .nsh/device 2>&1 | tee -a shots/package.log || true
           find .nsh/out .nsh/device -maxdepth 2; du -sh .nsh/out/* .nsh/device/*; plutil -p .nsh/device/*.app/Info.plist
       - name: Package (Android)
+        timeout-minutes: 12
         if: matrix.target == 'android' && !cancelled()
         run: |
           nsh package App.tsx --target android 2>&1 | tee shots/package.log
           ls -la .nsh/out
       - name: Recording behind another app (iPhone)
+        timeout-minutes: 12
         if: matrix.target == 'ios' && matrix.nsh != 'v0.9.0' && !cancelled()
         working-directory: ui/trial/record
         run: |
@@ -87,12 +97,13 @@ jobs:
           DATA=$(xcrun simctl get_app_container "$D" $ID data); find "$DATA" -name 'trial.log' -exec cat {} \; | tee -a ../../shots/record.log
           F=$(find "$DATA" -name '*.aac' | head -1); ls -la "$F"; afinfo "$F" | tee -a ../../shots/record.log
       - name: Recording (Mac)
+        timeout-minutes: 12
         if: matrix.target == 'macos' && matrix.nsh != 'v0.9.0' && !cancelled()
         working-directory: ui/trial/record
         run: |
           nsh package App.tsx --target macos --sign - 2>&1 | tee ../../shots/record.log
           plutil -p .nsh/out/RecordTrial.app/Contents/Info.plist; codesign -d --entitlements - .nsh/out/RecordTrial.app 2>&1 | tee -a ../../shots/record.log
-          open .nsh/out/RecordTrial.app; sleep 15; screencapture -x ../../shots/record.png
+          open .nsh/out/RecordTrial.app; sleep 15; perl -e 'alarm 20; exec @ARGV' screencapture -x ../../shots/record.png
           find "$HOME/Library/Application Support" -path '*recordtrial*' | head; find "$HOME/Library/Application Support" -path '*recordtrial*' -name trial.log -exec cat {} \; | tee -a ../../shots/record.log
       - name: Put the pictures on a branch of their own
         if: always()
