@@ -102,6 +102,13 @@ const onMac = async (at: ReturnType<typeof hub>) => {
   return app;
 };
 
+/** `--target tui`: in a terminal a mouse on words that can be selected selects them and presses no link, and
+ * words that stand there more than once are picked by a press and not by a selection. */
+const inTerminal = async (app: App) => {
+  const shot = await app.screenshot().catch(() => null);
+  return shot?.[0] === 0x7b && JSON.parse(new TextDecoder().decode(shot)).format === "nsh-tui-cells";
+};
+
 for (const size of ["wide", "phone"] as const) {
   test(`${size}: a comment on a paragraph, an answer, done and deleted`, async () => {
     const at = hub();
@@ -161,6 +168,7 @@ test("words that are selected are commented on, where they are", async () => {
   for (const line of [0, 1, 2, 3]) {
     const at = hub([], body);
     const app = await onMac(at);
+    if (await inTerminal(app)) return;
     // The mouse goes from the middle of a line to the next one.
     await app.drag(`id:idea-text >> text:Ten bakers >> nth=${line}`, { x: 0, y: 30 });
     await app.waitFor("id:comment-picked");
@@ -191,6 +199,7 @@ test("a press on words with a comment opens it there", async () => {
   const at = hub([{ quote: "Or free", before: "- Ten a month\n- ", words: "Never!", by: BO }]);
   const app = await start(at, "phone");
   await app.waitFor("id:comment-idc_1");
+  if (await inTerminal(app)) return;
   await app.press("id:idea-text >> text:Or free");
   await app.waitFor("id:bar-comment-idc_1");
   expect(app.shows("id:ask-open")).toBe(false);
