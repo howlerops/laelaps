@@ -3,8 +3,10 @@
 // terminal or on a phone: `onMac()` is false there.
 
 import process from "process";
-import { platform, signal, Storage } from "nsh";
-import { Application, FileDialog } from "nsh/desktop";
+import { effect, platform, signal, Storage } from "nsh";
+import { Application, FileDialog, Tray } from "nsh/desktop";
+import { checkForUpdate, downloadUpdate, installAndRestart, installOnQuit } from "nsh/updater";
+import mark from "./icons/laelaps-16.svg";
 import { hub, request, session } from "./hub";
 import { type Child, type MacState, thisMac } from "./thisMac";
 
@@ -106,3 +108,44 @@ export function macLine(state: MacState): string {
 
 export const opensAtLogin = () => Application.launchAtLogin();
 export const openAtLogin = (on: boolean) => Application.setLaunchAtLogin(on);
+
+/** The icon in the menu bar: how this Mac is, and the same switch as on its page. Without the program
+ * in the app there is nothing to switch, and no icon. */
+export function macBar(open: () => void): void {
+  effect(() => {
+    if (!onMac()) return;
+    const now = mac.state();
+    const busy = now.at !== "off" && now.at !== "left" && now.at !== "failed";
+    Tray.set({
+      icon: mark,
+      tooltip: macLine(now),
+      menu: [
+        { label: macLine(now), disabled: true },
+        busy ? { label: "Disconnect this Mac", onSelect: () => void disconnectMac() } : { label: "Connect this Mac", disabled: !session(), onSelect: () => void connectMac() },
+        { type: "separator" },
+        { label: "Open Laelaps", onSelect: open },
+        { role: "quit" },
+      ],
+    });
+  });
+}
+
+/** A newer app, found once an hour: downloaded while this one runs, and there after it quits. */
+export const newVersion = signal<string | null>(null);
+export function keepUpToDate(): () => void {
+  const look = async () => {
+    try {
+      const update = await checkForUpdate();
+      if (!update?.canInstall || newVersion() === update.version) return;
+      await downloadUpdate();
+      await installOnQuit();
+      newVersion.set(update.version);
+    } catch {
+      // No connection, or the release is being put up: the next look finds it.
+    }
+  };
+  void look();
+  const id = setInterval(look, 60 * 60 * 1000);
+  return () => clearInterval(id);
+}
+export const restartIntoNew = () => installAndRestart();

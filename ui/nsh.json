@@ -105,6 +105,9 @@
     },
     "restoreBounds": true
   },
+  "updater": {
+    "github": "howlerops/laelaps"
+  },
   "macos": {
     "assets": [
       "mac/laelaps"
