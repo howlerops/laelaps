@@ -1,0 +1,160 @@
+INFO         | Android emulator version 37.3.10.0 (build_id 16970787) (CL:N/A)
+INFO         | Graphics backend: gfxstream
+INFO         | Found systemPath /usr/local/lib/android/sdk/system-images/android-35/google_apis/x86_64/
+INFO         | Saving last run QEMU version for the AVD to 2
+INFO         | Increasing RAM size to 2560MB
+##############################################################################
+##                        WARNING - ACTION REQUIRED                         ##
+##  Consider using the '-metrics-collection' flag to help improve the       ##
+##  emulator by sending anonymized usage data. Or use the '-no-metrics'     ##
+##  flag to bypass this warning and turn off the metrics collection.        ##
+##  In a future release this warning will turn into a one-time blocking     ##
+##  prompt to ask for explicit user input regarding metrics collection.     ##
+##                                                                          ##
+##  Please see '-help-metrics-collection' for more details. You can use     ##
+##  '-metrics-to-file' or '-metrics-to-console' flags to see what type of   ##
+##  data is being collected by emulator as part of usage statistics.        ##
+##############################################################################
+INFO         | Guest GLES Driver: Auto (ext controls)
+WARNING      | Your GPU drivers may have a bug. Switching to software rendering.
+INFO         | emuglConfig_init: vulkan_mode_selected:lavapipe gles_mode_selected:swangle
+INFO         | Checking system compatibility:
+INFO         |   Checking: hasSufficientDiskSpace
+INFO         |      Ok: Disk space requirements to run avd: `nsh-35-google_apis-1` are met
+INFO         |   Checking: hasSufficientHwGpu
+INFO         |      Ok: Hardware GPU compatibility checks are not required
+INFO         |   Checking: hasSufficientSystem
+INFO         |      Ok: System requirements to run avd: `nsh-35-google_apis-1` are met
+WARNING      | Feature QuickbootFileBacked is disabled due to stability issues, if you really want that, the environment variable ANDROID_EMU_FORCE_QUICKBOOT_FILE_BACKED need to set to 1
+WARNING      | Failed to open /home/runner/.android/adbkey
+WARNING      | adbkey generation failed
+INFO         | Storing crashdata in: /tmp/android-runner/emu-crash-37.3.10.db, detection is enabled for process: 11034
+INFO         | Initializing gfxstream backend
+INFO         | startOpenglesRendererImpl: gpu info
+INFO         | 
+INFO         | initIcdPaths: ICD set to 'lavapipe', using Lavapipe ICD
+INFO         | Setting ICD filenames for the loader = /usr/local/lib/android/sdk/emulator/lib64/vulkan/lvp_icd.json
+INFO         | SharedLibrary::open for [/usr/local/lib/android/sdk/emulator/qemu/linux-x86_64/lib64/vulkan/libvulkan.so]
+INFO         | SharedLibrary::open for [/usr/local/lib/android/sdk/emulator/qemu/linux-x86_64/lib64/vulkan/libvulkan.so.1]
+INFO         | SharedLibrary::open for [/usr/local/lib/android/sdk/emulator/lib64/vulkan/libvulkan.so]
+INFO         | Added library: /usr/local/lib/android/sdk/emulator/lib64/vulkan/libvulkan.so
+INFO         | Selecting Vulkan device: llvmpipe (LLVM 21.1.8, 256 bits), Version: 1.4.363
+INFO         | Using Vulkan externalMemoryMode: OpaqueFd for VkEmulation
+INFO         | SharedLibrary::open for [libX11]
+WARNING      | Could not open libX11.so, try libX11.so.6
+INFO         | SharedLibrary::open for [libX11.so.6]
+INFO         | SharedLibrary::open for [libX11-xcb]
+WARNING      | Could not open libX11-xcb.so, try libX11-xcb.so.1
+INFO         | SharedLibrary::open for [libX11-xcb.so.1]
+INFO         | queryConfigs: Host EGL config 0x55ef07ae12d0 was not added
+INFO         | queryConfigs: Host EGL config 0x55ef08839130 was not added
+INFO         | queryConfigs: Host EGL config 0x55ef08838f90 was not added
+INFO         | queryConfigs: Host EGL config 0x55ef07ae1950 was not added
+INFO         | queryConfigs: Host EGL config 0x55ef07ae1540 was not added
+INFO         | queryConfigs: Host EGL config 0x55ef08839200 was not added
+INFO         | queryConfigs: Host EGL config 0x55ef08839060 was not added
+INFO         | queryConfigs: Host EGL config 0x55ef07ae1e30 was not added
+INFO         | queryConfigs: Host EGL config 0x55ef07ae1f00 was not added
+INFO         | Initializing VkEmulation features:
+INFO         |     glInteropSupported: false
+INFO         |     useDeferredCommands: true
+INFO         |     createResourceWithRequirements: true
+INFO         |     useVulkanComposition: false
+INFO         |     useVulkanNativeSwapchain: false
+INFO         |     enable guestRenderDoc: false
+INFO         |     enable Ycbcr emulation: false
+INFO         |     guestVulkanOnly: false
+INFO         |     useDedicatedAllocations: false
+INFO         |     guestVulkanMaxApiVersion: 1.3.0
+INFO         |     enableProtectedMemoryEmulation: false
+INFO         |     VulkanDisableShaderFloatControls2: disabled ((vk_util::extensionSupported(mDeviceInfo.extensions, VK_KHR_SHADER_FLOAT_CONTROLS_2_EXTENSION_NAME) || mDeviceInfo.physdevProps.apiVersion >= VK_API_VERSION_1_4) && mDeviceInfo.physdevProps.vendorID == 0x1010)
+INFO         | Graphics Adapter Vendor Google (Google Inc. (Google))
+INFO         | Graphics Adapter Android Emulator OpenGL ES Translator (ANGLE (Google, Vulkan 1.2.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver-5.0.0))
+INFO         | Graphics API Version OpenGL ES 3.0 (OpenGL ES 3.1.0 (ANGLE 2.1.17841 git hash: 5fa2e61da947))
+INFO         | Graphics API Extensions GL_OES_EGL_sync GL_OES_EGL_image GL_OES_EGL_image_external GL_OES_depth24 GL_OES_depth32 GL_OES_element_index_uint GL_OES_texture_float GL_OES_texture_float_linear GL_OES_compressed_paletted_texture GL_OES_compressed_ETC1_RGB8_texture GL_OES_depth_texture GL_OES_texture_half_float GL_OES_texture_half_float_linear GL_OES_packed_depth_stencil GL_OES_vertex_half_float GL_OES_standard_derivatives GL_OES_texture_npot GL_OES_rgb8_rgba8 GL_OVR_multiview2 GL_EXT_color_buffer_float GL_EXT_color_buffer_half_float GL_EXT_texture_format_BGRA8888 GL_APPLE_texture_format_BGRA8888 GL_EXT_draw_buffers_indexed GL_EXT_clip_cull_distance 
+INFO         | Graphics Device Extensions N/A
+INFO         | Disabling sparse binding feature support
+ERROR        | Setting read-only feature 'GLAsyncSwap' to '0'
+INFO         | Feature 'GLAsyncSwap' (50) is overridden to 'disabled'
+INFO         | Sending adb public key [QAAAAMW5e/DzogCjo5rtd7fPL+LBxiHZhYiLW+WkLfziTwssWamZFkMPHF2ceVB3NU5igoT4uNPv91+Gx1x+qaT+fTv+dsX+d/4bX4HxwOYYPONGVz2+gmZs9Nv5oVRorEiLK0pRrFdmkN4PkAaF7rdKQDtJbx2JpEj0mqlchiipSHhooYdc9TmN6XINuAyNPGJl/sEr0KrTZjPzYnM4pzWc3+oDTDZJpqcfKwdooTTCrvkZBTCjJm1aISmf96TsLK87dOB6sTSDBZhm4XefpwivHkLGJf9awM0y3hfOaJKB2uoR6pmKLRcp1Dv7qA9TPxuQ9sMHdzZDxHRjx2wLnoHB2Pz+0XKYAaPpCVhPLK5qOdMr/LfvcY3CsJ/NeiQEUcDpnWv8jxOqhlYhC9w9MWMfkMn5PZvPWtpCaiFoRLtIUPm9m1WBQxgz6P118WxHFK9/O6mRE3lbd7v+Lr1QOn+WAJ4hda/kxoXJ0M+fUQ2RtRzp1900h1LcKVWF5C2F8jqZRF5TGvHPrlYy3tfVkNWadWoUzfz+MZstGWchbGWgFV1SIHpVCtP7OP2xe/XoKoD/6s6b1oJYTM6TdfWPAnL/13al6qdRpRu3wm/QNGIukilCcToBPpDqkzL7BNHE8JojKKx15mZft732exuKygea0XdLrxsTIgeY1Cod5o9m/7qYc1FKMgEAAQA= runner@unknown]
+INFO         | Userspace boot properties:
+INFO         |   androidboot.boot_devices=pci0000:00/0000:00:03.0 pci0000:00/0000:00:06.0
+INFO         |   androidboot.dalvik.vm.heapsize=576m
+INFO         |   androidboot.debug.hwui.renderer=skiagl
+INFO         |   androidboot.debug.sf.nobootanimation=1
+INFO         |   androidboot.hardware=ranchu
+INFO         |   androidboot.hardware.gltransport=pipe
+INFO         |   androidboot.hardware.vulkan=ranchu
+INFO         |   androidboot.logcat=*:V
+INFO         |   androidboot.opengles.version=196609
+INFO         |   androidboot.qemu=1
+INFO         |   androidboot.qemu.adb.pubkey=QAAAAMW5e/DzogCjo5rtd7fPL+LBxiHZhYiLW+WkLfziTwssWamZFkMPHF2ceVB3NU5igoT4uNPv91+Gx1x+qaT+fTv+dsX+d/4bX4HxwOYYPONGVz2+gmZs9Nv5oVRorEiLK0pRrFdmkN4PkAaF7rdKQDtJbx2JpEj0mqlchiipSHhooYdc9TmN6XINuAyNPGJl/sEr0KrTZjPzYnM4pzWc3+oDTDZJpqcfKwdooTTCrvkZBTCjJm1aISmf96TsLK87dOB6sTSDBZhm4XefpwivHkLGJf9awM0y3hfOaJKB2uoR6pmKLRcp1Dv7qA9TPxuQ9sMHdzZDxHRjx2wLnoHB2Pz+0XKYAaPpCVhPLK5qOdMr/LfvcY3CsJ/NeiQEUcDpnWv8jxOqhlYhC9w9MWMfkMn5PZvPWtpCaiFoRLtIUPm9m1WBQxgz6P118WxHFK9/O6mRE3lbd7v+Lr1QOn+WAJ4hda/kxoXJ0M+fUQ2RtRzp1900h1LcKVWF5C2F8jqZRF5TGvHPrlYy3tfVkNWadWoUzfz+MZstGWchbGWgFV1SIHpVCtP7OP2xe/XoKoD/6s6b1oJYTM6TdfWPAnL/13al6qdRpRu3wm/QNGIukilCcToBPpDqkzL7BNHE8JojKKx15mZft732exuKygea0XdLrxsTIgeY1Cod5o9m/7qYc1FKMgEAAQA= runner@unknown
+INFO         |   androidboot.qemu.avd_name=nsh-35-google_apis-1
+INFO         |   androidboot.qemu.camera_hq_edge_processing=0
+INFO         |   androidboot.qemu.camera_protocol_ver=1
+INFO         |   androidboot.qemu.cpuvulkan.version=4206592
+INFO         |   androidboot.qemu.gltransport.drawFlushInterval=800
+INFO         |   androidboot.qemu.gltransport.name=pipe
+INFO         |   androidboot.qemu.hwcodec.avcdec=2
+INFO         |   androidboot.qemu.hwcodec.hevcdec=2
+INFO         |   androidboot.qemu.hwcodec.vpxdec=2
+INFO         |   androidboot.qemu.settings.system.screen_off_timeout=2147483647
+INFO         |   androidboot.qemu.skin=1080x2400
+INFO         |   androidboot.qemu.virtiowifi=1
+INFO         |   androidboot.qemu.vsync=60
+INFO         |   androidboot.serialno=EMULATOR37X3X10X0
+INFO         |   androidboot.vbmeta.digest=b3271ba499104f4631ae3723913d5c12574e01715fce5b82d60beed097ead264
+INFO         |   androidboot.vbmeta.hash_alg=sha256
+INFO         |   androidboot.vbmeta.size=6720
+INFO         |   androidboot.veritymode=enforcing
+WARNING: cannnot unmap ptr 0x7f40fda01000 as it is in the protected range from 0x7f405da00000 to 0x7f40fdc00000
+INFO         | Monitoring duration of emulator setup.
+WARNING      | Requested adb port (5601) is outside the recommended range [5555,5586]. ADB may not function properly for the emulator. See -help-port for details.
+INFO         | Activated packet streamer for bluetooth emulation
+INFO         | Successfully initialized netsim WiFi
+INFO         | Setting display: 0 configuration to: 1080x2400, dpi: 420x420 
+INFO         | setDisplayActiveConfig: id:0, 1080x2400
+INFO         | emulatorSetupEnvironment: Environment scene is not required
+INFO         | Loading snapshot 'default_boot'...
+WARNING      | Failed to process .ini file /home/runner/.android/emu-update-last-check.ini for reading.
+WARNING      | Device 'cache' does not have the requested snapshot 'default_boot'
+
+WARNING      | Failed to load snapshot 'default_boot'
+USER_INFO    | The emulator is performing a cold boot without a saved state because there's no snapshot and you have configured it not to save on exit.
+WARNING      | Failed to process .ini file /home/runner/.android/emu-update-last-check.ini for reading.
+✓ Started a headless Android 35 emulator (27.1s)
+→ Android runtime (`--target android`, `nsh package --target android`) is not installed yet: adding it (`nsh component add android`)
+INFO         | Boot completed in 27498 ms
+INFO         | Increasing screen off timeout, logcat buffer size to 2M.
+✓ Installed `android` (1.5s)
+✓ Built the Android development host (4.6s)
+✓ Installed the Android development host on emulator-5600 (5.6s)
+ info nsh::dev loading build 1
+debug dev::server dev client disconnected: WebSocket protocol error: Connection reset without closing handshake
+✓ trial/shots.test.tsx › the hub's address (8.8s)
+ info nsh::dev loading build 1
+✓ trial/shots.test.tsx › sign in (7.9s)
+ info nsh::dev loading build 1
+debug dev::server dev client disconnected: WebSocket protocol error: Connection reset without closing handshake
+✓ trial/shots.test.tsx › home, full (11.4s)
+ info nsh::dev loading build 1
+debug dev::server dev client disconnected: WebSocket protocol error: Connection reset without closing handshake
+✓ trial/shots.test.tsx › home, focused (9.6s)
+ info nsh::dev loading build 1
+ info js texts: ["Who brings what","Changed by you, 10m ago","Add","A page where a class picks who brings what to the spring picnic.","Who is it for","Parents on a phone, standing in a shop.","What it does","•","Shows what is still missing","•","Lets anyone take one thing with one press","•","Tells the organiser when the list is full","Edit the page","That's a start. Teumi can ask what's still open, one question at a time, and write the page from what you answer.","Interview me","Show me a sketch","Write the rest for me","❯","Ask Teumi about this idea"]
+debug dev::server dev client disconnected: WebSocket protocol error: Connection reset without closing handshake
+✓ trial/shots.test.tsx › an idea (10.5s)
+ info nsh::dev loading build 1
+ info testing::agent test agent: the app did not settle in 2 s: 4 batches came, an animation ran or a window waited to show 0 ms ago
+ info testing::agent test agent: the app did not settle in 2 s: 2 batches came, an animation ran or a window waited to show 0 ms ago
+debug dev::server dev client disconnected: WebSocket protocol error: Connection reset without closing handshake
+✓ trial/shots.test.tsx › a task at work (16.1s)
+✓ trial/shots.test.tsx › nothing threw (0ms)
+INFO         | Wait for emulator (pid 11034) 20 seconds to shutdown gracefully before kill;you can set environment variable ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL(in seconds) to change the default value (20 seconds)
+
+INFO         | Saving with gfxstream=1
+INFO         | Saving snapshot 'default_boot' took 4386 ms
+WARNING      | Emulator client has not yet been configured.. Call configure me first!
+INFO         | removeAll
+WARNING      | Netsim Wifi dns:///localhost:36969 is gone due to Stream removed (CANCELLED)
+✓ 7 tests: 7 passed, 0 failed (1m 51s)
