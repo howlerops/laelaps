@@ -102,7 +102,14 @@ test("the page is marked where comments are, and says the same", () => {
   expect(json(page).split("#comment-idc_1").length).toBe(3);
   // A link stays the link it is.
   expect(json(page).includes("#comment-idc_2")).toBe(false);
-  expect(json(page)).toContain('"content":[{"type":"highlight","content":[{"type":"text","text":"bread"}]}],"type":"link","url":"https://bread.test/a_b(c)"');
+  const links: [string, string][] = [];
+  const look = (node: any): void => {
+    if (!node || typeof node !== "object") return;
+    if (node.type === "link") links.push([node.url, node.content[0].type]);
+    for (const part of Object.values(node)) look(part);
+  };
+  look(page);
+  expect(links).toEqual([["#comment-idc_1", "highlight"], ["#comment-idc_1", "highlight"], ["https://bread.test/a_b(c)", "highlight"]]);
   expect(json(marked(PAGE, []))).toBe(json(shownAs(PAGE)));
 });
 
