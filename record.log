@@ -1,0 +1,13 @@
+Building the Rust crate laelaps-device…
+✓ Built the Rust crate laelaps-device (1m 27s)
+✓ Built App.tsx (1.2 KB js, 1.9 KB bytecode, 13ms)
+✓ Wrote the source map to .nsh/out/RecordTrial-macos.map (3.0 KB)
+Building the release runner for macOS…
+✓ Built the release runner for macOS (11m 7s)
+✓ Packaged .nsh/out/RecordTrial.app (235ms)
+Executable=/Users/runner/work/laelaps/laelaps/ui/trial/record/.nsh/out/RecordTrial.app/Contents/MacOS/RecordTrial
+[Dict]
+	[Key] com.apple.security.device.audio-input
+	[Value]
+		[Bool] true
+available true, left []
