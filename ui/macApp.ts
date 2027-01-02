@@ -71,7 +71,7 @@ export async function chooseFolder(): Promise<void> {
 
 /** At the app's start, once the hub and the session are read. */
 export async function startMac(): Promise<void> {
-  if (platform.os !== "macos") return;
+  if (!isMac) return;
   try {
     hasProgram.set((await process.run(PROGRAM, ["--version"])).code === 0);
   } catch {
@@ -114,7 +114,7 @@ export const openAtLogin = (on: boolean) => Application.setLaunchAtLogin(on);
 /** The app's one window. Its close button hides it, so this Mac stays connected and what waits is still
  * said; the Dock, the menu bar and a notification bring it back. */
 export const MAIN = "main";
-export const isMac = platform.os === "macos";
+export const isMac = platform.os === "macos" && platform.idiom !== "terminal";
 export const hideMain = () => void Window.get(MAIN)?.hide();
 export function showMain(): void {
   const main = Window.get(MAIN);
