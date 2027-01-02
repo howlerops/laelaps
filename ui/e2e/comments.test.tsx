@@ -5,7 +5,7 @@ import { expect, open, test } from "nsh/test";
 import { owner, storage, unique } from "./hubapi";
 
 const APP = "../App.tsx";
-const PAGE = "# Lunch\n\nWe eat **at noon**.\n\n- Soup\n- Bread\n";
+const PAGE = "# Lunch\n\nWe eat at noon.\n\nBring a **friend**.\n\n- Soup\n- Bread\n";
 type App = Awaited<ReturnType<typeof open>>;
 
 async function person(prefix: string, role: string) {
@@ -45,13 +45,13 @@ test("two people comment on a page and settle what each of them suggests", async
   // Sam, on a phone: a comment on a paragraph, which Kim reads by itself.
   await press(phone, "id:idea-comment");
   await phone.waitFor("id:comment-hint");
-  await phone.press("text:We eat ");
+  await phone.press("id:idea-text >> text:We eat at noon.");
   await press(phone, "id:comment-on");
   await phone.type("id:comment-text", "Why not at one?");
   await phone.press("id:comment-send");
   await says(wide, "Why not at one?");
   const [comment] = await until("the comment", async () => (await read(`/v1/ideas/${idea.id}/comments`)).comments, (all) => all.length === 1);
-  expect([comment.quote, comment.by.name]).toEqual(["We eat **at noon**.", sam.name]);
+  expect([comment.quote, comment.by.name]).toEqual(["We eat at noon.", sam.name]);
 
   // Kim suggests other words; the page is as it was until Sam accepts them.
   await press(wide, "id:idea-comment");
@@ -70,7 +70,7 @@ test("two people comment on a page and settle what each of them suggests", async
   await says(phone, "Salad");
   await press(phone, `id:change-accept-${change.id}`);
   const now = await until("the page", () => read(`/v1/ideas/${idea.id}`), (page) => page.version === 3);
-  expect(now.body).toBe("# Lunch\n\nWe eat **at noon**.\n\n- Bread soup\n- Salad\n- Rye bread\n");
+  expect(now.body).toBe("# Lunch\n\nWe eat at noon.\n\nBring a **friend**.\n\n- Bread soup\n- Salad\n- Rye bread\n");
   expect([now.by.name, now.by.accepted.name]).toEqual([sam.name, kim.name]);
   await says(wide, "Rye bread");
   await says(wide, `${sam.name} accepted your change`);
