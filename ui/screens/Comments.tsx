@@ -7,7 +7,7 @@ import { Checkbox, Input, TextView } from "nsh/base";
 import { Button, isWide, Meta, Note, SectionLabel, toast } from "../components";
 import { focused } from "../config/ui";
 import { acceptChange, addComment, canGo, type Comment, commentFailure, isMine, isNew, isOpen, listComments, readable, SEND_MAX, settleComment, short, stands, suggests, type Thread, threadsOf, WORDS_MAX } from "../comments";
-import { ago, type Idea, newKey, whoOf } from "../ideas";
+import { ago, type Idea, nameOf, newKey, whoOf } from "../ideas";
 import { inParts, marked, partOf, place, type Spot, spotOf, toChange, WHOLE } from "../places";
 import { LOOK_OVER } from "../next";
 import { mayWrite } from "../store";
@@ -120,7 +120,7 @@ export function pageComments(props: {
     const marks = open().flatMap(({ first, answers }) =>
       [first, ...answers.filter((c) => suggests(c) && c.state === "open")].flatMap((c) => {
         const at = place(text, c);
-        return typeof at === "string" ? [] : [{ id: first.id, at }];
+        return typeof at === "string" ? [] : [{ id: first.id, at, title: `${nameOf(first.by)}: ${first.words || "suggests a change"}`.slice(0, 140) }];
       }),
     );
     return marked(text, marks);

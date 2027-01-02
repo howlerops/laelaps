@@ -197,7 +197,8 @@ function letterAt(at: number[], place: number): number {
   return from;
 }
 
-export type Mark = { id: string; at: readonly [number, number] };
+/** `title`: what shows over the words while a mouse rests on them. */
+export type Mark = { id: string; at: readonly [number, number]; title?: string };
 const text = (words: string): Node => ({ type: "text", text: words });
 
 /** The page with marks on the words that comments are on, each a press away from its comment. Where the
@@ -213,7 +214,7 @@ export function marked(markdown: string, marks: Mark[]): TextViewDocument {
       cut(words, from, (n) => ids[n]).map(({ words, is }) => {
         if (!is) return text(words);
         const mark: Node = { type: "highlight", content: [text(words)] };
-        return linked ? mark : { type: "link", url: `#comment-${is}`, content: [mark] };
+        return linked ? mark : { type: "link", url: `#comment-${is}`, title: marks.find((m) => m.id === is)?.title ?? null, content: [mark] };
       }),
   });
   return done.all === source.all ? done.page : page;
@@ -227,7 +228,7 @@ export function inParts(markdown: string, picked: Spot | null): TextViewDocument
   return walk(shownAs(markdown), {
     unlinked: true,
     text: (words, from) => cut(words, from, is).map((one) => (one.is ? { type: "highlight", content: [text(one.words)] } : text(one.words))),
-    part: (content, from, to) => [{ type: "link", url: `#part-${from}-${to}`, content }],
+    part: (content, from, to) => [{ type: "link", url: `#part-${from}-${to}`, title: "Press to pick this", content }],
   }).page;
 }
 

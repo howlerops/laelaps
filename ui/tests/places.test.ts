@@ -97,19 +97,19 @@ test("a long page with many comments is searched in no time", () => {
 const json = (page: unknown) => JSON.stringify(page);
 test("the page is marked where comments are, and says the same", () => {
   const at = (words: string, nth = 0) => place(PAGE, select(words, nth)!) as readonly [number, number];
-  const page = marked(PAGE, [{ id: "idc_1", at: at("For bakers") }, { id: "idc_2", at: at("bread", 0) }]);
+  const page = marked(PAGE, [{ id: "idc_1", at: at("For bakers"), title: "Bo: Cake too?" }, { id: "idc_2", at: at("bread", 0) }]);
   expect(TextView.plainText(page)).toBe(TextView.plainText(shownAs(PAGE)));
   expect(json(page).split("#comment-idc_1").length).toBe(3);
   // A link stays the link it is.
   expect(json(page).includes("#comment-idc_2")).toBe(false);
-  const links: [string, string][] = [];
+  const links: [string, string, string][] = [];
   const look = (node: any): void => {
     if (!node || typeof node !== "object") return;
-    if (node.type === "link") links.push([node.url, node.content[0].type]);
+    if (node.type === "link") links.push([node.url, node.content[0].type, node.title ?? ""]);
     for (const part of Object.values(node)) look(part);
   };
   look(page);
-  expect(links).toEqual([["#comment-idc_1", "highlight"], ["#comment-idc_1", "highlight"], ["https://bread.test/a_b(c)", "highlight"]]);
+  expect(links).toEqual([["#comment-idc_1", "highlight", "Bo: Cake too?"], ["#comment-idc_1", "highlight", "Bo: Cake too?"], ["https://bread.test/a_b(c)", "highlight", ""]]);
   expect(json(marked(PAGE, []))).toBe(json(shownAs(PAGE)));
 });
 
