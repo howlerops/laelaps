@@ -426,7 +426,9 @@ impl Router {
         self.check_capacity(thread_id)?;
         let mut command = incoming.command.clone();
         if !self.sessions.contains_key(thread_id) {
-            let requested = PathBuf::from(&workspace.path);
+            // A task about an idea asks for ".", the folder `laelaps rc` works in (IDEA-005). Under the
+            // Mac app that is not the one this process was started in.
+            let requested = self.ctx.cwd.join(&workspace.path);
             if !requested.is_dir() {
                 // Dec 30: its repo could not be cloned. The person is told which and why, and the
                 // task ends with that, not with a missing folder.
@@ -445,9 +447,8 @@ impl Router {
                     format!("workspace {} is not a directory", requested.display()),
                 ));
             }
-            // A task about an idea asks for ".", the folder `laelaps rc` runs in (IDEA-005); agents
-            // take only absolute paths.
-            let requested = if requested.is_absolute() {
+            // Agents take only absolute paths.
+            let requested = if Path::new(&workspace.path).is_absolute() {
                 requested
             } else {
                 requested.canonicalize().map_err(|error| {
