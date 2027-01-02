@@ -1,0 +1,111 @@
+Building the Rust crate laelaps-device…
+✓ Built the Rust crate laelaps-device (1m 32s)
+✓ Built App.tsx (1.2 KB js, 1.9 KB bytecode, 14ms)
+✓ Wrote the source map to .nsh/out/RecordTrial-ios-simulator.map (3.0 KB)
+Building the release runner for the iOS simulator…
+✓ Built the release runner for the iOS simulator (10m 31s)
+✓ Packaged .nsh/out/RecordTrial.app
+{
+  "CADisableMinimumFrameDurationOnPhone" => true
+  "CFBundleDevelopmentRegion" => "en"
+  "CFBundleDisplayName" => "RecordTrial"
+  "CFBundleExecutable" => "RecordTrial"
+  "CFBundleIdentifier" => "dev.howlerops.laelaps.recordtrial"
+  "CFBundleName" => "RecordTrial"
+  "CFBundlePackageType" => "APPL"
+  "CFBundleShortVersionString" => "1.0.0"
+  "CFBundleSupportedPlatforms" => [
+    0 => "iPhoneSimulator"
+  ]
+  "CFBundleVersion" => "1"
+  "LSRequiresIPhoneOS" => true
+  "MinimumOSVersion" => "15.0"
+  "NSMicrophoneUsageDescription" => "Laelaps records what you say when you press Talk or Record."
+  "UIApplicationSupportsMultipleScenes" => false
+  "UIBackgroundModes" => [
+    0 => "audio"
+  ]
+  "UIDeviceFamily" => [
+    0 => 1
+    1 => 2
+  ]
+  "UILaunchScreen" => {
+  }
+  "UISupportedInterfaceOrientations" => [
+    0 => "UIInterfaceOrientationPortrait"
+    1 => "UIInterfaceOrientationLandscapeLeft"
+    2 => "UIInterfaceOrientationLandscapeRight"
+  ]
+  "UISupportedInterfaceOrientations~ipad" => [
+    0 => "UIInterfaceOrientationPortrait"
+    1 => "UIInterfaceOrientationPortraitUpsideDown"
+    2 => "UIInterfaceOrientationLandscapeLeft"
+    3 => "UIInterfaceOrientationLandscapeRight"
+  ]
+}
+available true, left []
+began {"id":"r1798868639206","type":"audio/aac"}
+0 active sent 0 {"size":0,"seconds":1.0843990929705216,"level":0.000001,"quiet":false,"ended":false,"why":null}
+1 active sent 693 {"size":693,"seconds":2.150907029478458,"level":0.000001,"quiet":false,"ended":false,"why":null}
+2 active sent 1386 {"size":1386,"seconds":3.2186167800453513,"level":0.000001,"quiet":false,"ended":false,"why":null}
+3 active sent 1386 {"size":1386,"seconds":4.281451247165533,"level":0.000001,"quiet":false,"ended":false,"why":null}
+4 active sent 2079 {"size":2079,"seconds":5.343922902494331,"level":0.000001,"quiet":false,"ended":false,"why":null}
+5 active sent 2772 {"size":2772,"seconds":6.408253968253968,"level":0.000001,"quiet":false,"ended":false,"why":null}
+6 active sent 3465 {"size":3465,"seconds":7.473265306122449,"level":0.000001,"quiet":false,"ended":false,"why":null}
+7 active sent 3465 {"size":3465,"seconds":8.547437641723356,"level":0.000001,"quiet":false,"ended":false,"why":null}
+8 active sent 4158 {"size":4158,"seconds":9.61532879818594,"level":0.000001,"quiet":false,"ended":false,"why":null}
+9 active sent 4851 {"size":4851,"seconds":10.678956916099773,"level":0.000001,"quiet":false,"ended":false,"why":null}
+10 active sent 5544 {"size":4851,"seconds":11.74326530612245,"level":0.000001,"quiet":false,"ended":false,"why":null}
+11 active sent 5544 {"size":5544,"seconds":12.808140589569161,"level":0.000001,"quiet":false,"ended":false,"why":null}
+12 active sent 6237 {"size":6237,"seconds":13.870929705215419,"level":0.000001,"quiet":false,"ended":false,"why":null}
+13 inactive sent 6941 {"size":6941,"seconds":14.933854875283446,"level":0.000001,"quiet":false,"ended":false,"why":null}
+14 inactive sent 6941 {"size":6941,"seconds":16.03859410430839,"level":0.000001,"quiet":false,"ended":false,"why":null}
+15 inactive sent 7634 {"size":7634,"seconds":17.10233560090703,"level":0.000001,"quiet":false,"ended":false,"why":null}
+16 inactive sent 8327 {"size":8327,"seconds":18.16609977324263,"level":0.000001,"quiet":false,"ended":false,"why":null}
+17 inactive sent 9020 {"size":9020,"seconds":19.228163265306122,"level":0.000001,"quiet":false,"ended":false,"why":null}
+18 inactive sent 9020 {"size":9020,"seconds":20.291201814058958,"level":0.000001,"quiet":false,"ended":false,"why":null}
+19 background sent 10406 {"size":9713,"seconds":22.395079365079365,"level":0.000001,"quiet":false,"ended":false,"why":null}
+20 background sent 11099 {"size":11099,"seconds":23.641179138321995,"level":0.000001,"quiet":false,"ended":false,"why":null}
+21 background sent 11099 {"size":11099,"seconds":24.718004535147394,"level":0.000001,"quiet":false,"ended":false,"why":null}
+22 background sent 11792 {"size":11792,"seconds":25.812585034013605,"level":0.000001,"quiet":false,"ended":false,"why":null}
+23 background sent 12485 {"size":12485,"seconds":26.875918367346937,"level":0.000001,"quiet":false,"ended":false,"why":null}
+24 background sent 13178 {"size":13178,"seconds":27.938185941043084,"level":0.000001,"quiet":false,"ended":false,"why":null}
+25 background sent 13178 {"size":13178,"seconds":29.00965986394558,"level":0.000001,"quiet":false,"ended":false,"why":null}
+26 background sent 13882 {"size":13882,"seconds":30.08501133786848,"level":0.000001,"quiet":false,"ended":false,"why":null}
+27 background sent 14575 {"size":14575,"seconds":31.15922902494331,"level":0.000001,"quiet":false,"ended":false,"why":null}
+28 background sent 14575 {"size":14575,"seconds":32.24265306122449,"level":0.000001,"quiet":false,"ended":false,"why":null}
+29 background sent 15268 {"size":15268,"seconds":33.367777777777775,"level":0.000001,"quiet":false,"ended":false,"why":null}
+30 background sent 15961 {"size":15961,"seconds":34.79297052154195,"level":0.000001,"quiet":false,"ended":false,"why":null}
+31 background sent 16654 {"size":16654,"seconds":36.14578231292517,"level":0.000001,"quiet":false,"ended":false,"why":null}
+32 background sent 17347 {"size":17347,"seconds":37.28013605442177,"level":0.000001,"quiet":false,"ended":false,"why":null}
+33 background sent 18040 {"size":18040,"seconds":38.57981859410431,"level":0.000001,"quiet":false,"ended":false,"why":null}
+34 background sent 18733 {"size":18733,"seconds":39.64965986394558,"level":0.000001,"quiet":false,"ended":false,"why":null}
+35 background sent 18733 {"size":18733,"seconds":40.71993197278911,"level":0.000001,"quiet":false,"ended":false,"why":null}
+36 background sent 19426 {"size":19426,"seconds":41.791224489795916,"level":0.000001,"quiet":false,"ended":false,"why":null}
+37 background sent 20119 {"size":20119,"seconds":42.858480725623586,"level":0.000001,"quiet":false,"ended":false,"why":null}
+38 background sent 20823 {"size":20823,"seconds":44.08877551020408,"level":0.000001,"quiet":false,"ended":false,"why":null}
+39 background sent 21516 {"size":21516,"seconds":45.653015873015875,"level":0.000001,"quiet":false,"ended":false,"why":null}
+40 background sent 21516 {"size":21516,"seconds":46.78607709750567,"level":0.000001,"quiet":false,"ended":false,"why":null}
+41 background sent 22209 {"size":22209,"seconds":47.917256235827665,"level":0.000001,"quiet":false,"ended":false,"why":null}
+42 background sent 22902 {"size":22902,"seconds":49.12070294784581,"level":0.000001,"quiet":false,"ended":false,"why":null}
+43 background sent 23595 {"size":23595,"seconds":50.33122448979592,"level":0.000001,"quiet":false,"ended":false,"why":null}
+44 background sent 24288 {"size":24288,"seconds":51.543832199546486,"level":0.000001,"quiet":false,"ended":false,"why":null}
+stopped {"size":24475,"seconds":51.60517006802721,"level":0,"quiet":false,"ended":true,"why":null}
+File:           /Users/runner/Library/Developer/CoreSimulator/Devices/E532DC3C-15C7-4959-93EC-4FB8FC0D4585/data/Containers/Data/Application/C1CDEBAE-543E-40E8-927C-45DD669F2957/Library/Application Support/nsh/dev.howlerops.laelaps.recordtrial/recordings/r1798868639206.aac
+File type ID:   adts
+Num Tracks:     1
+----
+Data format:     1 ch,  44100 Hz, aac  (0x00000000) 0 bits/channel, 0 bytes/packet, 1024 frames/packet, 0 bytes/frame
+Channel layout: Mono
+estimated duration: 49.113071 sec
+audio bytes: 24475
+audio packets: 2225
+bit rate: 3789 bits per second
+packet size upper bound: 768
+maximum packet size: 4
+audio data file offset: 0
+optimized
+format list:
+[ 0] format:	  1 ch,  44100 Hz, aac  (0x00000000) 0 bits/channel, 0 bytes/packet, 1024 frames/packet, 0 bytes/frame
+Channel layout: Mono
+----
