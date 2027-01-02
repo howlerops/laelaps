@@ -56,23 +56,37 @@ jobs:
           for _ in $(seq 1200); do curl -fsS $SM_BASE_URL/healthz >/dev/null 2>&1 && break; sleep 1; done
           curl -sS $SM_BASE_URL/healthz || { tail -40 shots/hub.log; exit 1; }
           S=$(node ui/trial/session.mjs); T=$(node -p 'JSON.parse(process.argv[1]).token' "$S")
+          api() { curl -sS -H "authorization: Bearer $T" -H 'content-type: application/json' "$SM_BASE_URL$1" "${@:2}"; }
+          # An agent that only the person's own shell finds.
+          cargo build --release --locked -p acp-mock
+          mkdir -p "$HOME/my tools"; cp "${CARGO_TARGET_DIR:-target}/release/acp-mock" "$HOME/my tools/acp-mock"
+          echo '{"turns":[{"steps":[{"text":"Hello from the Mac app."},{"stop":"end_turn"}]}]}' > "$HOME/my tools/script.json"
+          printf '#!/bin/sh\npwd > "$HOME/where.txt"\nexec "$HOME/my tools/acp-mock" --script "$HOME/my tools/script.json"\n' > "$HOME/my tools/codex-acp"; chmod +x "$HOME/my tools/codex-acp"
+          echo 'export PATH="$HOME/my tools:$PATH"' >> "$HOME/.zshrc"
           APP=ui/.nsh/out/Laelaps.app
-          SM_HUB=$SM_BASE_URL LAELAPS_TRIAL_SESSION="$S" $APP/Contents/MacOS/Laelaps > shots/app.log 2>&1 &
-          P=$!
+          cp -R "$APP" /Applications/; APP=/Applications/Laelaps.app
+          start() { open -n "$APP" --env SM_HUB=$SM_BASE_URL --env "LAELAPS_TRIAL_SESSION=$1" --stdout "$PWD/shots/app.log" --stderr "$PWD/shots/app.log"; }
+          start "$S"
           L="$HOME/Library/Application Support"
           for mark in settings on hidden shown; do
             for _ in $(seq 120); do F=$(find "$L" -name trial.log -path '*laelaps*' | head -1); [ -n "$F" ] && grep -q "MARK $mark" "$F" && break; sleep 1; done
             perl -e 'alarm 20; exec @ARGV' screencapture -x shots/$mark.png
           done
           cp "$F" shots/trial.log; cat "$F"
-          echo "== the hub's list"; curl -sS -H "authorization: Bearer $T" $SM_BASE_URL/v1/machines | tee shots/machines.json; echo
-          echo "== running"; pgrep -fl 'assets/mac/laelaps' | tee shots/running.txt
-          ls -la ~/Laelaps
+          echo "== a task on it"
+          M=$(api /v1/machines | tee shots/machines.json | node -p 'JSON.parse(require("fs").readFileSync(0)).machines[0].machine_id'); cat shots/machines.json; echo
+          api /v1/threads -d "{\"machine_id\":\"$M\",\"agent\":\"codex\",\"title\":\"Say hello\",\"workspace\":{\"path\":\".\",\"spawn\":\"same_dir\"},\"prompt\":{\"parts\":[{\"type\":\"text\",\"text\":\"Say hello\"}]}}"; echo
+          for _ in $(seq 40); do sleep 2; api /v1/threads > shots/threads.json; grep -q '"status":"\(done\|failed\)"' shots/threads.json && break; done
+          cat shots/threads.json; echo; cat "$HOME/where.txt"
+          perl -e 'alarm 20; exec @ARGV' screencapture -x shots/task.png
+          P=$(pgrep -f 'Laelaps.app/Contents/MacOS'); echo "app $P"; pgrep -fl 'assets/mac/laelaps'
           kill -9 $P; sleep 8
           echo "== after the app was killed"; pgrep -fl 'assets/mac/laelaps' && echo STILL RUNNING || echo gone
-          sleep 20; curl -sS -H "authorization: Bearer $T" $SM_BASE_URL/v1/machines; echo
+          echo "== opened again"; start again; sleep 25
+          pgrep -fl 'assets/mac/laelaps'; api /v1/machines; echo
+          perl -e 'alarm 20; exec @ARGV' screencapture -x shots/again.png
+          osascript -e 'quit app "Laelaps"'; sleep 8; pgrep -fl Laelaps.app || echo "quit, all of it"
           tail -30 shots/app.log
-          security find-generic-password -s dev.howlerops.laelaps 2>&1 | grep -v 'password:' | head -20
           exit 0
       - name: Push them
         if: always()

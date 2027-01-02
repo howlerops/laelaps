@@ -1,8 +1,9 @@
 import { open, test } from "nsh/test";
+import { askHub } from "./askhub";
 
 test("asks for the hub address first and keeps it", async () => {
   const app = await open("../App.tsx", { storage: {} });
-  await app.waitFor("text:Connect to your hub");
+  await askHub(app);
   await app.type("id:hub", "not a url");
   await app.press("id:hub-save");
   await app.waitFor("text:Enter the hub's address, like https://hub.example.com");

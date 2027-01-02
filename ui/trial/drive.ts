@@ -12,6 +12,8 @@ const say = async (line: string) => {
 };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function drive() {
+  // Opened again: nothing is pressed.
+  if (process.env.LAELAPS_TRIAL_SESSION === "again") return;
   await wait(5000);
   await say(`hub ${hub()} session ${!!session()}`);
   await saveSession(JSON.parse(process.env.LAELAPS_TRIAL_SESSION ?? "null"));

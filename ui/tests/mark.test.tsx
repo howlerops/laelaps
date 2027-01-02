@@ -3,6 +3,7 @@
 // (`--target tui`) the 6 × 2 badge as one row of six `▀` Cells in the grid's own colours.
 import { expect, open, test } from "nsh/test";
 import MARK from "../icons/laelaps-mark.json";
+import { askHub } from "./askhub";
 
 type App = Awaited<ReturnType<typeof open>>;
 type Cell = { symbol: string; fg: string; bg: string };
@@ -31,7 +32,7 @@ async function cells(app: App): Promise<Cell[][] | null> {
 
 test("the sign-in card shows the mark at 2x, hidden from screen readers, and no letter tile", async () => {
   const app = await open("../App.tsx", { storage: {} });
-  await app.waitFor("text:Connect to your hub");
+  await askHub(app);
   if (await cells(app)) return; // the terminal: the badge test below
   expect(app.layout("id:app-mark")).toMatchObject({ width: 32, height: 32 });
   expect(app.accessibility("id:app-mark")).toBe(null);

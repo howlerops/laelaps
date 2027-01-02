@@ -52,7 +52,7 @@ const SESSION_KEY = "sm.session";
 const HUB_KEY = "sm.hub";
 /** Where the Mac and phone apps go until somebody types another address. */
 const OUR_HUB = "https://laelaps.howlerops.com";
-const ours = () => (platform.os === "macos" || platform.os === "ios" || platform.os === "android" ? OUR_HUB : null);
+const ours = () => (["macos", "ios", "android"].includes(platform.os) && platform.idiom !== "terminal" ? OUR_HUB : null);
 
 export class ApiError extends Error {
   status: number;

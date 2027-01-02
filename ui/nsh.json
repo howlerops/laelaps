@@ -2,7 +2,14 @@
   "name": "Laelaps",
   "id": "dev.howlerops.spritemachine.ui",
   "appearance": "dark",
-  "icon": "icons/web/laelaps-1024.png",
+  "icon": {
+    "macos": "icons/laelaps-mac.png",
+    "windows": "icons/web/laelaps-1024.png",
+    "linux": "icons/web/laelaps-1024.png",
+    "ios": "icons/web/laelaps-1024.png",
+    "android": "icons/web/laelaps-1024.png",
+    "web": "icons/web/laelaps-1024.png"
+  },
   "theme": "theme.json",
   "tailwind": {
     "fontSize": {
